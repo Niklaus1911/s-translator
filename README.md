@@ -28,9 +28,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/page-viewer.jpg" alt="The page viewer: an original Korean page beside its English translation">
-  <br><sub>The original page and the translation, side by side in the page viewer. Pages: Pepper&amp;Carrot by David
-  Revoy, CC BY 4.0.</sub>
+  <img src="docs/images/before-after.webp" width="900" alt="A Korean comic panel: the original, the same panel with its text erased, then lettered in English">
+  <br><sub>The original, the text erased, the English lettered (fast mode). Page: Pepper&amp;Carrot by David Revoy,
+  episode 37, Korean edition, CC BY 4.0.</sub>
 </p>
 
 ## What it does
@@ -123,6 +123,11 @@ English. Chapters run one at a time; the window title and the taskbar show how f
 - **Open** the finished `.en.cbz` in your comic viewer, or **Translate again** with other settings: only translating
   and lettering run again.
 - **Pages** shows every page as far as it has come; double-click one for the page viewer.
+
+<p align="center">
+  <img src="docs/images/page-viewer.jpg" alt="The page viewer: an original Korean page beside its English translation">
+  <br><sub>The page viewer: the original page beside the translation.</sub>
+</p>
 
 <details>
 <summary><b>Page viewer keys</b></summary>
