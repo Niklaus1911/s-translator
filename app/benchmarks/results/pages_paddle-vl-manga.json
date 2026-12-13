@@ -1,0 +1,342 @@
+{
+ "engine": "paddle-vl-manga",
+ "rows": [
+  {
+   "file": "mt_example_original/00.png",
+   "lang": "ja",
+   "truth": "このガキ自分がやった事をまだわかってない",
+   "out": "このガキ自分がやった事をまだわかってない",
+   "edits": 0
+  },
+  {
+   "file": "mt_example_original/01.png",
+   "lang": "ja",
+   "truth": "どうする!?今ならまだどこかに隠すこともできるが",
+   "out": "どうする!?今ならまだどこかに隠すこともできるが",
+   "edits": 0
+  },
+  {
+   "file": "mt_example_original/02.png",
+   "lang": "ja",
+   "truth": "でも可愛くないなコイツ",
+   "out": "でも可愛くないなコイツ",
+   "edits": 0
+  },
+  {
+   "file": "mt_example_original/03.png",
+   "lang": "ja",
+   "truth": "……あ?",
+   "out": "……あ？",
+   "edits": 0
+  },
+  {
+   "file": "mt_example_original/04.png",
+   "lang": "ja",
+   "truth": "俺には関係ないし放っておくか?",
+   "out": "俺には関係ないし放っておくか？",
+   "edits": 0
+  },
+  {
+   "file": "mt_example_original/05.png",
+   "lang": "ja",
+   "truth": "……。",
+   "out": "……。",
+   "edits": 0
+  },
+  {
+   "file": "mt_example_original/06.png",
+   "lang": "ja",
+   "truth": "そうだよどうでもいい事じゃねーか",
+   "out": "そうだよどうでもいい事じゃねーか",
+   "edits": 0
+  },
+  {
+   "file": "mt_example_original/07.png",
+   "lang": "ja",
+   "truth": "フッ",
+   "out": "フッ",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/00.png",
+   "lang": "ja",
+   "truth": "みなさん今日からこのクラスで一緒にがんばりましょう",
+   "out": "みなさん\n今日からこのクラスで\n一緒にがんばりましょう",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/01.png",
+   "lang": "ja",
+   "truth": "ノートにかわいい動物を描いて精神統一",
+   "out": "ノートにかわいい動物を描いて精神統一",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/02.png",
+   "lang": "ja",
+   "truth": "朝からいきなり変な奴に会った…",
+   "out": "朝からいきなり\n変な奴に会った...",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/03.png",
+   "lang": "ja",
+   "truth": "あれ!",
+   "out": "あれ!",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/04.png",
+   "lang": "ja",
+   "truth": "調子狂うけど気にするな…",
+   "out": "調子狂うけど気にするな…",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/05.png",
+   "lang": "ja",
+   "truth": "こんな場所…3年間なんとかやり過ごすだけ…",
+   "out": "こんな場所...\n3年間なんとか\nやり過ごすだけ...",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/06.png",
+   "lang": "ja",
+   "truth": "さっきの…雨宮静久さん…だっけ!",
+   "out": "さっきの...雨宮静久さん...だっけ!",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/07.png",
+   "lang": "ja",
+   "truth": "先生",
+   "out": "先生",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/08.png",
+   "lang": "ja",
+   "truth": "同じクラスだったんだね!",
+   "out": "同じクラスだったんだね！",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/09.png",
+   "lang": "ja",
+   "truth": "ひぇ",
+   "out": "ひえ",
+   "edits": 1
+  },
+  {
+   "file": "ja_color_vertical/10.png",
+   "lang": "ja",
+   "truth": "ケガとか大丈夫だった?",
+   "out": "ケガとか大丈夫だった？",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/11.png",
+   "lang": "ja",
+   "truth": "え",
+   "out": "え",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/12.png",
+   "lang": "ja",
+   "truth": "ささっきのお節介焼き…!!",
+   "out": "さ さっきの\nお節介焼き...!!",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/13.png",
+   "lang": "ja",
+   "truth": "ワ",
+   "out": "7",
+   "edits": 1
+  },
+  {
+   "file": "ja_color_vertical/14.png",
+   "lang": "ja",
+   "truth": "俺は晴山空これから宜しく!",
+   "out": "俺は晴山空\nこれから宜しく!",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/15.png",
+   "lang": "ja",
+   "truth": "どッ",
+   "out": "どッ",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/16.png",
+   "lang": "ja",
+   "truth": "ドモ…",
+   "out": "ドモ...",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/17.png",
+   "lang": "ja",
+   "truth": "—わあ!",
+   "out": "ーーーわあ!",
+   "edits": 1
+  },
+  {
+   "file": "ja_color_vertical/18.png",
+   "lang": "ja",
+   "truth": "桜を見ると「執事とお嬢様」になる前の出会いを思い出す静久でした",
+   "out": "桜を見ると\n「執事とお嬢様」に\nなる前の出会いを\n思い出す静久でした",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/19.png",
+   "lang": "ja",
+   "truth": "お嬢様!桜の花綺麗ですねぇ!",
+   "out": "お嬢様!\n桜の花\n綺麗ですねぇ!",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/20.png",
+   "lang": "ja",
+   "truth": "そうだな執事…",
+   "out": "そうだな執事...",
+   "edits": 0
+  },
+  {
+   "file": "ja_color_vertical/21.png",
+   "lang": "ja",
+   "truth": "つづく",
+   "out": "つづく",
+   "edits": 0
+  },
+  {
+   "file": "ja_bw_starry/00.png",
+   "lang": "ja",
+   "truth": "半世紀流星でしたっけ。",
+   "out": "半世紀流星でしたっけ。",
+   "edits": 0
+  },
+  {
+   "file": "ja_bw_starry/01.png",
+   "lang": "ja",
+   "truth": "50年に一度の流星群。",
+   "out": "50年に一度の流星群。",
+   "edits": 0
+  },
+  {
+   "file": "ja_bw_starry/02.png",
+   "lang": "ja",
+   "truth": "平和な時代の幕開けには丁度いいな。",
+   "out": "平和な時代の幕開けには丁度いいな。",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/00.png",
+   "lang": "zh",
+   "truth": "哎呦……是一匹狼啊。",
+   "out": "呟呦……是一匹狼啊。",
+   "edits": 1
+  },
+  {
+   "file": "zh_color/01.png",
+   "lang": "zh",
+   "truth": "看起来活不成了。",
+   "out": "看起来活不成了。",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/02.png",
+   "lang": "zh",
+   "truth": "我们走吧。",
+   "out": "我们要走吧。",
+   "edits": 1
+  },
+  {
+   "file": "zh_color/03.png",
+   "lang": "zh",
+   "truth": "我想下去看看。",
+   "out": "我想下去看看。",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/04.png",
+   "lang": "zh",
+   "truth": "哦?",
+   "out": "哦？",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/05.png",
+   "lang": "zh",
+   "truth": "受了重伤。似乎是其他野兽造成的。",
+   "out": "受了重伤。似乎是其他野兽造成的。",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/06.png",
+   "lang": "zh",
+   "truth": "噗。",
+   "out": "嘆。",
+   "edits": 1
+  },
+  {
+   "file": "zh_color/07.png",
+   "lang": "zh",
+   "truth": "它好可怜啊。",
+   "out": "它好可怜啊。",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/08.png",
+   "lang": "zh",
+   "truth": "救救它好吗?",
+   "out": "救救它好吗？",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/09.png",
+   "lang": "zh",
+   "truth": "它在此地遇到我们,不正是因果定数之一吗?",
+   "out": "它在此地遇到我们，不正是因果定数之一吗？",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/10.png",
+   "lang": "zh",
+   "truth": "呼—",
+   "out": "呼",
+   "edits": 1
+  },
+  {
+   "file": "zh_color/11.png",
+   "lang": "zh",
+   "truth": "呵呵……它的生死自有因果定数,不用我们操心呢。",
+   "out": "呵呵……它的生死自有因果定数，不用我们操心呢。",
+   "edits": 0
+  },
+  {
+   "file": "zh_color/12.png",
+   "lang": "zh",
+   "truth": "这是我们天羽山龙族的宝物。",
+   "out": "这是我们天羽山龙族的宝物。",
+   "edits": 0
+  },
+  {
+   "file": "ko_manhwa/00.png",
+   "lang": "ko",
+   "truth": "아이고, 이번에도 반전은 없었구만. 뻔하구만, 뻔해! 티켓값이 아깝다!",
+   "out": "아이고,이번에도\n반전은 없었구만.\n뻔하구만, 뻔해!\n티켓값이 아깝다!",
+   "edits": 0
+  },
+  {
+   "file": "ko_manhwa/01.png",
+   "lang": "ko",
+   "truth": "무슨 소리! 반전이라면 있었지! 딘이 나기의 '절대영역'을 뚫었잖아!",
+   "out": "早絶 소리!",
+   "edits": 28
+  }
+ ],
+ "sec_per_crop": 0.725
+}

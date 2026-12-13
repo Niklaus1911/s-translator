@@ -1,0 +1,32 @@
+# Python environment and caches (recreate with uv; see app/FINDINGS.md)
+app/.venv/
+app/.tools/
+__pycache__/
+*.pyc
+
+# Downloaded model weights, cloned third-party repos and their builds (tens of GB, re-downloadable)
+app/models/
+
+# Generated outputs (regenerable by the stage and benchmark scripts); keep only the final comparison images
+app/out/*
+!app/out/final/
+
+# Other people's demo pages, fetched from where they were found (app/benchmarks/fetch_demo.py); only the list
+# of sources is in git
+samples/demo/*
+!samples/demo/sources.json
+
+# GPU / process crash dumps
+gpucore.*
+core
+core.*
+
+# secrets (API keys)
+.env
+
+# Your own pages, if you test on any (copyrighted material: never committed)
+samples/private/
+
+# CBZ/ZIP files anywhere are the owner's media or translations of it (s-translator writes outputs next to
+# its inputs, wherever they are): never committed
+*.cbz

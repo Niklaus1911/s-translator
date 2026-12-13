@@ -1,0 +1,237 @@
+"""Group detected text boxes (the OCR crops) into text blocks: one block = one utterance to translate and letter.
+
+Rules:
+  * boxes in the same balloon (a Koharu bubble mask, or else an ogkalu bubble box) always form one block;
+  * boxes outside any balloon merge only if they overlap, or are close (gap < 0.6 x char size) AND aligned
+    (side by side columns or stacked lines) AND have a similar character size (titles stay apart from body);
+  * a box in a balloon never merges with a box outside it, or with a box in another balloon, or with a box in
+    the other lobe of a double balloon (ogkalu finds each lobe; a box spanning two lobes is a union and dropped);
+  * crops listed in out/crops/<stem>/skip.json (art, signs, sound effects) and crops the OCR found no text in
+    (ocr_route.not_text_crops) are left out.
+Members are ordered for reading: vertical text right-to-left, horizontal text top-to-bottom.
+
+Usage: .venv/bin/python -I group.py [stem ...]   -> prints groups, compares with sample_script.json groups
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent
+OUT_ROOT = Path(os.environ.get("BENCH_OUT") or ROOT / "out")  # BENCH_OUT: a pipeline job's own folder
+DET = OUT_ROOT / "detect"
+CROPS = OUT_ROOT / "crops"
+
+
+def char_size(glyph_box):
+    """Typical source character size inside a box (column width for vertical text, line height for horizontal)."""
+    if glyph_box.sum() < 20:
+        return None
+    h, w = glyph_box.shape
+    proj = glyph_box.any(0) if h > w * 1.15 else glyph_box.any(1)
+    runs, start = [], None
+    for i, v in enumerate(list(proj) + [False]):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            runs.append(i - start)
+            start = None
+    runs = [r for r in runs if r >= 4]
+    if not runs:
+        return None
+    big = max(runs)
+    return float(np.median([r for r in runs if r >= 0.55 * big]))
+
+
+def orientation(glyph_box):
+    """True = vertical text. Vertical text has several column runs side by side (x projection) and one long run
+    down (y projection); horizontal text the other way round. Falls back to the box shape."""
+    def runs(proj):
+        n, on, length = 0, False, 0
+        for v in list(proj) + [False]:
+            if v:
+                length += 1
+                on = True
+            elif on:
+                n += length >= 4
+                on, length = False, 0
+        return n
+    h, w = glyph_box.shape
+    if glyph_box.sum() >= 20:
+        rx, ry = runs(glyph_box.any(0)), runs(glyph_box.any(1))
+        if rx != ry:
+            return rx > ry
+    return h > w * 1.15
+
+
+def group_blocks(stem):
+    det = json.loads((DET / f"{stem}.json").read_text())
+    boxes = json.loads((CROPS / stem / "boxes.json").read_text())
+    from ocr_route import not_text_crops
+    skip = not_text_crops(CROPS / stem)
+    boxes = [b for b in boxes if b["file"] not in skip]
+    glyph = np.asarray(Image.open(DET / f"{stem}.glyphs.png")) > 0
+    npz = np.load(DET / f"{stem}.masks.npz")
+    kbub = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
+    obub = [x["box"] for x in det["ogkalu"] if x["cls"] == "bubble"]
+
+    info = []
+    for b in boxes:
+        x0, y0, x1, y1 = [int(round(v)) for v in b["box"]]
+        x0, y0 = max(0, x0), max(0, y0)  # a box past the top/left edge: negative indices would wrap around
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        zone = None
+        for k, m in enumerate(kbub):
+            if m[cy, cx]:
+                zone = ("k", k)
+                break
+        if zone is None:
+            inside = [k for k, q in enumerate(obub) if q[0] <= cx <= q[2] and q[1] <= cy <= q[3]]
+            if inside:
+                k = min(inside, key=lambda k: (obub[k][2] - obub[k][0]) * (obub[k][3] - obub[k][1]))
+                zone = ("o", k)
+        # lobe: the smallest ogkalu balloon around the box. The Koharu mask often joins a double balloon (two
+        # connected lobes, one sentence each) into one shape; ogkalu still finds each lobe as its own balloon
+        inside = [k for k, q in enumerate(obub) if q[0] <= cx <= q[2] and q[1] <= cy <= q[3]]
+        lobe = min(inside, key=lambda k: (obub[k][2] - obub[k][0]) * (obub[k][3] - obub[k][1])) if inside else None
+        cs = char_size(glyph[y0:y1, x0:x1]) or 0.6 * min(x1 - x0, y1 - y0)
+        info.append({"file": b["file"], "box": [x0, y0, x1, y1], "zone": zone, "lobe": lobe, "char": cs,
+                     "cx": cx, "cy": cy, "vertical": orientation(glyph[y0:y1, x0:x1])})
+
+    def overlap_area(a, b):
+        return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+
+    def area(a):
+        return (a[2] - a[0]) * (a[3] - a[1])
+
+    def same_balloon(qa, qb):
+        """Two ogkalu boxes describe one balloon: one lies inside the other and they are of similar size (a
+        duplicate detection). A small box inside a much bigger one is a different balloon: the big box is a
+        detection spanning several balloons."""
+        small = min(area(qa), area(qb))
+        return overlap_area(qa, qb) >= 0.85 * small and small >= 0.5 * max(area(qa), area(qb))
+
+    def inside(c, q):
+        return q[0] <= c[0] <= q[2] and q[1] <= c[1] <= q[3]
+
+    def apart(a, b):
+        """The two boxes sit in different balloons or in different lobes of a double balloon, by ogkalu's
+        balloon boxes: different boxes that are not duplicates of one balloon, and not both boxes holding both
+        centres."""
+        if a["lobe"] is None or b["lobe"] is None or a["lobe"] == b["lobe"]:
+            return False
+        qa, qb = obub[a["lobe"]], obub[b["lobe"]]
+        if same_balloon(qa, qb):
+            return False
+        ca, cb = (a["cx"], a["cy"]), (b["cx"], b["cy"])
+        return not (inside(ca, qb) and inside(cb, qa))
+
+    def different_places(p, q):
+        """Text in two different balloons (Koharu masks, or ogkalu boxes that are not duplicates) or lobes."""
+        if p["zone"] is not None and q["zone"] is not None and p["zone"] != q["zone"]:
+            if not (p["zone"][0] == q["zone"][0] == "o" and same_balloon(obub[p["zone"][1]], obub[q["zone"][1]])):
+                return True
+        return apart(p, q)
+
+    # a detector box spanning the texts of two balloons or lobes is a union of them, not a block of its own: drop
+    # it, but only if its parts hold all of its text (a line that only the big box caught must not vanish)
+    union_boxes = set()
+    for i, a in enumerate(info):
+        parts = [b for j, b in enumerate(info) if j != i and area(b["box"]) < 0.95 * area(a["box"])
+                 and overlap_area(a["box"], b["box"]) >= 0.85 * area(b["box"])]
+        if not any(different_places(p, q) for p in parts for q in parts):
+            continue
+        x0, y0, x1, y1 = a["box"]
+        g = glyph[y0:y1, x0:x1]
+        cover = np.zeros_like(g)
+        for q in parts:
+            cover[max(0, q["box"][1] - y0):max(0, q["box"][3] - y0), max(0, q["box"][0] - x0):max(0, q["box"][2] - x0)] = True
+        if (g & ~cover).sum() <= 0.05 * max(1, g.sum()):
+            union_boxes.add(i)
+    info = [it for i, it in enumerate(info) if i not in union_boxes]
+
+    parent = list(range(len(info)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(i, j):
+        parent[find(i)] = find(j)
+
+    for i in range(len(info)):
+        for j in range(i + 1, len(info)):
+            a, b = info[i], info[j]
+            (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = a["box"], b["box"]
+            gx = max(0, max(ax0, bx0) - min(ax1, bx1))
+            gy = max(0, max(ay0, by0) - min(ay1, by1))
+            ox = min(ax1, bx1) - max(ax0, bx0)  # overlap lengths (negative = gap)
+            oy = min(ay1, by1) - max(ay0, by0)
+            c = min(a["char"], b["char"])
+            ov = max(0, ox) * max(0, oy)
+            amin = min((ax1 - ax0) * (ay1 - ay0), (bx1 - bx0) * (by1 - by0))
+            if a["zone"] is not None or b["zone"] is not None:
+                # same balloon: one utterance split by the detector is adjacent; parts of a double balloon
+                # (two lines of dialogue in connected lobes) are further apart
+                if a["zone"] == b["zone"] and (not apart(a, b) or ov > 0.25 * amin):
+                    if a["vertical"] and b["vertical"]:  # columns of one utterance sit side by side
+                        aligned = oy >= 0.5 * min(ay1 - ay0, by1 - by0)
+                    elif not a["vertical"] and not b["vertical"]:  # lines of one utterance are stacked
+                        aligned = ox >= 0.5 * min(ax1 - ax0, bx1 - bx0)
+                    else:
+                        aligned = False
+                    if ov > 0.25 * amin or (aligned and max(gx, gy) < 1.2 * c):
+                        union(i, j)
+                continue
+            similar = min(a["char"], b["char"]) >= 0.7 * max(a["char"], b["char"])
+            if ov > 0.25 * amin:
+                union(i, j)  # real overlap (a box inside a bigger one always joins it)
+                continue
+            if not similar:
+                continue
+            # continuation follows the writing direction: vertical text continues sideways (the next column),
+            # horizontal text downwards (the next line). A block stacked under vertical text is a new tier.
+            vert = a["vertical"] and b["vertical"]
+            horiz = not a["vertical"] and not b["vertical"]
+            side = gx < 0.6 * c and oy >= 0.3 * min(ay1 - ay0, by1 - by0)
+            stack = gy < 0.6 * c and ox >= 0.3 * min(ax1 - ax0, bx1 - bx0)
+            if (vert and side and gy == 0) or (horiz and stack and gx == 0):
+                union(i, j)
+
+    groups = {}
+    for i, it in enumerate(info):
+        groups.setdefault(find(i), []).append(it)
+    out = []
+    for members in groups.values():
+        vert = sum(m["vertical"] for m in members) * 2 >= len(members)
+        members.sort(key=(lambda m: (-m["box"][2], m["box"][1])) if vert else (lambda m: (m["box"][1], m["box"][0])))
+        xs0, ys0, xs1, ys1 = zip(*[m["box"] for m in members])
+        out.append({"files": [m["file"] for m in members], "box": [min(xs0), min(ys0), max(xs1), max(ys1)],
+                    "zone": members[0]["zone"], "vertical": vert})
+    # page reading order (manga: rows top to bottom, right to left inside a row)
+    out.sort(key=lambda g: (round(g["box"][1] / 150), -g["box"][2]))
+    return out
+
+
+def main(stems):
+    script = json.loads((ROOT / "sample_script.json").read_text())
+    total_bad = 0
+    for stem in stems or [k for k in script if not k.startswith("_") and "@" not in k]:
+        groups = group_blocks(stem)
+        auto = {frozenset(g["files"]) for g in groups}
+        hand = {frozenset(b["files"]) for b in script[stem]["blocks"]} if stem in script else set()
+        missing = [sorted(h) for h in hand - auto]
+        extra = [sorted(a) for a in auto - hand]
+        total_bad += len(missing)
+        print(f"{stem:<22} {len(groups):>2} blocks  hand {len(hand):>2}  "
+              + ("matches hand grouping" if not missing else f"DIFF hand-only {missing} auto-only {extra}"))
+    print("pages with differences:", total_bad)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

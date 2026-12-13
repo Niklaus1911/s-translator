@@ -1,0 +1,198 @@
+[
+ {
+  "file": "full/ja_bw_starry.png",
+  "url": "https://i.imgur.com/ANGHVhG.png",
+  "from": "https://github.com/ogkalu2/comic-translate (its README)",
+  "size": 918217,
+  "sha256": "5f4a741ec7115026290f6991d51b366ba6303db08c01bf6544a31c4a928660cc"
+ },
+ {
+  "file": "full/ja_color_bed.png",
+  "url": "https://user-images.githubusercontent.com/31543482/232265329-6a560438-e887-4f7f-b6a1-a61b8648f781.png",
+  "from": "https://github.com/zyddnys/manga-image-translator (its README)",
+  "size": 2843045,
+  "sha256": "dde9ae9e481e05cf3ea45da1ec83d1a6b0dd6cd6630eee88b4a161440dbeccd0"
+ },
+ {
+  "file": "full/ja_color_over_art.png",
+  "url": "https://user-images.githubusercontent.com/31543482/232265794-5ea8a0cb-42fe-4438-80b7-3bf7eaf0ff2c.png",
+  "from": "https://github.com/zyddnys/manga-image-translator (its README)",
+  "size": 1454576,
+  "sha256": "b8d9ad55843b692014f47576a27723b5fecbe5c417453dec261ce1f367889e6f"
+ },
+ {
+  "file": "full/ja_color_vertical.png",
+  "url": "https://user-images.githubusercontent.com/31543482/232264684-5a7bcf8e-707b-4925-86b0-4212382f1680.png",
+  "from": "https://github.com/zyddnys/manga-image-translator (its README)",
+  "size": 7302192,
+  "sha256": "7c4a55d231a22ebf7fc56a30e3bd117b731dd019631f3ae8876d1cacaa18ac20"
+ },
+ {
+  "file": "full/ko_manhwa.jpg",
+  "url": "https://i.imgur.com/KGwiHJh.jpg",
+  "from": "https://github.com/ogkalu2/comic-translate (its README)",
+  "size": 235142,
+  "sha256": "dbd342d5a97f3eca8884bf73871cb1c490c7ce048ee9b8578cf68896a2a60058"
+ },
+ {
+  "file": "full/koharu_det_1.jpg",
+  "url": "https://raw.githubusercontent.com/mayocream/koharu/2f184b43b74c98a6b4302971625a85bff91aecf9/crates/koharu-ml/benches/fixtures/object_detection/1.jpg",
+  "from": "https://github.com/mayocream/koharu (a benchmark fixture)",
+  "size": 683312,
+  "sha256": "8aacc7d005b95d221613208be5f5f323c12c7612c209cc620b7a4ab0c7adce42"
+ },
+ {
+  "file": "full/zh_color.jpg",
+  "url": "https://i.imgur.com/zk7yiKe.jpg",
+  "from": "https://github.com/ogkalu2/comic-translate (its README)",
+  "size": 2414513,
+  "sha256": "597a38dbda725e6887f3dcd6b2025860bb09ae8cab0dd66819f9b13e13297eb2"
+ },
+ {
+  "file": "inpaint/koharu_4k.jpg",
+  "url": "https://raw.githubusercontent.com/mayocream/koharu/2f184b43b74c98a6b4302971625a85bff91aecf9/crates/koharu-ml/benches/fixtures/inpaint/image_4k.jpg",
+  "from": "https://github.com/mayocream/koharu (a benchmark fixture; Landscape by Kano Motonobu, The Met, CC0 1.0)",
+  "size": 1743094,
+  "sha256": "1b6c0a50f8a4a5101d745bda7ee311abb3f4ee011433c71f83e71a9f718eec7a"
+ },
+ {
+  "file": "inpaint/koharu_4k_mask.png",
+  "url": "https://raw.githubusercontent.com/mayocream/koharu/2f184b43b74c98a6b4302971625a85bff91aecf9/crates/koharu-ml/benches/fixtures/inpaint/mask_4k.png",
+  "from": "https://github.com/mayocream/koharu (a benchmark fixture, from simple-lama-inpainting, Apache-2.0)",
+  "size": 30790,
+  "sha256": "53f772430d81b5ded3f0b243641b5595d921c37da3fd8f026036090a98d5bb57"
+ },
+ {
+  "file": "ocr-crops/expected_results.json",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/tests/data/expected_results.json",
+  "from": "https://github.com/kha-white/manga-ocr (its tests)",
+  "size": 1067,
+  "sha256": "596b9d646f0a5f44e7a84bc247fc0f1bd8e8ec48bea39261623f5f9d549f0412"
+ },
+ {
+  "file": "ocr-crops/koharu_title.png",
+  "url": "https://raw.githubusercontent.com/mayocream/koharu/2f184b43b74c98a6b4302971625a85bff91aecf9/crates/koharu-ml/benches/fixtures/ocr/title.png",
+  "from": "https://github.com/mayocream/koharu (a benchmark fixture)",
+  "size": 15867,
+  "sha256": "3d909c7c60740a12c2b1995d1841270c8cc144a1654609d8d543842a16592b32"
+ },
+ {
+  "file": "ocr-crops/mocr_00.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/00.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 9433,
+  "sha256": "2cc6eea476ea330f245a0ccd3b68d49046c05ed271dcd2455e2f17bbcfd6b7a9"
+ },
+ {
+  "file": "ocr-crops/mocr_01.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/01.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 34710,
+  "sha256": "3e17f5957ff318ebd82be06fbb9ec59a8536c894a39b5fa00426dd888e8c5b74"
+ },
+ {
+  "file": "ocr-crops/mocr_02.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/02.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 2877,
+  "sha256": "05f973a10e4cae22ce2ce18f5146c79aad698d4a9808d9791d35c5e5f2de78a4"
+ },
+ {
+  "file": "ocr-crops/mocr_03.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/03.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 18441,
+  "sha256": "d28e1ac5a202c0aa74448fdcac17cae42f4499c054681b82abef628c87821952"
+ },
+ {
+  "file": "ocr-crops/mocr_04.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/tests/data/images/04.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 90936,
+  "sha256": "98372b6a531cb6d89b97c3dfa789e8a199e242a8799e9b27c471641f45349c0e"
+ },
+ {
+  "file": "ocr-crops/mocr_05.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/05.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 3845,
+  "sha256": "89c988bbc13c01ed399c4a52f47994fe57c26d38f6481671d476e9bfe9adea27"
+ },
+ {
+  "file": "ocr-crops/mocr_06.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/06.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 9449,
+  "sha256": "deafa55a7c10887b87e7eb96da156148d2a478f633dccb3bd68f7dd2cb9f4415"
+ },
+ {
+  "file": "ocr-crops/mocr_07.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/07.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 15559,
+  "sha256": "786c1cbf6e87a5aede2129898a972685c920c640e823e89e19cf353a994d3894"
+ },
+ {
+  "file": "ocr-crops/mocr_08.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/08.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 7115,
+  "sha256": "b1102cb613b14d4917d6a01468537cfedb8e2de7474237f2876aafc29cdccfae"
+ },
+ {
+  "file": "ocr-crops/mocr_09.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/09.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 6301,
+  "sha256": "cbe935b2877e50f02554d05bdbba51cb7b36ab5e67f1f564eb5f780fce4b923c"
+ },
+ {
+  "file": "ocr-crops/mocr_10.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/10.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 3435,
+  "sha256": "818e72c922291756465b9c4a5ef75e7fb8cc02a9a9e7503091dfb7406c4c1748"
+ },
+ {
+  "file": "ocr-crops/mocr_11.jpg",
+  "url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/assets/examples/11.jpg",
+  "from": "https://github.com/kha-white/manga-ocr (examples from the Manga109-s dataset)",
+  "size": 14985,
+  "sha256": "079a5243e97096193831fe2a5c10b3078c7525cad5c732da01228df8445e1a8e"
+ },
+ {
+  "file": "reference/ja_bw_starry.comic-translate_en.png",
+  "url": "https://i.imgur.com/9zSh1DW.png",
+  "from": "https://github.com/ogkalu2/comic-translate (its README)",
+  "size": 994495,
+  "sha256": "25fee678e4d82801ee1f88eaea18c9d2adcda896372f166f47fba6132e1a2fa3"
+ },
+ {
+  "file": "reference/ja_color_bed.mit_zh.png",
+  "url": "https://user-images.githubusercontent.com/31543482/232265339-514c843a-0541-4a24-b3bc-1efa6915f757.png",
+  "from": "https://github.com/zyddnys/manga-image-translator (its README)",
+  "size": 2899262,
+  "sha256": "e2e8ee1fcc0efd11dacb987e723c30034b35b7ad1b08164fcd64bded92aaae33"
+ },
+ {
+  "file": "reference/ja_color_over_art.mit_zh.png",
+  "url": "https://user-images.githubusercontent.com/31543482/232265795-4bc47589-fd97-4073-8cf4-82ae216a88bc.png",
+  "from": "https://github.com/zyddnys/manga-image-translator (its README)",
+  "size": 1456663,
+  "sha256": "c02fc5139e4819e31a2cb0b40a7a8b6cb82207c43d03ef5209182cb0e1147db1"
+ },
+ {
+  "file": "reference/ko_manhwa.comic-translate_en.jpg",
+  "url": "https://i.imgur.com/B8RMbRQ.jpg",
+  "from": "https://github.com/ogkalu2/comic-translate (its README)",
+  "size": 305296,
+  "sha256": "3956a57ef9c01417b28b6dff932689893514f19e4315ce8b23bb8ccb2ccabdbf"
+ },
+ {
+  "file": "reference/zh_color.comic-translate_en.jpg",
+  "url": "https://i.imgur.com/4ycSi8j.jpg",
+  "from": "https://github.com/ogkalu2/comic-translate (its README)",
+  "size": 2876794,
+  "sha256": "c0eb7087d6cf4d3c15228c8416a0c5edb79d4757560b33206d017be7815c12b3"
+ }
+]

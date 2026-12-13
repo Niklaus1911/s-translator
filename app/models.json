@@ -1,0 +1,706 @@
+[
+ {
+  "dir": "mayocream__koharu-layout-rfdetr-seg-2xl-1152",
+  "group": "base",
+  "for": "detection: balloons, text, SFX, panels (Koharu RF-DETR)",
+  "hf": "mayocream/koharu-layout-rfdetr-seg-2xl-1152",
+  "rev": "aed55fdb8ca953c6bec33cf6ed6dd52a9b72bfa2",
+  "license": "other (RF-DETR Apache-2.0; fine-tuned on Manga109, see its README)",
+  "files": {
+   "model.safetensors": {
+    "size": 161292684,
+    "sha256": "9bf6d2cbd7793c956d8c857bb1672a396eb7f100eb0682f86830d05e31168efb"
+   },
+   "README.md": {
+    "size": 6374,
+    "sha256": "29cea599fdd44ccf97aa1c8f84f22324aabd2fab13efbe52ff8ec5db32c4b612"
+   }
+  }
+ },
+ {
+  "dir": "ogkalu__comic-text-and-bubble-detector",
+  "group": "base",
+  "for": "detection: second opinion (RT-DETR)",
+  "hf": "ogkalu/comic-text-and-bubble-detector",
+  "rev": "16e8a622f91fabc6b5b65c96d32d1183f8843546",
+  "license": "Apache-2.0",
+  "files": {
+   "README.md": {
+    "size": 396,
+    "sha256": "d95c8c6218ed9b3fad97cdb7e16f7f00482a21ac18c05b71c8572b08ebabf3a1"
+   },
+   "config.json": {
+    "size": 2320,
+    "sha256": "b6d707933e12e9593a7025604be1c95add70a6db371fdd1532e8854e2256e072"
+   },
+   "model.safetensors": {
+    "size": 171543900,
+    "sha256": "037930a861e67870eb345be01b28cc70d7e2b7956528e48ee0ebdb0c093df80d"
+   },
+   "preprocessor_config.json": {
+    "size": 470,
+    "sha256": "7e9e2245806aa3ef068a5321f5eebee3116fa4cec560173231954ffaca930eca"
+   }
+  }
+ },
+ {
+  "dir": "a-b-c-x-y-z__Manga-Text-Segmentation-2025",
+  "group": "base",
+  "for": "glyph segmenter (pixel mask of the letters)",
+  "hf": "a-b-c-x-y-z/Manga-Text-Segmentation-2025",
+  "rev": "2dde9eeb03e81692c1562059451c2bf30e1a13da",
+  "license": "not stated",
+  "files": {
+   "model.pth": {
+    "size": 216911417,
+    "sha256": "a0a895dc385608554a81ca765b0c62d654462c2bac661abdff63634985ab37fc"
+   },
+   "README.md": {
+    "size": 2361,
+    "sha256": "cfc158799393c4d81c15c04cb6bff67215c7ea2c1e6b312d601ba84a4551c8db"
+   }
+  }
+ },
+ {
+  "dir": "JustANormalTinkerer__hayai-ocr-v2.5-nova",
+  "group": "base",
+  "for": "OCR: Hayai reads every crop and picks the language",
+  "hf": "JustANormalTinkerer/hayai-ocr-v2.5-nova",
+  "rev": "2803d0dc005fa4396ab1e7c5a472d2c450a247f7",
+  "license": "Apache-2.0",
+  "files": {
+   "README.md": {
+    "size": 10484,
+    "sha256": "1ecc6eae28d5d8297c48592b288d9099943fe94ff4ad288923fed79df38c69ef"
+   },
+   "config.json": {
+    "size": 367,
+    "sha256": "880c99360c77733032fe06e94de8123dca21610cab782c6df43e4e26c9d37c41"
+   },
+   "configuration_hayai.py": {
+    "size": 401,
+    "sha256": "47abd38cf1bae7aef27d01f5b8b4aa0960a7bc625a8afad79c4762ff5e5ed970"
+   },
+   "model.safetensors": {
+    "size": 627709088,
+    "sha256": "ac63cd177c5b68bd91e18dd4408e0400461c7cf19f484b0da1643e232d1ffc3a"
+   },
+   "modeling_hayai.py": {
+    "size": 45551,
+    "sha256": "3409131b4a35fc1bc1f0d7c40f906f79d10f57476f40fe05939c5a1a0ba9d527"
+   },
+   "tokenizer.json": {
+    "size": 1247253,
+    "sha256": "f8a0a909c628a684fe463094614e236a8b1d3609e7770f77e7beafaf1056bf13"
+   },
+   "tokenizer_config.json": {
+    "size": 244,
+    "sha256": "6fb6c69afaedf1275872d3e62e276fd4467bd00da7a84cbbb5566a2cd28f58f6"
+   }
+  }
+ },
+ {
+  "dir": "muscgab__manga-ocr-base-CPT-flex",
+  "group": "base",
+  "for": "OCR: Japanese (CPT-flex)",
+  "hf": "muscgab/manga-ocr-base-CPT-flex",
+  "rev": "9cc15742f8dc37cb5222a6569839bc774dfc0392",
+  "license": "CC BY-NC-SA 4.0",
+  "files": {
+   "LICENSE_MODEL": {
+    "size": 20850,
+    "sha256": "e66c269d4819aaab34b49ef5220c4ddab6756f21bb5180761a4eb8561f2b7bbd"
+   },
+   "NOTICE.md": {
+    "size": 3392,
+    "sha256": "7bb21efbfcf431cce6759f13aa222123e7a72d53fd3e923690e087b6fead04f9"
+   },
+   "README.md": {
+    "size": 4838,
+    "sha256": "43c5ea420adbf3f4592001a69484c2d967b827cf7230d6aab09921d7376fe0b8"
+   },
+   "README_zh.md": {
+    "size": 4351,
+    "sha256": "f6024f2f980761ef48641f1aead2bd127adfa00937cd5574862d6a38040a106f"
+   },
+   "SHA256SUMS": {
+    "size": 564,
+    "sha256": "6a69b29ea9bbe76b04d9b5beccab994ae82d475a967a32aed7efd089b98c0bab"
+   },
+   "config.json": {
+    "size": 950,
+    "sha256": "f155e8eb46b9adfe7d4465afd665fbe156fbdc4357dae4bebe626cdabe90c25a"
+   },
+   "model.safetensors": {
+    "size": 443766032,
+    "sha256": "d2f507aead9c9dd9fd02660d2825363edd36aba6ba1bbf6b387519f153f69ef0"
+   },
+   "nar_vocabulary_6817.json": {
+    "size": 48538,
+    "sha256": "9f1059427b54216c869dbf1244157f86bef74b1a0061c46a6001402c6f0c1dbf"
+   }
+  }
+ },
+ {
+  "dir": "PaddlePaddle__PaddleOCR-VL-1.6-GGUF",
+  "group": "base",
+  "for": "OCR: Korean and Chinese (PaddleOCR-VL 1.6 on llama-server)",
+  "hf": "PaddlePaddle/PaddleOCR-VL-1.6-GGUF",
+  "rev": "511b09642bb324401f15f97cc23bc67e8f0a291d",
+  "license": "Apache-2.0",
+  "files": {
+   "PaddleOCR-VL-1.6-GGUF-mmproj.gguf": {
+    "size": 881770560,
+    "sha256": "204d757d7610d9b3faab10d506d69e5b244e32bf765e2bab2d0167e65e0a058a"
+   },
+   "PaddleOCR-VL-1.6-GGUF.gguf": {
+    "size": 935769056,
+    "sha256": "f3ae46ec885050acf4b3d31944431e1fd90d50664fb09126af4a3c050ba14ee8"
+   },
+   "README.md": {
+    "size": 14958,
+    "sha256": "5e792c58507ad4b939eedacdd28f909f78b2dec848dafbaa1ea4d5659e287f8d"
+   },
+   "chat_template.jinja": {
+    "size": 1831,
+    "sha256": "1369e43952c7a84e834be95732d65111e96cbefe30aa32a4826eca344f5ef939"
+   }
+  }
+ },
+ {
+  "dir": "sdcpp",
+  "group": "quality",
+  "for": "quality mode: FLUX.2-klein 4B on sd-server",
+  "hf": "leejet/FLUX.2-klein-4B-GGUF",
+  "rev": "3b1f5a9dc3abb32238b053aeb3d823c30afdacbd",
+  "license": "Apache-2.0",
+  "files": {
+   "flux-2-klein-4b-Q8_0.gguf": {
+    "size": 4300629440,
+    "sha256": "0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28"
+   }
+  }
+ },
+ {
+  "dir": "sdcpp",
+  "group": "quality",
+  "for": "quality mode: FLUX.2-klein's text encoder (Qwen3-4B)",
+  "hf": "unsloth/Qwen3-4B-GGUF",
+  "rev": "22c9fc8a8c7700b76a1789366280a6a5a1ad1120",
+  "license": "Apache-2.0",
+  "files": {
+   "Qwen3-4B-Q8_0.gguf": {
+    "size": 4280405792,
+    "sha256": "eed555233267a33c7e8ee31682762cc7751b3f6d224039086e0e846f05fffa5d"
+   }
+  }
+ },
+ {
+  "dir": "sdcpp",
+  "group": "quality",
+  "for": "quality mode: FLUX.2's VAE (small decoder)",
+  "hf": "black-forest-labs/FLUX.2-small-decoder",
+  "rev": "a3efc24f613ef42d9428af62fdbd6f5fd8856c4a",
+  "license": "Apache-2.0",
+  "files": {
+   "full_encoder_small_decoder.safetensors": {
+    "size": 249519092,
+    "sha256": "ea4273f02d1fafbf8e1d1c2cf6018ed8748652eb0bf34f2dd91171f16f15ab62"
+   }
+  }
+ },
+ {
+  "dir": "tencent__Hy-MT2-7B-GGUF",
+  "group": "offline",
+  "for": "offline translation (Hy-MT2-7B on llama-server)",
+  "hf": "tencent/Hy-MT2-7B-GGUF",
+  "rev": "ab8472660ac61fac25f1af43fac2599d52a8a775",
+  "license": "Apache-2.0",
+  "files": {
+   "HY-MT2-7B-Q8_0.gguf": {
+    "size": 7981928896,
+    "sha256": "58b3ad55dd6f6fa08c695cddc34fb5f8f708a844f78ae10508071914b0ed67c0"
+   },
+   "LICENSE.txt": {
+    "size": 11635,
+    "sha256": "746750afa6af28fe4f8b326751ad2a40c700d2e5c459c0a1f6a2e76d99ace224"
+   },
+   "README.md": {
+    "size": 15276,
+    "sha256": "9c9054f91dc86809e5da4d187a16b69ce39ebf02143767b1253bf1f26f1206a1"
+   }
+  }
+ },
+ {
+  "dir": "sdxl-inpaint",
+  "group": "osor",
+  "for": "ERASE_ART=osor: the SDXL inpainting base (fp16)",
+  "hf": "diffusers/stable-diffusion-xl-1.0-inpainting-0.1",
+  "rev": "115134f363124c53c7d878647567d04daf26e41e",
+  "license": "CreativeML Open RAIL++-M",
+  "files": {
+   "model_index.json": {
+    "size": 690,
+    "sha256": "308a792b15086bf89807b88729ef80d33d5b8264b14a96b57d2c92b5ab7f5a53"
+   },
+   "scheduler/scheduler_config.json": {
+    "size": 479,
+    "sha256": "a8e9a8517e8739938ea85819012bad195d41ccb3e11e2501cf196da64099b1f6"
+   },
+   "text_encoder/config.json": {
+    "size": 746,
+    "sha256": "46ae51fa8bde7817168d97faa0556cc0ac42ec0a7a53248bab4a52f8f5866f13"
+   },
+   "text_encoder/model.fp16.safetensors": {
+    "size": 246144867,
+    "sha256": "fc83cf401d930147807e7c44021c164bcc5508c9d4cc0ff35f4e354685ca9cd0"
+   },
+   "text_encoder_2/config.json": {
+    "size": 758,
+    "sha256": "fbcd3aad07a99e28d4c51550bd798903922083527ec69ad026f25699518af82d"
+   },
+   "text_encoder_2/model.fp16.safetensors": {
+    "size": 1389382884,
+    "sha256": "a8622bd41f8d359df484fdf9de091edb9337a2fd747f0a5c9c320a62e24d1fd3"
+   },
+   "tokenizer/merges.txt": {
+    "size": 524619,
+    "sha256": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"
+   },
+   "tokenizer/special_tokens_map.json": {
+    "size": 472,
+    "sha256": "c4864a9376a8401918425bed71fc14fc0e81f9b59ec45c1cf96cccb2df508eac"
+   },
+   "tokenizer/tokenizer_config.json": {
+    "size": 737,
+    "sha256": "19d7b034cb0cc3ce9766c2231373ab8aa8991fc72e2c8f76558bfaae3de0d563"
+   },
+   "tokenizer/vocab.json": {
+    "size": 1059962,
+    "sha256": "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349"
+   },
+   "tokenizer_2/merges.txt": {
+    "size": 524619,
+    "sha256": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"
+   },
+   "tokenizer_2/special_tokens_map.json": {
+    "size": 460,
+    "sha256": "f118ab3a983206e4f32583448de6bd6aae4ee21869135cef1f5848a753cdaab6"
+   },
+   "tokenizer_2/tokenizer_config.json": {
+    "size": 725,
+    "sha256": "c9d23941f76a41cbd50eda9290f57be7828f0a7a677939e9ef181f7e12bd1bdf"
+   },
+   "tokenizer_2/vocab.json": {
+    "size": 1059962,
+    "sha256": "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349"
+   },
+   "unet/config.json": {
+    "size": 1932,
+    "sha256": "aaedf41fbcb29d2d8725241413b8525bd97005dea3f86d8056199469032537e9"
+   },
+   "unet/diffusion_pytorch_model.fp16.safetensors": {
+    "size": 5135178560,
+    "sha256": "6470840731e98cc16713ddf3ac7ee458c9fdbcb881a98c6727cd4a938f227d3f"
+   },
+   "vae/config.json": {
+    "size": 659,
+    "sha256": "b822341e6125efedebffb8e3f35e7288aab06bb4c49853d50a16964bf104a727"
+   },
+   "vae/diffusion_pytorch_model.fp16.safetensors": {
+    "size": 167335338,
+    "sha256": "4ad62825e5c8b31eefb77355ba6693785619bf7d669d9b1a6fd9f19dec6d65b3"
+   }
+  }
+ },
+ {
+  "dir": "osor",
+  "group": "osor",
+  "for": "ERASE_ART=osor: OSOR-SDXL phase-2 weights",
+  "hf": "QinmingZhou/OSOR",
+  "rev": "9288156766b1df44e5f50fb697876a6f2fd8c062",
+  "license": "CreativeML Open RAIL++-M (OSOR-SDXL weights)",
+  "files": {
+   "osor-sdxlinpainting/weights/sdxlinpainting_phase2.pth": {
+    "size": 3112296806,
+    "sha256": "4f6abee0f152919fa8faca1895820ee531adb2b42b5de25db2e9a311aa47face"
+   }
+  }
+ },
+ {
+  "dir": "kha-white__manga-ocr-base",
+  "group": "bench",
+  "for": "OCR benchmark: manga-ocr",
+  "hf": "kha-white/manga-ocr-base",
+  "rev": "aa6573bd10b0d446cbf622e29c3e084914df9741",
+  "license": "Apache-2.0",
+  "files": {
+   "README.md": {
+    "size": 705,
+    "sha256": "32f413afcc4295151e77d25202c5c5d81ef621b46f947da1c3bde13256dc0d5f"
+   },
+   "config.json": {
+    "size": 77546,
+    "sha256": "8c0e395de8fa699daaac21aee33a4ba9bd1309cfbff03147813d2a025f39f349"
+   },
+   "preprocessor_config.json": {
+    "size": 228,
+    "sha256": "af4eb4d79cf61b47010fc0bc9352ee967579c417423b4917188d809b7e048948"
+   },
+   "pytorch_model.bin": {
+    "size": 444135475,
+    "sha256": "c63e0bb5b3ff798c5991de18a8e0956c7ee6d1563aca6729029815eda6f5c2eb"
+   },
+   "special_tokens_map.json": {
+    "size": 112,
+    "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+   },
+   "tokenizer_config.json": {
+    "size": 486,
+    "sha256": "d775ad1deac162dc56b84e9b8638f95ed8a1f263d0f56f4f40834e26e205e266"
+   },
+   "vocab.txt": {
+    "size": 24072,
+    "sha256": "344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d"
+   }
+  }
+ },
+ {
+  "dir": "muscgab__manga-ocr-charspot-small",
+  "group": "bench",
+  "for": "OCR benchmark: charspot-small",
+  "hf": "muscgab/manga-ocr-charspot-small",
+  "rev": "72ca29202673880ca9c67b1c02c107535be4472b",
+  "license": "CC BY-NC-SA 4.0",
+  "files": {
+   "LICENSE": {
+    "size": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+   },
+   "LICENSE_MODEL": {
+    "size": 20850,
+    "sha256": "e66c269d4819aaab34b49ef5220c4ddab6756f21bb5180761a4eb8561f2b7bbd"
+   },
+   "NOTICE.md": {
+    "size": 3097,
+    "sha256": "6f81dc2287f230c2d1329dd819552313d2e920e64d820c36f2a514073a449d35"
+   },
+   "README.md": {
+    "size": 16451,
+    "sha256": "5291292e48d623bf3eb2e503e77e9c230a6f1058f582c9a5faccad99a7581253"
+   },
+   "config.json": {
+    "size": 645,
+    "sha256": "fbab49bfbfee9e9fee22e74288202a7928e268e9b03de185aa9e206614b0a65c"
+   },
+   "manga_ocr_charspot_small/__init__.py": {
+    "size": 2560,
+    "sha256": "8693db4d83b64d8e2fdd994901c3c7ae2af6135041e0ecbcdcf98460ab48e1c7"
+   },
+   "manga_ocr_charspot_small/backends/__init__.py": {
+    "size": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "manga_ocr_charspot_small/backends/cuda.py": {
+    "size": 19080,
+    "sha256": "60cbe33a615265ccdd6f85aa580d14f6526d26e60499f2fe68cf537f0a708235"
+   },
+   "manga_ocr_charspot_small/backends/onnx.py": {
+    "size": 1380,
+    "sha256": "2da0c938e3f4c623969cdfb39f1279a20e8e09fecfb088850d67e4e5e7f70ca9"
+   },
+   "manga_ocr_charspot_small/cli.py": {
+    "size": 1052,
+    "sha256": "0919dbc6354d2abb7b02fc70d3c38ff5e51757a0ba1aba38fc8fb4be1d070f28"
+   },
+   "manga_ocr_charspot_small/core.py": {
+    "size": 5511,
+    "sha256": "a907e94f21b40641027d014dfea36df6489997809dd053dca3987d4965650a65"
+   },
+   "manga_ocr_charspot_small/gpu_preprocess.py": {
+    "size": 4920,
+    "sha256": "391647938bce2d5cc425097ff4fd14fa270c6b68ac9026cf0cc60dcd6af8a598"
+   },
+   "manga_ocr_charspot_small/model.py": {
+    "size": 9651,
+    "sha256": "4ec554862b56171bbd85a42b7e27d88621b24617a5ddbbffd2091dfe421e7895"
+   },
+   "model.onnx": {
+    "size": 43992111,
+    "sha256": "05fb79760f8e3dbc989b61f23a34c46b511818a2166573ce7e41d994f4403843"
+   },
+   "model.safetensors": {
+    "size": 43860012,
+    "sha256": "3dec28460e10353b8a12d0e6d252bff9b892ec2d12ffb7a3d81ae02532963286"
+   },
+   "pyproject.toml": {
+    "size": 698,
+    "sha256": "1d02cb72c1dfa6cff8ef343a68b1b6a1c5e7cf3edbe7dea2a743bd85f058c44a"
+   },
+   "vocab.json": {
+    "size": 62244,
+    "sha256": "9f72fc7852b1432bcb61b3b94b2e4cd8abef52b01e9051550a6a3070e2b314d5"
+   }
+  }
+ },
+ {
+  "dir": "muscgab__manga-ocr-nar-small",
+  "group": "bench",
+  "for": "OCR benchmark: nar-small",
+  "hf": "muscgab/manga-ocr-nar-small",
+  "rev": "81ff4f3313263d1da349946a9dd20d14e0fb0e66",
+  "license": "CC BY-NC-SA 4.0",
+  "files": {
+   "LICENSE": {
+    "size": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+   },
+   "LICENSE_MODEL": {
+    "size": 20850,
+    "sha256": "e66c269d4819aaab34b49ef5220c4ddab6756f21bb5180761a4eb8561f2b7bbd"
+   },
+   "NOTICE.md": {
+    "size": 3000,
+    "sha256": "2ac6cbd920832dd5c7038866a3e36c4bb9174d074c2a492ba0e5165948cd173f"
+   },
+   "README.md": {
+    "size": 13810,
+    "sha256": "c6bb4267968bfd27bc21a630945ceb7bf025e1b15c91710bf5210761ac16c4f9"
+   },
+   "config.json": {
+    "size": 1597,
+    "sha256": "54fd29bce9c1b7d19942dc6f0100596a8d20bb7a056d07b003860e33bdffbb85"
+   },
+   "coreml/mangaocr_nar_small_fp16.mlpackage/Manifest.json": {
+    "size": 617,
+    "sha256": "6f94922f0b0aa9e14c44c73357c13fbaa9b3e96cc65c954cd227da758044621b"
+   },
+   "manga_ocr_nar_small/__init__.py": {
+    "size": 3209,
+    "sha256": "1722e61d47d8bbba1bb647f6824f814465bab661b865c4b9eff0fbdb64475872"
+   },
+   "manga_ocr_nar_small/backends/__init__.py": {
+    "size": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "manga_ocr_nar_small/backends/coreml.py": {
+    "size": 4381,
+    "sha256": "32bbd83365cc90b0984f9b60bfde98e12e29d543780e0d0ee7286aeb44e6fd4f"
+   },
+   "manga_ocr_nar_small/backends/cuda.py": {
+    "size": 4861,
+    "sha256": "9444ec966fc20379ab629d84cbf8dde818f88b45c6cd4425652612bcb60e7b8e"
+   },
+   "manga_ocr_nar_small/backends/onnx.py": {
+    "size": 2513,
+    "sha256": "7d40d263d3d0d8e9651f82891834f6c57af917a5603f6bee1ed42532628ff007"
+   },
+   "manga_ocr_nar_small/cli.py": {
+    "size": 1070,
+    "sha256": "6c4683a08b2952bef17f19a75767457f494b289997a97cadf9a9edd33a126710"
+   },
+   "manga_ocr_nar_small/gpu_preprocess.py": {
+    "size": 5140,
+    "sha256": "bba5d0be5ba897f9e81874385a1565f6de25857411cd718ace1a1fa70b13bd08"
+   },
+   "manga_ocr_nar_small/model.py": {
+    "size": 13771,
+    "sha256": "3f6e9bbbc8081f74b965957ea58e5a0a04c881c01be835880db8bcd2fd88a3cb"
+   },
+   "manga_ocr_nar_small/preprocess.py": {
+    "size": 2883,
+    "sha256": "9241c63b7fb58244671e4e02e4d8ae4589a963e843477fa0ad503f0f0167f7cd"
+   },
+   "manga_ocr_nar_small/vocab.py": {
+    "size": 693,
+    "sha256": "3f9be9ccdd6bd29836140875e6e5d49bcb0df6482ff4e326b75e48d61c27a669"
+   },
+   "mangaocr_nar_small/__init__.py": {
+    "size": 525,
+    "sha256": "67b32c509ed986645bdab3a50c8378535e6ceeb480faafc114103dd93fe9cb80"
+   },
+   "model.safetensors": {
+    "size": 216838548,
+    "sha256": "16e46e2c1adf6743acea068f386fca62dd7f5f8a0bdb2ebfbcd7f49dde5c9e4a"
+   },
+   "nar_vocabulary_6817.json": {
+    "size": 48538,
+    "sha256": "9f1059427b54216c869dbf1244157f86bef74b1a0061c46a6001402c6f0c1dbf"
+   },
+   "onnx/mangaocr_nar_small_fp32.onnx": {
+    "size": 213095336,
+    "sha256": "5ee628dfd40c59c522022d87c31f8f903104198877b9ba4cf795603dc540dcf5"
+   },
+   "pyproject.toml": {
+    "size": 846,
+    "sha256": "2790f043c7087b2998079661196948c74915b37c1b9344ead0fdc09aa184e6e8"
+   }
+  }
+ },
+ {
+  "dir": "genshiai-daichi__baberu-ocr",
+  "group": "bench",
+  "for": "OCR benchmark: baberu",
+  "hf": "genshiai-daichi/baberu-ocr",
+  "rev": "b9868433dbda3ed9ba1357d008599ff4ada873d5",
+  "license": "Apache-2.0",
+  "files": {
+   "LICENSE": {
+    "size": 11348,
+    "sha256": "186332043e82fcfdbeb0b8e0e8d77b63d97ffa3dd9d91ccf7cef1377d8ab345b"
+   },
+   "README.md": {
+    "size": 17798,
+    "sha256": "d31cd71973dc91247ab791cb376890101a13e32cc1e41b8ebf991c919a75c416"
+   },
+   "build_manga109s_split.py": {
+    "size": 11680,
+    "sha256": "403812e9a716c5892f870ee6d06b1ad5eec064a78dadba2b8df82f70e6657abb"
+   },
+   "build_ocr_index.py": {
+    "size": 2705,
+    "sha256": "f20dbc7f99260c7876caebd0c6fb55c615f8862d2e73539f885050c9ad87f5ca"
+   },
+   "config.json": {
+    "size": 972,
+    "sha256": "243f4199d5f9dc702480895d5c85085bf72a7ccd19fd56c2b57074b15f16a6b0"
+   },
+   "configuration_baberu.py": {
+    "size": 4846,
+    "sha256": "1746d4c5f20851a7f1db1ab996c7e4d6c0e22a30068e932951b114d47dce0a36"
+   },
+   "data_baberu.py": {
+    "size": 10892,
+    "sha256": "1831eca59f0bf9e0078dd8843f1913b00ca8a1a14c93f990dfb0eacf636884e4"
+   },
+   "data_fineweb.py": {
+    "size": 7142,
+    "sha256": "29d94698b693526350e865197734465b9f6d1998c295b048eea3bf926b280c67"
+   },
+   "data_ocr.py": {
+    "size": 11320,
+    "sha256": "1a10ddd83d592b77d4775e10fa48c6459acb9d209aea65663427ecbc402817f7"
+   },
+   "generation_config.json": {
+    "size": 269,
+    "sha256": "1941f05f35c3528c002f1577d5ab32454313d09a556f22c687384d1893fd968f"
+   },
+   "inference.py": {
+    "size": 7660,
+    "sha256": "7320ae2bd874a3237495693e2556949105e097a2283887ac42d6bbd804d2ddc2"
+   },
+   "manga109s_split.json": {
+    "size": 2058,
+    "sha256": "200f2ee6318889e4964fdc1d634c5fd19abae2b94dcdbcdc8404ada47ec7ea7a"
+   },
+   "model.safetensors": {
+    "size": 451347624,
+    "sha256": "653e08348a6cc7e91222a784c339d89904208d9e86ca31321837f592ef718d99"
+   },
+   "modeling_baberu.py": {
+    "size": 35504,
+    "sha256": "1cb3601d3712430784c3ed091d3b146b5454c7fe00bbab235e85a7255c34e47d"
+   },
+   "ocr_pairs.py": {
+    "size": 4351,
+    "sha256": "00ece77f8d4f40f1e53e1fae438ed90e2eacac82d9879e0f3c1b63c3fe3eb034"
+   },
+   "onnx/decoder_prefill_int8.onnx": {
+    "size": 35133596,
+    "sha256": "187a59cb61d3870f1f97c9eb027eb34ff19d023fba801cda113a13870be0b724"
+   },
+   "onnx/decoder_step_int8.onnx": {
+    "size": 34715466,
+    "sha256": "46640b0b3db77f0f0eef660bbe5dc9126a5e0fb49eb2786b2edba7b0371d9769"
+   },
+   "onnx/vision_fp16.onnx": {
+    "size": 172917304,
+    "sha256": "12dd22685ea75c0da3166be9dc3c2622a21d99a9919320d9192702f388e55e5c"
+   },
+   "onnx/vision_int4.onnx": {
+    "size": 52293486,
+    "sha256": "1967ecef502e4c1e1e7c512ea0a2e06396b39ded87a8a9cc77bd7db2e981a361"
+   },
+   "onnx_infer.py": {
+    "size": 4969,
+    "sha256": "64d42f4c94c4b2b609c996616e8c518e4c552988a14c5237eb10e6c656093e8e"
+   },
+   "tokenization_baberu.py": {
+    "size": 6377,
+    "sha256": "e3045630779ce61d71877cefb6034172e2defd5e0be5611c45dedbaebcdf035c"
+   },
+   "tokenizer/tokenizer_config.json": {
+    "size": 937,
+    "sha256": "c6c8004b1d310bd7c56455387c25cdf4da28594bbd5713aaa3fddfd5eac8f483"
+   },
+   "tokenizer/vocab.json": {
+    "size": 130761,
+    "sha256": "681de4eb83154a397af49e2ddae4705041b12a22e16fe00860b829e889e5f47c"
+   },
+   "train_ocr.py": {
+    "size": 14724,
+    "sha256": "5268b39b3b84278252b5a69bffc39212afa62a62306423e2350a8de6a646c939"
+   },
+   "train_text.py": {
+    "size": 17523,
+    "sha256": "2e9ac985c906434a8deaf7310df83b870b6d111430103e35cc84ea65e1f2e2b4"
+   }
+  }
+ },
+ {
+  "dir": "adambarbato__PaddleOCR-VL-For-Manga-GGUF",
+  "group": "bench",
+  "for": "OCR benchmark: PaddleOCR-VL for manga",
+  "hf": "adambarbato/PaddleOCR-VL-For-Manga-GGUF",
+  "rev": "d9c36e1e8bbaf35b59d539ad3276c52655b5d3e9",
+  "license": "Apache-2.0",
+  "files": {
+   "PaddleOCR-VL-For-Manga-BF16.gguf": {
+    "size": 935768736,
+    "sha256": "d1169945b5230a382fa46ec0846604fd1c57e1ae0e975bb09cce44e5524d142a"
+   },
+   "PaddleOCR-VL-For-Manga-mmproj-BF16.gguf": {
+    "size": 881770496,
+    "sha256": "076ebbe9b259925e7b4fcaaeee5a7b0ec24ed5ff52dd12531458cee89a95c2ff"
+   },
+   "README.md": {
+    "size": 6866,
+    "sha256": "701631162bd4c8697352cfca8cd91f59e5c96e8d8699852f559dc7d56087f126"
+   }
+  }
+ },
+ {
+  "dir": "lama",
+  "group": "base",
+  "for": "erasing over artwork: LaMa, manga-tuned (fast mode, and the fallback in quality mode)",
+  "url": "https://github.com/Sanster/models/releases/download/AnimeMangaInpainting/anime-manga-big-lama.pt",
+  "license": "Apache-2.0 (LaMa)",
+  "files": {
+   "anime-manga-big-lama.pt": {
+    "size": 205717870,
+    "sha256": "479d3afdcb7ed2fd944ed4ebcc39ca45b33491f0f2e43eb1000bd623cfb41823"
+   }
+  }
+ },
+ {
+  "dir": "lama",
+  "group": "bench",
+  "for": "erase benchmarks: the original big LaMa",
+  "url": "https://github.com/Sanster/models/releases/download/add_big_lama/big-lama.pt",
+  "license": "Apache-2.0 (LaMa)",
+  "files": {
+   "big-lama.pt": {
+    "size": 205669692,
+    "sha256": "344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9"
+   }
+  }
+ },
+ {
+  "dir": "_src_manga-ocr-CPT",
+  "group": "base",
+  "for": "the manga_ocr_cpt package (CPT-flex's code; setup.sh installs it)",
+  "git": "https://github.com/muscgab/manga-ocr-CPT",
+  "rev": "3a267af89df14d4e399a3a7a82c924eb6eebf3fb",
+  "license": "Apache-2.0 (the code; the model weights are CC BY-NC-SA 4.0)"
+ }
+]

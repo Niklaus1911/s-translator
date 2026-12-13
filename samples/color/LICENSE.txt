@@ -1,0 +1,5 @@
+Pages in this folder: "Pepper&Carrot" by David Revoy, www.peppercarrot.com
+Episode 37 "The Tears of the Phoenix" (pages 1-3) and episode 31 "The Fight" (page 2),
+Korean (kr) and English (en) editions, downloaded from https://www.peppercarrot.com/0_sources/
+License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+Used here as local test material for the s-translator pipeline (heavily painted colour pages).

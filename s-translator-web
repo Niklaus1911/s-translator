@@ -1,0 +1,8 @@
+#!/bin/sh
+# s-translator-web: the web app (app/web.py), for a phone or a tablet on the home network. It is off unless you
+# start it here; Ctrl-C stops it. Works from any folder, also through a symlink. See README.md.
+#   s-translator-web --lan                  open it to the devices on your network (it shows the address and the code)
+#   s-translator-web --lan --browse ~/Manga also offer the chapters in that folder of this PC
+#   s-translator-web                        only this PC can open it
+here=$(dirname "$(readlink -f "$0")")
+exec "$here/app/.venv/bin/python" -I "$here/app/web.py" "$@"

@@ -1,0 +1,7 @@
+#!/bin/sh
+# s-translator-gui: the desktop app (app/gui.py), on the app's venv with PyQt6 from PyPI, so it needs nothing
+# from the distro. Works from any folder, also through a symlink. See README.md.
+#   s-translator-gui [CHAPTER ...]     open it (chapters given are added to its list)
+#   s-translator-gui --install-menu    add it to the application menu
+here=$(dirname "$(readlink -f "$0")")
+exec "${S_TRANSLATOR_GUI_PYTHON:-$here/app/.venv/bin/python}" -I "$here/app/gui.py" "$@"

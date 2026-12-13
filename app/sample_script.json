@@ -1,0 +1,954 @@
+{
+ "_note": "Sample English for lettering tests (my own translations of the hand-checked source text). Each block lists the crop files (out/crops/<page>/NN.png) it covers; overlapping crops of one paragraph are grouped by hand here, the pipeline will do this automatically later. 'crop' limits the output to part of the page.",
+ "ko_manhwa": {
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "Ugh, no twist this time either. So predictable! What a waste of a ticket!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "What are you talking about? There *was* a twist! Dean broke through Nagi's \"Absolute Zone\"!"
+   }
+  ]
+ },
+ "mt_example_original": {
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "This brat still doesn't get what he's done."
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "What do I do!? I could still hide it somewhere..."
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "But he's not cute at all."
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "...Huh?"
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "It's none of *my* business. Should I just leave him?"
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "......"
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "Yeah. It doesn't matter anyway."
+   },
+   {
+    "files": [
+     "07.png"
+    ],
+    "text": "Heh."
+   }
+  ]
+ },
+ "ja_color_vertical": {
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "Everyone, starting today, let's all do our best together in this class."
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "Drawing cute animals in my notebook to calm my mind."
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "I ran into a weirdo first thing this morning..."
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "Huh!"
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "He throws me off, but don't let it get to you..."
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "This place... I *just* have to get through three years somehow..."
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "You're... Shizuku Amamiya from earlier, right!"
+   },
+   {
+    "files": [
+     "07.png"
+    ],
+    "text": "Teacher"
+   },
+   {
+    "files": [
+     "08.png"
+    ],
+    "text": "So we're in the same class!"
+   },
+   {
+    "files": [
+     "09.png"
+    ],
+    "text": "Eek"
+   },
+   {
+    "files": [
+     "10.png"
+    ],
+    "text": "Are you okay? Not hurt or anything?"
+   },
+   {
+    "files": [
+     "11.png"
+    ],
+    "text": "Huh?"
+   },
+   {
+    "files": [
+     "12.png"
+    ],
+    "text": "Th-the busybody from earlier...!!"
+   },
+   {
+    "files": [
+     "13.png"
+    ],
+    "text": "Wah"
+   },
+   {
+    "files": [
+     "14.png"
+    ],
+    "text": "I'm Sora Hareyama. Nice to meet you!"
+   },
+   {
+    "files": [
+     "15.png"
+    ],
+    "text": "Ba-dump"
+   },
+   {
+    "files": [
+     "16.png"
+    ],
+    "text": "H-hey..."
+   },
+   {
+    "files": [
+     "17.png"
+    ],
+    "text": "Wow!"
+   },
+   {
+    "files": [
+     "18.png"
+    ],
+    "text": "Whenever she sees cherry blossoms, Shizuku remembers how they met, before they became \"the butler and the young lady.\""
+   },
+   {
+    "files": [
+     "19.png"
+    ],
+    "text": "My lady! Aren't the cherry blossoms beautiful?"
+   },
+   {
+    "files": [
+     "20.png"
+    ],
+    "text": "They are, butler..."
+   },
+   {
+    "files": [
+     "21.png"
+    ],
+    "text": "To be continued"
+   }
+  ]
+ },
+ "ja_aisazu_003": {
+  "crop": [
+   827,
+   0,
+   1654,
+   1170
+  ],
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "When I lived at home, I really did leave everything to Mom, didn't I."
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "It's true what they say: a hardworking mom raises a daughter who can't do a thing."
+   },
+   {
+    "files": [
+     "07.png"
+    ],
+    "text": "Getting this excited over a mere rice cooker..."
+   },
+   {
+    "files": [
+     "08.png"
+    ],
+    "text": "If I bought a fridge or a TV, I'd probably lose my mind."
+   },
+   {
+    "files": [
+     "09.png"
+    ],
+    "text": "Maybe I've turned into someone who can't live without ramen."
+   },
+   {
+    "files": [
+     "11.png"
+    ],
+    "text": "But why am I eating ramen as a side dish, anyway?"
+   },
+   {
+    "files": [
+     "12.png"
+    ],
+    "text": "But ramen with rice is just so good."
+   },
+   {
+    "files": [
+     "15.png"
+    ],
+    "text": "Long time no see! Yoshimasa's Instant Ramen Lessons, Part 3"
+   },
+   {
+    "files": [
+     "16.png",
+     "17.png",
+     "18.png",
+     "19.png",
+     "20.png"
+    ],
+    "text": "THE KYUSHU RAMEN CHAPTER. Ramen has regional flavors too. Most ramen sold in Kyushu uses tonkotsu (pork bone) soup as its base. Some, like Yokaton, are sold nationwide, but Marutai, Yatai Ramen and Umakacchan are only found in Kyushu. The first two are stick-shaped noodles, unusual for instant ramen. Without the waves, it just doesn't feel instant to me."
+   },
+   {
+    "files": [
+     "22.png",
+     "23.png",
+     "24.png"
+    ],
+    "text": "Why do people in Kyushu love a white soup like pork bone broth, anyway? (I think it's tasty, though.) Is there some deep reason? If anyone knows, please tell me. The Umakacchan commercial only airs in Kyushu, too. Its mascot is Roppei from Hosei Hasegawa's \"Hakatakko Junjo.\""
+   },
+   {
+    "files": [
+     "25.png"
+    ],
+    "text": "Umakacchan is real tasty!!"
+   }
+  ]
+ },
+ "pc_e06p01": {
+  "source": "Pepper&Carrot ep. 6 by David Revoy, CC BY 4.0 (zh edition); English is our own translation of the OCR",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "Oh no, I forgot to close the window before bed again..."
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "...What a wind!"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "...But why can I see the city of Komona from my window?"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "I... I must have fallen asleep by accident!"
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "The Potion Contest!"
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "Where am I?!?"
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "Wait a minute..."
+   }
+  ]
+ },
+ "pc_e06p02": {
+  "source": "Pepper&Carrot ep. 6 by David Revoy, CC BY 4.0 (zh edition); English is our own translation of the OCR",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "!!!!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "Carrot! You thought of taking me to the contest? You're so sweet!"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "Im-pres-sive!"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "You even remembered to bring a potion, my clothes and my hat..."
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "Let's see which potion you brought..."
+   }
+  ]
+ },
+ "pc_e06p03": {
+  "source": "Pepper&Carrot ep. 6 by David Revoy, CC BY 4.0 (zh edition); English is our own translation of the OCR",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "WHAT?!!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "As Mayor of Komona, I declare the Potion Contest open!"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "Even though it's the very first Potion Contest, our city welcomes no fewer than four witches!"
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "Please give a warm round of applause to:"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "Komona City Potion Contest"
+   }
+  ]
+ },
+ "pc_e06p04": {
+  "source": "Pepper&Carrot ep. 6 by David Revoy, CC BY 4.0 (zh edition); English is our own translation of the OCR",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "...And finally, our last contestant, from Squirrel's End: Pepper!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "...Our third contestant, from the Land of the Setting Moons: Shichimi!"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "...And let's not forget our local witch, Komona's very own Saffron!"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "From the great Technologikal Union, we're honored to welcome the cheerful and brilliant Coriander!"
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "Let the contest begin!"
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "Scores will be decided by how loud the audience applauds!"
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "...my Zombie Potion!"
+   },
+   {
+    "files": [
+     "07.png"
+    ],
+    "text": "...No need to fear death anymore, thanks to..."
+   },
+   {
+    "files": [
+     "08.png"
+    ],
+    "text": "First up, Coriander will present her potion."
+   },
+   {
+    "files": [
+     "09.png"
+    ],
+    "text": "Ladies and gentlemen..."
+   }
+  ]
+ },
+ "pc_e31p02": {
+  "source": "Pepper&Carrot by David Revoy, CC BY 4.0 (kr edition); English is our own translation of the OCR",
+  "blocks": [
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "Gravitationas Shieldus!"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "I won't go down without a fight!"
+   }
+  ]
+ },
+ "pc_e37p01": {
+  "source": "Pepper&Carrot by David Revoy, CC BY 4.0 (kr edition); English is our own translation of the OCR",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "Oh, it must be market day!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "Phew..."
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "It feels so good to be here!"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "Let's grab something to eat before we start the climb."
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "I knew you'd like it!"
+   }
+  ]
+ },
+ "pc_e37p02": {
+  "source": "Pepper&Carrot by David Revoy, CC BY 4.0 (kr edition); English is our own translation of the OCR",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "WANTED"
+   }
+  ]
+ },
+ "pc_e37p03": {
+  "source": "Pepper&Carrot by David Revoy, CC BY 4.0 (kr edition); English is our own translation of the OCR",
+  "blocks": [
+   {
+    "files": [
+     "00.png",
+     "01.png"
+    ],
+    "text": "Let's go. We need to get out of here before someone recognizes us."
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "We've got bigger problems right now..."
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "They really put these up *everywhere*."
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "Even in a place this remote!"
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "That light..."
+   },
+   {
+    "files": [
+     "07.png"
+    ],
+    "text": "Bingo!"
+   },
+   {
+    "files": [
+     "08.png",
+     "09.png"
+    ],
+    "text": "We're definitely close to the nest."
+   }
+  ]
+ },
+ "pc_e06p01@long": {
+  "stem": "pc_e06p01",
+  "lang": "en",
+  "source": "Pepper&Carrot ep. 6 by David Revoy, CC BY 4.0 (zh edition); English is our own translation of the OCR | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "Oh no, not again! I completely forgot to close the window before going to bed last night..."
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "...Wow, what an incredibly strong wind!"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "...But wait, why on earth can I see the whole city of Komona from my bedroom window?"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "I... I must have accidentally fallen asleep while I was still working on my potion!"
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "The Potion Contest is today!"
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "Where in the world am I right now?!?"
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "Hold on, wait just a minute..."
+   }
+  ]
+ },
+ "pc_e06p02@long": {
+  "stem": "pc_e06p02",
+  "lang": "en",
+  "source": "Pepper&Carrot ep. 6 by David Revoy, CC BY 4.0 (zh edition); English is our own translation of the OCR | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "!!!!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "Carrot! You actually thought of taking me all the way to the contest? You're the sweetest cat in the whole world!"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "Im-pres-sive!"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "And you even remembered to bring along a potion, a change of clothes, and my favorite hat..."
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "Okay, let's see which of my potions you decided to bring..."
+   }
+  ]
+ },
+ "pc_e06p03@long": {
+  "stem": "pc_e06p03",
+  "lang": "en",
+  "source": "Pepper&Carrot ep. 6 by David Revoy, CC BY 4.0 (zh edition); English is our own translation of the OCR | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "WHAT?!!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "As the Mayor of Komona, it is my great pleasure to declare the Potion Contest officially open!"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "And even though this is only the very first Potion Contest ever held here, our wonderful city is proud to welcome no fewer than four witches!"
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "So please, everyone, give a big, warm round of applause to:"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "Komona City Potion Contest"
+   }
+  ]
+ },
+ "pc_e06p04@long": {
+  "stem": "pc_e06p04",
+  "lang": "en",
+  "source": "Pepper&Carrot ep. 6 by David Revoy, CC BY 4.0 (zh edition); English is our own translation of the OCR | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "...And finally, last but certainly not least, our final contestant, who comes all the way from Squirrel's End: Pepper!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "...Our third contestant, who traveled here from the faraway Land of the Setting Moons: the talented Shichimi!"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "...And of course, let's not forget our very own local witch, the pride of Komona: Saffron!"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "From the great and powerful Technologikal Union, we are deeply honored to welcome the ever-cheerful and absolutely brilliant Coriander!"
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "Let the first-ever Potion Contest officially begin!"
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "The scores will be decided by the applause meter, so the louder the audience cheers, the better!"
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "...my extraordinary Zombification Potion!"
+   },
+   {
+    "files": [
+     "07.png"
+    ],
+    "text": "...Thanks to my invention, nobody ever needs to be afraid of death anymore, because..."
+   },
+   {
+    "files": [
+     "08.png"
+    ],
+    "text": "First up, Coriander will now present her potion to the judges and the audience."
+   },
+   {
+    "files": [
+     "09.png"
+    ],
+    "text": "Ladies and gentlemen, distinguished guests..."
+   }
+  ]
+ },
+ "mt_example_original@long": {
+  "stem": "mt_example_original",
+  "lang": "en",
+  "source": " | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "This little brat still doesn't understand what he's done, does he?"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "What am I supposed to do now!? Maybe I could still hide it somewhere before anyone notices..."
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "But honestly, he's not even a little bit cute."
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "...Huh? What was that?"
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "It's really none of *my* business, is it? Should I just leave him here and walk away?"
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "......"
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "Yeah, whatever. It doesn't really matter either way."
+   },
+   {
+    "files": [
+     "07.png"
+    ],
+    "text": "Heh heh."
+   }
+  ]
+ },
+ "ko_manhwa@long": {
+  "stem": "ko_manhwa",
+  "lang": "en",
+  "source": " | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "Ugh, there wasn't any plot twist this time either. It was so incredibly predictable! What a complete waste of a perfectly good movie ticket!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "What are you even talking about? Of course there *was* a twist! Dean actually managed to break through Nagi's legendary \"Absolute Zone\"!"
+   }
+  ]
+ },
+ "pc_e37p01@long": {
+  "stem": "pc_e37p01",
+  "lang": "en",
+  "source": "Pepper&Carrot by David Revoy, CC BY 4.0 (kr edition); English is our own translation of the OCR | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "00.png"
+    ],
+    "text": "Oh, look at all those stalls! Today must be market day!"
+   },
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "Phew... finally."
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "It feels so incredibly good to finally be back on solid ground!"
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "Let's grab something to eat and stock up on supplies before we start climbing the volcano."
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "I just knew you would absolutely love this place!"
+   }
+  ]
+ },
+ "pc_e37p03@long": {
+  "stem": "pc_e37p03",
+  "lang": "en",
+  "source": "Pepper&Carrot by David Revoy, CC BY 4.0 (kr edition); English is our own translation of the OCR | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "00.png",
+     "01.png"
+    ],
+    "text": "Come on, let's go. We need to get out of this town before somebody recognizes us from the posters."
+   },
+   {
+    "files": [
+     "04.png"
+    ],
+    "text": "Besides, we've got much bigger problems to deal with right now..."
+   },
+   {
+    "files": [
+     "03.png"
+    ],
+    "text": "Wow, they really managed to put these posters up absolutely *everywhere*."
+   },
+   {
+    "files": [
+     "05.png"
+    ],
+    "text": "Even all the way out here, in a place this remote!"
+   },
+   {
+    "files": [
+     "06.png"
+    ],
+    "text": "Hey, look at that strange light over there..."
+   },
+   {
+    "files": [
+     "07.png"
+    ],
+    "text": "Bingo! Found it!"
+   },
+   {
+    "files": [
+     "08.png",
+     "09.png"
+    ],
+    "text": "We must definitely be getting really close to the dragon's nest now."
+   }
+  ]
+ },
+ "pc_e31p02@long": {
+  "stem": "pc_e31p02",
+  "lang": "en",
+  "source": "Pepper&Carrot by David Revoy, CC BY 4.0 (kr edition); English is our own translation of the OCR | stress test: deliberately wordy translation (~1.7x)",
+  "blocks": [
+   {
+    "files": [
+     "01.png"
+    ],
+    "text": "Gravitationas Shieldus!"
+   },
+   {
+    "files": [
+     "02.png"
+    ],
+    "text": "No way am I going down without putting up a real fight!"
+   }
+  ]
+ }
+}

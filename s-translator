@@ -1,0 +1,5 @@
+#!/bin/sh
+# s-translator: translate manga chapters (CBZ/ZIP, folders of pages, images) into English. See README.md.
+# Works from any folder, also through a symlink (e.g. ln -s "$PWD/s-translator" ~/.local/bin/ in the checkout).
+here=$(dirname "$(readlink -f "$0")")
+exec "$here/app/.venv/bin/python" -I "$here/app/cli.py" "$@"

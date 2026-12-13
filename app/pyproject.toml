@@ -1,0 +1,39 @@
+# The venv (app/.venv): everything the pipeline, the command and the desktop app need, for Python 3.12 from
+# uv (never the distro's). ../setup.sh installs it exactly as uv.lock has it (uv sync --frozen). To change a package:
+# edit the list, `uv lock`, `uv sync --inexact` (inexact keeps the three OCR packages setup.sh installs from models/).
+[project]
+name = "s-translator"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "albumentations==2.0.8",
+    "diffusers==0.42.1",
+    "lpips==0.1.4",
+    "manga-ocr==0.1.16",
+    "onnxruntime==1.31.1",
+    "peft==0.21.2",
+    "pyphen==0.18.1",
+    "PyQt6==6.12.0",  # the desktop app, with its own Qt (nothing from the distro)
+    "rapidfuzz==3.14.6",
+    "rfdetr==1.7.0",
+    "segmentation-models-pytorch==0.6.0",
+    # PyTorch for ROCm 7.2, from PyTorch's index; llama-server and sd-server use its ROCm libraries too (rocm_env.py):
+    # they were built with ROCm 7.2 and abort on 7.1's runtime (FINDINGS, "Independent of the distro")
+    "torch==2.13.0+rocm7.2",
+    "torchvision==0.28.0+rocm7.2",
+    "triton-rocm==3.7.1",  # torch's own, listed so that it comes from PyTorch's index too (uv's sources are per direct dependency)
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+[[tool.uv.index]]
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm7.2"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-rocm" }
+torchvision = { index = "pytorch-rocm" }
+triton-rocm = { index = "pytorch-rocm" }

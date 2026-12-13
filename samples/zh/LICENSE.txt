@@ -1,0 +1,4 @@
+Pages in this folder: "Pepper&Carrot" episode 6 "The Potion Contest", by David Revoy, www.peppercarrot.com
+Simplified Chinese (cn) and English (en) editions, downloaded from https://www.peppercarrot.com/0_sources/
+License: Creative Commons Attribution 4.0 International (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/
+Used here only as local test material for the s-translator pipeline (translated/re-lettered derivatives).

@@ -1,0 +1,77 @@
+"""Malformed DeepSeek JSON types must retry or keep the old text. No network, GPU or .env reads."""
+import io
+import json
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import translate  # noqa: E402
+
+failures = []
+
+
+def check(name, test):
+    try:
+        test()
+    except Exception as e:
+        failures.append(name)
+        print(f"FAIL: {name}: {type(e).__name__}: {e}")
+    else:
+        print(f"ok: {name}")
+
+
+def response(content):
+    return io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(content)}}]}).encode())
+
+
+with patch.object(translate, "load_env", lambda: None), patch.dict(translate.os.environ,
+        {"DEEPSEEK_API_KEY": "synthetic-unused-value"}), patch.object(translate.time, "sleep", lambda _: None):
+    def retry_types():
+        for bad in (None, [], 7, "not an object", True):
+            with patch.object(translate.urllib.request, "urlopen", side_effect=[response(bad), response({"1": "Hello"})]) as request:
+                out, names = translate.ds_translate("p", [{"src": "こんにちは"}], {"1": 0}, {}, "", [])
+                assert out == {"1": "Hello"} and names == {} and request.call_count == 2
+    check("page translation retries non-object JSON replies and recovers", retry_types)
+
+    def exhausted():
+        with patch.object(translate.urllib.request, "urlopen", side_effect=lambda *a, **k: response([])):
+            try:
+                translate.ds_chat([], tries=2)
+            except RuntimeError:
+                return
+            raise AssertionError("non-object JSON escaped the request boundary")
+    check("exhausted malformed replies raise the normal request error", exhausted)
+
+    def envelope():
+        with patch.object(translate.urllib.request, "urlopen", side_effect=[io.BytesIO(b"null"), response({})]) as request:
+            assert translate.ds_chat([]) == {} and request.call_count == 2
+    check("malformed response envelopes retry instead of crashing", envelope)
+
+with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
+    crops = Path(directory)
+    (crops / "p").mkdir()
+    (crops / "p/boxes.json").write_text(json.dumps([{"file": "a.png", "box": [0, 0, 100, 100]}]))
+    old = "This is a long line that needs shortening."
+    layout = [{"tight": True, "box": [0, 0, 100, 100], "size": 8, "page_size": 16}]
+
+    def shorten(value):
+        entry = {"translator": "deepseek-flash", "blocks": [{"files": ["a.png"], "src": "source", "text": old}]}
+        with patch.object(translate, "CROPS", crops), patch.object(translate, "ds_chat", lambda *a, **k: {"text": value}):
+            count = translate.shorten_page("p", entry, layout)
+        return count, entry["blocks"][0]["text"]
+
+    def invalid_shorter():
+        for bad in (None, 7, False, [], {}, "", "   "):
+            assert shorten(bad) == (0, old)
+    check("non-string and empty shortened text leaves the original intact", invalid_shorter)
+
+    def valid_shorter():
+        assert shorten("  A short line.  ") == (1, "A short line.")
+    check("valid shorter English is still accepted", valid_shorter)
+
+if failures:
+    raise AssertionError(f"{len(failures)} checks failed")
+print("all passed")

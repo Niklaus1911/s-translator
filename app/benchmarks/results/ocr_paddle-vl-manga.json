@@ -1,0 +1,90 @@
+{
+ "summary": {
+  "engine": "paddle-vl-manga",
+  "cer": 0.058823529411764705,
+  "exact": 8,
+  "n": 13,
+  "load_s": 0.0,
+  "sec_per_crop": 0.722
+ },
+ "rows": [
+  {
+   "file": "mocr_00.jpg",
+   "truth": "素直にあやまるしか",
+   "out": "素直にあやまるしか",
+   "edits": 0
+  },
+  {
+   "file": "mocr_01.jpg",
+   "truth": "立川で見た〝穴〟の下の巨大な眼は…",
+   "out": "立川で見た穴の下の巨大な眼は…",
+   "edits": 2
+  },
+  {
+   "file": "mocr_02.jpg",
+   "truth": "実戦剣術も一流です",
+   "out": "実戦剣術も一流です",
+   "edits": 0
+  },
+  {
+   "file": "mocr_03.jpg",
+   "truth": "第30話重苦しい闇の奥で静かに呼吸づきながら",
+   "out": "30話　重苦しい闇の奥で静かに呼吸づきながら",
+   "edits": 1
+  },
+  {
+   "file": "mocr_04.jpg",
+   "truth": "きのうハンバーグとってゴメン!!!",
+   "out": "きのうハンバーグとって\nゴメン!!!",
+   "edits": 0
+  },
+  {
+   "file": "mocr_05.jpg",
+   "truth": "ぎゃっ",
+   "out": "ぎゃっ",
+   "edits": 0
+  },
+  {
+   "file": "mocr_06.jpg",
+   "truth": "ピンポーーン",
+   "out": "ピンポーン",
+   "edits": 0
+  },
+  {
+   "file": "mocr_07.jpg",
+   "truth": "LINK!私達7人の力でガノンの塔の結界をやぶります",
+   "out": "⼹⽹！私達7⼈の⼒でガノンの塔の結界をやぶります",
+   "edits": 4
+  },
+  {
+   "file": "mocr_08.jpg",
+   "truth": "ファイアパンチ",
+   "out": "ファイアペンチ",
+   "edits": 1
+  },
+  {
+   "file": "mocr_09.jpg",
+   "truth": "少し黙っていろ",
+   "out": "沙し黙っていろ",
+   "edits": 1
+  },
+  {
+   "file": "mocr_10.jpg",
+   "truth": "わかるかな〜?",
+   "out": "わかるかな～？",
+   "edits": 0
+  },
+  {
+   "file": "mocr_11.jpg",
+   "truth": "警察にも先生にも町中の人達に!!",
+   "out": "警察にも先生にも町中の人達に！！",
+   "edits": 0
+  },
+  {
+   "file": "koharu_title.png",
+   "truth": "対策委員会です!",
+   "out": "対策委員会です！",
+   "edits": 0
+  }
+ ]
+}
