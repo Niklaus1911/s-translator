@@ -160,7 +160,7 @@ def ours(path):
     try:
         with zipfile.ZipFile(path) as z:
             return z.comment.startswith(MARK)
-    except (OSError, zipfile.BadZipFile):
+    except Exception:  # (not a ZIP, or one zipfile can't read: not ours)
         return False
 
 
@@ -184,35 +184,51 @@ def _renameat2(old, new, flags):
 
 
 def publish(tmp, out, code):
-    """Put a finished CBZ (tmp) in place as out without ever writing over someone's file, in one step: where none is,
-    a rename that fails if one turned up meanwhile; where one is, the two are swapped, and if the one that was there
-    isn't ours (a raw: stranger) they are swapped back. FileExistsError then, tmp left as it is. On a file system
-    without these renames, a check, then the rename (only then a raw arriving in between could be replaced)."""
+    """Put a finished CBZ (tmp) in place as out without ever writing over, or deleting, someone's file. It is first
+    renamed to a name of its own that no cleanup removes; then, where no file is, renamed to out by a rename that
+    fails if one turned up meanwhile; where one is, swapped with it, and if the one that was there isn't ours (a raw:
+    stranger), swapped back. If anything fails after the swap, the file that was there stays under that name (the
+    error says which), never deleted. FileExistsError when out isn't ours, or this file system can't do these renames
+    (then nothing is replaced: another output folder will do)."""
     import errno
     import os
+    import secrets
     unsupported = (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP)
+    out = Path(out)
+    stage = out.with_name(f".{out.name}.{secrets.token_hex(4)}.incoming")
+    os.rename(tmp, stage)
     try:
-        _renameat2(tmp, out, 1)
+        _renameat2(stage, out, 1)  # RENAME_NOREPLACE
         return
     except OSError as e:
-        if e.errno not in (errno.EEXIST, *unsupported):
+        if e.errno != errno.EEXIST:
+            os.rename(stage, tmp)
+            if e.errno in unsupported:
+                raise FileExistsError(f"the output folder can't take {out.name} safely (its file system can't "
+                                      "rename without replacing): choose another output folder") from e
             raise
-        exists = e.errno == errno.EEXIST
-    if exists:
-        try:
-            _renameat2(tmp, out, 2)  # (ours at out now; what was there at tmp)
-        except OSError as e:
-            if e.errno not in unsupported:
-                raise
-        else:
-            if stranger(tmp, code):
-                _renameat2(tmp, out, 2)  # (swapped back: the raw where it was, ours at tmp)
-                raise FileExistsError(f"{Path(out).name} isn't one of our translations; it was left as it is")
-            os.unlink(tmp)
-            return
-    if stranger(out, code):
-        raise FileExistsError(f"{Path(out).name} isn't one of our translations; it was left as it is")
-    os.replace(tmp, out)
+    try:
+        _renameat2(stage, out, 2)  # RENAME_EXCHANGE: ours at out, what was there at stage
+    except OSError as e:
+        os.rename(stage, tmp)
+        if e.errno in unsupported:
+            raise FileExistsError(f"{out.name} can't be replaced safely in the output folder (its file system can't "
+                                  "swap files): choose another output folder") from e
+        raise
+    try:
+        theirs = stranger(stage, code)
+    except Exception:
+        theirs = True
+    if not theirs:
+        os.unlink(stage)  # (our earlier translation)
+        return
+    try:
+        _renameat2(stage, out, 2)  # (back: theirs at out, ours at stage)
+    except OSError as e:
+        raise FileExistsError(f"{out.name} isn't one of our translations; it couldn't be put back, and is now "
+                              f"{stage.name} in the same folder: rename it back") from e
+    os.rename(stage, tmp)
+    raise FileExistsError(f"{out.name} isn't one of our translations; it was left as it is")
 
 
 def output_code(name):

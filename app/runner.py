@@ -224,8 +224,11 @@ def report(root, cbz, work, out, code, s, attempts):
         for stem, why in sorted(sm["failed"].items(), key=lambda kv: num.get(kv[0], 0)):
             why = ": ".join(why.split(": ")[:2]) if s["private"] else why
             lines.append(f"  page {num.get(stem, '?')}: kept untranslated ({why})")
-    lines.append(f"output: {out.name}" if out.exists() else f"no output ({code})" if isinstance(code, str) else
-                 f"no output (pipeline exit {code})")
+    if isinstance(code, str) and code.startswith("refused"):  # (a file there is someone else's, not an output)
+        lines.append(f"no output ({code})")
+    else:
+        lines.append(f"output: {out.name}" if out.exists() else f"no output ({code})" if isinstance(code, str) else
+                     f"no output (pipeline exit {code})")
     rep = report_of(out, s["to"])
     write_whole(rep, "\n".join(lines) + "\n")
     return rep
@@ -248,16 +251,16 @@ def run_job(root, cbz):
     end = languages.suffix(s["to"]) + ".cbz"
     # (with another "to" since, the job starts over, named anew)
     out = root / "outbox" / out_f.read_text() if out_f.exists() and out_f.read_text().endswith(end) else None
-    if out is not None:
+    if out is not None:  # (resumed: the names are still this job's if its reservation names it)
         rep = report_of(out, s["to"])
         try:
-            first = rep.read_text().split("\n", 1)[0] if rep.exists() else None
-        except OSError:
-            first = ""
-        if first is None:  # (a job from before reports were written at once: its report's name taken now)
-            write_whole(rep, f"{cbz.name}\nnot finished yet\n")
-        elif first != cbz.name:  # (another file's report has the name: this job is named anew)
+            mine = rep.exists() and f"job: {jid}" in rep.read_text().splitlines()
+        except (OSError, ValueError):  # (unreadable, or not text: someone else's)
+            mine = False
+        if not mine and (rep.exists() or out.exists()):  # (another job's, or from before reservations: named anew)
             out = None
+        elif not mine:  # (a job from before reservations, nothing in the way: its names taken now)
+            write_whole(rep, f"{cbz.name}\nnot finished yet\njob: {jid}\n")
     if out is None:
         out, k = root / "outbox" / f"{cbz.stem}{end}", 2
         while out.exists() or report_of(out, s["to"]).exists():  # an earlier job's output, or report, stays
@@ -266,7 +269,7 @@ def run_job(root, cbz):
         # (its report is written now, so the name is taken: a later job never picks it, even while this one waits
         # to resume; report() writes the outcome over it)
         write_whole(report_of(out, s["to"]),
-                    f"{cbz.name}\nnot finished yet (started {time.strftime('%Y-%m-%d %H:%M')})\n")
+                    f"{cbz.name}\nnot finished yet (started {time.strftime('%Y-%m-%d %H:%M')})\njob: {jid}\n")
         write_whole(out_f, out.name)
     if attempts > MAX_ATTEMPTS:
         log(root, f"{jid}: started {MAX_ATTEMPTS} times without finishing; given up")

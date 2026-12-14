@@ -3578,13 +3578,38 @@ source edition, 22 lines per language), checked for the script each language cam
 - **Names:**
   - Two-word Russian names (Гарри Поттера) and Czech Marií were lost; they are matched word by word now.
   - A bare stem no longer counts (Ян is not Яна).
-  - Korean takes its particles only (페퍼에게, not 페퍼로니).
+  - Korean took its particles only (페퍼에게, not 페퍼로니), changed again below.
   - Tested on 32 cases in 10 languages.
 - **The runner:**
   - A job resumed from before reports were reserved claims its report's name now. If another file's report has
     taken that name, the job gets a new one. Tested with a stand-in pipeline.
   - A job refused for good (exit 2 or 5) gets its report instead of "not finished yet".
 - **The bench** reads a set file only for a run that lacks its reference languages.
+
+**A fifth look:** 2 of those fixes were complete. 7 problems were left, the worst brought in by the swap; each is
+fixed:
+- **A failed swap back could delete the raw.** The swap left it under the temp name, which the cleanup deletes.
+  - Publishing now first renames our file to a staging name of its own (`.NAME.xxxxxxxx.incoming`), which no cleanup
+    touches, so a raw swapped out sits there.
+  - Our file is put back to its temp name only once the raw is safely back.
+  - If swapping back fails, the raw stays under the staging name, and the error says so.
+  - A ZIP that can't be read counts as not ours.
+- **No unsafe fallback.** A file system without these renames (network shares mostly) now refuses: nothing is
+  replaced, and the message asks for another output folder.
+- **Desktop:** a chapter kept back by typed English after Translate again goes back to translated, so its page
+  viewer can letter or undo the English.
+- **The runner:**
+  - A reservation now names its job (`job:` in the report), and a resumed job keeps its names only if they are its
+    own. Another file of the same name can no longer have its translation written over.
+  - A report that can't be read counts as someone else's.
+  - A refused job's report says "refused" even when a file sits where its output would go.
+- **Korean** goes back to taking any ending after a name (페퍼예요, 페퍼하고, 페퍼한테서 were missed by a list of
+  particles). 페퍼로니 counts too: a name found where it isn't keeps a line long, while one missed could be lost.
+- **Tested:**
+  - publishing: new, over ours, refused over a raw, swap back failing (the raw kept), no such renames (nothing
+    replaced);
+  - the runner's same-name case and refusal report, with a stand-in pipeline;
+  - the Korean forms.
 
 **Not done:**
 - The names glossary for other languages. It is English, so it needs a glossary per language.

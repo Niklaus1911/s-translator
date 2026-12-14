@@ -668,9 +668,12 @@ class Main(QtWidgets.QMainWindow):
         if not ch.log and wrong:  # (a chapter not started yet follows the settings: never with the last usable ones)
             why = f"{wrong} Nothing was started: change the settings, then Translate."
         elif not ch.log and ch.opts != {**DEFAULT_OPTS, **opts}:  # (it couldn't take them: follow_settings)
+            typed = self.viewer is not None and self.viewer.has_drafts(ch)
+            if typed and ch.state == QUEUED and ch.out.exists():  # (Translate again: back to translated, so the
+                ch.state, ch.force = EXISTS, False                  # page viewer can letter or undo what was typed)
             why = (f"{ch.label} keeps its earlier settings: English typed in its page viewer isn't lettered yet. "
-                   "Nothing was started: Letter again, or undo it, then Translate."
-                   if self.viewer is not None and self.viewer.has_drafts(ch) else
+                   "Nothing was started: Letter again, or undo it, then Translate again."
+                   if typed else
                    f"{ch.label} couldn't take the current settings: its translation would be written over another "
                    "file. Nothing was started: choose another output folder, or remove one of them.")
         elif (problem := out_problem(ch, self.chapters)) is not None:

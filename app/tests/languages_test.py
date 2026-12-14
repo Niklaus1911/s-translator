@@ -294,9 +294,10 @@ def leaks():
            and translate.says("Позвони Яне!", "Яна", "ru") and translate.says("Wybierz Kokosową", "Kokosowa", "pl")
            and not translate.says("Аннушка", "Анна", "ru") and not translate.says("Это верно!", "Вера", "ru")
            and translate.says("Да, Вера, это совершенно верно!", "Вера", "ru"))
-    expect("Korean: a name with its particles (페퍼는, 페퍼에게) is found; not in another word (페퍼로니)",
-           translate.says("페퍼는 지금 어디에 있어?", "페퍼", "ko") and translate.says("페퍼에게 줘", "페퍼", "ko")
-           and not translate.says("어디 있어?", "페퍼", "ko") and not translate.says("페퍼로니 먹자", "페퍼", "ko"))
+    expect("Korean: a name with whatever joins it (페퍼는, 페퍼예요, 페퍼하고, 페퍼한테서) is found; not where it isn't",
+           all(translate.says(x, "페퍼", "ko") for x in ("페퍼는 지금 어디에 있어?", "저는 페퍼예요.", "페퍼하고 같이 갈래?",
+                                                       "페퍼한테서 온 편지야."))
+           and not translate.says("어디 있어?", "페퍼", "ko"))
     expect("a Slavic name of two words, the last in a case (Гарри Поттера); Czech Marií; not Ян for Яна",
            translate.says("Где найти Гарри Поттера?", "Гарри Поттер", "ru") and not translate.says("Где Гарри?", "Гарри Поттер", "ru")
            and translate.says("Půjdu s Marií.", "Marie", "cs") and not translate.says("Ян пришёл", "Яна", "ru"))
@@ -362,6 +363,41 @@ def strangers(tmp):
            "turned up meanwhile (left as it was, the translation kept aside); no second name left on it",
            new.read_bytes() == b"ours" and refused and tmp_cbz.exists() is False and mine.read_bytes() == b"ours again"
            and zipfile.ZipFile(raw).namelist() == ["1.png"] and new.stat().st_nlink == 1 and mine.stat().st_nlink == 1)
+    import errno
+    real, calls = languages._renameat2, []
+
+    def back_fails(x, y, flag):
+        calls.append(flag)
+        if flag == 2 and calls.count(2) == 2:
+            raise OSError(errno.EIO, "I/O error")
+        return real(x, y, flag)
+    raw2 = tmp / "r2.ja.cbz"
+    with zipfile.ZipFile(raw2, "w") as z:
+        z.writestr("1.png", b"theirs")
+    tmp_cbz.write_bytes(b"ours")
+    languages._renameat2 = back_fails
+    try:
+        languages.publish(tmp_cbz, raw2, "ja")
+        said = ""
+    except FileExistsError as e:
+        said = str(e)
+    staged = [f for f in tmp.iterdir() if f.name.startswith(".r2.ja.cbz.")]
+    expect("...if swapping a raw back fails, it is kept under its staging name (the error says it), never deleted",
+           "rename it back" in said and len(staged) == 1 and zipfile.ZipFile(staged[0]).read("1.png") == b"theirs")
+
+    def unsupported(x, y, flag):
+        raise OSError(errno.EINVAL, "Invalid argument")
+    tmp_cbz.write_bytes(b"ours")
+    languages._renameat2 = unsupported
+    try:
+        languages.publish(tmp_cbz, tmp / "fresh.ja.cbz", "ja")
+        refused = False
+    except FileExistsError:
+        refused = True
+    finally:
+        languages._renameat2 = real
+    expect("...and on a file system without these renames nothing is replaced: refused, ours kept at its temp name",
+           refused and tmp_cbz.read_bytes() == b"ours" and not (tmp / "fresh.ja.cbz").exists())
 
 
 def runner_jobs(tmp):
@@ -419,6 +455,34 @@ def runner_jobs(tmp):
     expect("the runner: a resumed job never takes another file's report; a refused one gets its own",
            other.read_text().startswith("ch.ja.cbz\noutput") and mine.exists() and "refused" in mine.read_text()
            and (root / "failed" / "ch.cbz").exists())
+    # a file of the same name but other content finished first under the name an older job had chosen: the older
+    # job, resumed, takes new names; and a refused job's report never calls a file in the way its output
+    cbz.write_bytes(b"pk, other pages")
+    (root / "inbox" / "ch.json").write_text('{"to": "ja"}')
+    work = root / "work" / runner.job_id(cbz, True, "ja")
+    work.mkdir()
+    (work / "output_name").write_text("x.ja.cbz")
+    (root / "outbox" / "x.ja.cbz").write_bytes(b"another job's translation")
+    (root / "outbox" / "x.ja.report.txt").write_text("ch.cbz\noutput: x.ja.cbz\n")
+
+    class InTheWay(Done):
+        def wait(self, *a):
+            if self.cmd[0] != "bash":
+                Path(self.cmd[self.cmd.index("-o") + 1]).write_bytes(b"a raw put there meanwhile")
+                return 2
+            return 0
+    sp.Popen = InTheWay
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            runner.run_job(root, cbz)
+    finally:
+        sp.Popen = popen
+    new = root / "outbox" / "ch (3).ja.report.txt"  # (ch.ja and ch (2).ja are the first case's)
+    expect("...an older job of a file of the same name takes new names; a refused job's report says so, even with a "
+           "file where its output would be",
+           (root / "outbox" / "x.ja.cbz").read_bytes() == b"another job's translation"
+           and (root / "outbox" / "x.ja.report.txt").read_text().startswith("ch.cbz\noutput: x.ja.cbz")
+           and new.exists() and "no output (refused" in new.read_text())
     expect("the runner's reports: English's as before, another language's with its code",
            runner.report_of(tmp / "ch.en.cbz", "en").name == "ch.report.txt"
            and runner.report_of(tmp / "ch.ja.cbz", "ja").name == "ch.ja.report.txt")
