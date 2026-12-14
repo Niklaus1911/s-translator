@@ -52,8 +52,8 @@ import cli  # noqa: E402
 import edits  # noqa: E402
 import qr  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
-                      STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, glossary_problem,
-                      input_pages, job_busy, job_pages, provider, stamp, tilde)
+                      STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, fix_names, glossary_problem,
+                      input_pages, job_busy, job_pages, learned_names, provider, stamp, tilde)
 from pipeline import LIMITS, natural  # noqa: E402
 
 HOME = Path.home() / "s-translator-jobs" / "web"
@@ -85,6 +85,11 @@ def file_version(path):
         return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
     except OSError:
         return ""
+
+
+def file_version_of_path(path):
+    """A short digest of a file's path, to tell which file a page was shown (not its contents)."""
+    return hashlib.sha256(str(path).encode()).hexdigest()[:16]
 
 
 def write_whole(path, text, mode=0o644):
@@ -436,13 +441,15 @@ class Library:
 
     def glossary(self, gid):
         f = self.glossary_file(gid)
-        try:
-            names = json.loads(f.read_text())
+        try:  # (the names and their version from the same bytes: a chapter may add names in between)
+            data = f.read_bytes()
+            names = json.loads(data)
         except (OSError, ValueError):
             names = None
         if not isinstance(names, dict):
             raise Refused("That glossary can't be read")
-        return {"id": gid, "name": f.stem, "own": f.parent == self.own_names, "version": file_version(f),
+        return {"id": gid, "name": f.stem, "own": f.parent == self.own_names,
+                "version": hashlib.sha256(data).hexdigest()[:16],
                 "names": {str(k): str(v) for k, v in names.items()}}
 
     def save_glossary(self, name, names, version=None):
@@ -452,16 +459,17 @@ class Library:
         if not name or "/" in name:
             raise Refused("Give the glossary a name")
         f = self.own_names / f"{name}.json"
-        if version and f.is_file() and file_version(f) != version:
-            raise Refused("This glossary changed since you opened it (a chapter added the names it found). Open it "
-                          "again to see them, then make your change")
         if not isinstance(names, dict) or len(names) > MAX_NAMES or not all(
                 isinstance(k, str) and isinstance(v, str) and plain(k) and plain(v) and len(k) + len(v) < 400
                 for k, v in names.items()):
             raise Refused("A glossary is a list of names, each with its English (at most "
                           f"{MAX_NAMES}, none empty)")
-        write_whole(self.own_names / f"{name}.json",
-                    json.dumps({plain(k): plain(v) for k, v in names.items()}, ensure_ascii=False, indent=1))
+        from translate import glossary_lock  # (the lock translate.learn takes)
+        with glossary_lock(f):
+            if version and f.is_file() and file_version(f) != version:
+                raise Refused("This glossary changed since you opened it (a chapter added the names it found). Open "
+                              "it again to see them, then make your change")
+            write_whole(f, json.dumps({plain(k): plain(v) for k, v in names.items()}, ensure_ascii=False, indent=1))
         return f"own/{name}"
 
     def delete_glossary(self, gid):
@@ -783,6 +791,43 @@ class Library:
         elif key == "apply":
             self.apply(ch)
 
+    def names_view(self, ch):
+        """Review names: the names the chapter added to its names glossary, each with the lines it came from
+        (chapters.learned_names; None when its job is gone)."""
+        if ch.state not in (DONE, EXISTS) or not ch.opts["names"]:
+            raise Refused("Only a finished chapter with a names glossary has names to review")
+        job = self.job_of(ch)
+        if job is None and ch.job_future is not None and not ch.job_future.done():
+            raise Refused("Looking for the chapter's job… try again in a moment", 409)
+        f = Path(ch.opts["names"])
+        return {"id": ch.id, "glossary": f.stem, "own": f.parent == self.own_names, "file": file_version_of_path(f),
+                "names": learned_names(job, f) if job is not None else None}
+
+    def fix_chapter_names(self, ch, changes, again=False, file=None):
+        """Corrections from Review names into the chapter's glossary (chapters.fix_names: only those names, and only
+        if each still has the English shown); file: the glossary the review showed (names_view), refused if the
+        chapter has another since; again: then translate the chapter again."""
+        if ch.state not in (DONE, EXISTS) or not ch.opts["names"]:
+            raise Refused("Only a finished chapter with a names glossary has names to review")
+        f = Path(ch.opts["names"])
+        if file != file_version_of_path(f):
+            raise Refused("This chapter has another names glossary since you opened this. Open it again", 409)
+        if f.parent != self.own_names:
+            raise Refused("The examples that come with s-translator stay as they are")
+        if not isinstance(changes, dict) or len(changes) > MAX_NAMES or not all(
+                isinstance(k, str) and isinstance(c, list) and len(c) == 2 and all(isinstance(x, str) for x in c)
+                and len(k) + len(c[0]) + len(c[1]) < 600 for k, c in changes.items()):
+            raise Refused("That isn't a list of corrections", 400)
+        try:
+            moved = fix_names(f, {k: [was, plain(now)] for k, (was, now) in changes.items()})
+        except (OSError, ValueError) as e:
+            raise Refused(f"The glossary can't be changed: {getattr(e, 'strerror', None) or e}")
+        if moved:
+            raise Refused(f"Not saved: {', '.join(moved[:5])}{'…' if len(moved) > 5 else ''} changed in the glossary "
+                          "since you opened this (another chapter, or an edit). Open it again to see them", 409)
+        if again:
+            self.act(ch, "again")
+
     def remove(self, ch):
         """The chapter leaves the list. An uploaded one takes its files along: the upload and its translation (they
         are this app's own copies); nothing else is ever deleted."""
@@ -818,7 +863,7 @@ class Library:
                     ch.scan = None  # (a scan made before held the input's pages: the job's are there now)
                     if ch.state in (DONE, EXISTS):  # the fixes there now (a job deleted, another mode's job)
                         n = edits.count(ch.job) if (ch.job / "job.json").exists() else 0
-                        if n != ch.fixes:
+                        if ch.recount_learned() or n != ch.fixes:  # (and the names its runs added)
                             ch.fixes = n
                             self.save()
                 elif not ch.job_failed:
@@ -948,7 +993,8 @@ class Library:
                 "counts": ch.counts if metered else None, "live": st == RUNNING,
                 "bar": not metered and (st in (RUNNING, STOPPING) or (st in (STOPPED, FAILED) and ch.frac > 0)),
                 "left": ch.left if st == RUNNING and ch.st is not None and ch.st["phase"] != "done" else None,
-                "there": there, "started": ch.st is not None})
+                "there": there, "started": ch.st is not None,
+                "learned": ch.learned if st in (DONE, EXISTS) and ch.opts["names"] else 0})
         o = dict(self.options)
         o["names"] = self.glossary_id(o["names"])
         _, wrong = self.chapter_opts()
@@ -1201,6 +1247,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.lib.act(self.lib.by_id(cid), key)
         self.said()
 
+    def names(self, cid):
+        self.json(self.held(lambda: self.lib.names_view(self.lib.by_id(cid))))
+
+    def names_fix(self, cid):
+        data = self.body_json()
+        with self.lib.lock:
+            self.lib.fix_chapter_names(self.lib.by_id(cid), data.get("changes"), data.get("again") is True,
+                                       data.get("file"))
+        self.said()
+
     # --- adding
     def batch_new(self):
         self.json({"batch": self.held(self.lib.new_batch)})
@@ -1346,6 +1402,7 @@ ROUTES = [
     ("POST", rf"/api/chapter/{ID}/(again|resume|stop|remove|up|down|apply)", Handler.chapter_act),
     ("GET", rf"/api/chapter/{ID}/pages", Handler.pages), ("GET", rf"/api/chapter/{ID}/cover", Handler.cover),
     ("GET", rf"/api/chapter/{ID}/(thumb|view|full)/(\d{{1,5}})/(original|erased|translated)", Handler.page),
+    ("GET", rf"/api/chapter/{ID}/names", Handler.names), ("POST", rf"/api/chapter/{ID}/names", Handler.names_fix),
     ("GET", rf"/api/chapter/{ID}/log", Handler.log), ("GET", rf"/api/chapter/{ID}/download", Handler.download),
     ("GET", rf"/api/chapter/{ID}/balloons/(\d{{1,5}})", Handler.balloons),
     ("POST", rf"/api/chapter/{ID}/letter/(\d{{1,5}})", Handler.letter),

@@ -13,7 +13,7 @@ from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT,
                       STOPPING, Chapter, carry, deepseek_key, first_page, input_pages, job_pages, stamp, tilde,
                       time_left)
 from gui_look import ICON, icon, label, restyle, tones
-from gui_panels import ACTIONS, SHOWN, Card, Empty, Options, PagesView
+from gui_panels import ACTIONS, Card, Empty, NamesReview, Options, PagesView, shown
 from gui_qt import Qt, QtCore, QtDBus, QtGui, QtNetwork, QtWidgets
 from gui_viewer import Viewer
 
@@ -32,6 +32,7 @@ class Main(QtWidgets.QMainWindow):
         self.buf, self.quitting, self.loading, self.log_of, self.last_run = b"", False, False, None, None
         self.shown_progress = None  # (title, taskbar fraction) last set
         self.panel_which, self.panel_h, self.pages_of, self.viewer = None, 280, None, None
+        self.review = None  # the Review names window, once opened
         self.panel_user = False  # the user has dragged the panel's edge: keep their height
         self.followed = None  # the page in work the Pages panel last scrolled to
         # job folders' checksums, off the window's thread: one worker for the chapters being looked at, and one for
@@ -764,6 +765,15 @@ class Main(QtWidgets.QMainWindow):
             self.next()
         elif key == "stop":
             self.stop()
+        elif key == "names":
+            job = self.job_of(ch)
+            if job is None:
+                self.statusBar().showMessage("Still looking for this chapter's job folder: try again in a moment",
+                                             5000)
+                return
+            if self.review is None:
+                self.review = NamesReview(self)
+            self.review.open(ch, job)
         elif key in ("log", "pages"):
             self.select(ch)
             self.set_panel("messages" if key == "log" else "pages")
@@ -785,8 +795,8 @@ class Main(QtWidgets.QMainWindow):
         for every selected chapter)."""
         menu = QtWidgets.QMenu(self)
         there = ch.out.exists()
-        for k in ("open", "folder", "again", "resume", "stop"):
-            if k in SHOWN[ch.state] and (there or k not in ("open", "folder")):
+        for k in ("open", "names", "folder", "again", "resume", "stop"):
+            if shown(ch, k, there):
                 ic, text, _ = ACTIONS[k]
                 menu.addAction(icon(ic), "Try again" if k == "resume" and ch.state == FAILED else text,
                                lambda k=k: self.on_action(ch, k))
@@ -889,7 +899,7 @@ class Main(QtWidgets.QMainWindow):
                     ch.scan = None  # (a scan made before held the input's pages: the job's are there now)
                     if ch.state in (DONE, EXISTS):  # the fixes there now (a job deleted, another mode's job)
                         n = edits.count(ch.job) if (ch.job / "job.json").exists() else 0
-                        if n != ch.fixes:
+                        if ch.recount_learned() or n != ch.fixes:  # (and the names its runs added)
                             ch.fixes = n
                             self.save()
                 elif not ch.job_failed:

@@ -441,19 +441,22 @@ function actions(id, cls) {
   a.resume = button("btn filled", null, "Resume", doing(() => act(id, "resume")));
   a.stop = button("btn danger", "stop", "Stop", doing(() => act(id, "stop")));
   a.log = button("btn", "messages", "Messages", () => go(`#/c/${id}/messages`));
+  a.names = button("btn", "edit", "Review names", doing(() => openNames(id)));
+  a.names.title = "The names this chapter added to the names glossary, with the lines they came from";
   a.download = h("a", {class: "iconbtn", href: `/api/chapter/${id}/download`, download: "", title: "Download the English CBZ",
     "aria-label": "Download the English CBZ"}, icon("download"));
   a.more = iconButton("more", "More", () => chapterMenu(id), "iconbtn ghost more");
-  a.el = h("div", {class: cls}, a.read, a.resume, a.stop, a.log, a.download);
+  a.el = h("div", {class: cls}, a.read, a.resume, a.stop, a.log, a.names, a.download);
   a.update = c => {
     const st = c.state, done = st === "done" || st === "exists";
     show(a.read, done && c.there);
     show(a.download, done && c.there);
+    show(a.names, done && c.learned > 0);
     show(a.resume, st === "stopped" || st === "failed");
     set(a.resume, st === "failed" ? "Try again" : "Resume");
     show(a.stop, st === "running");
     show(a.log, st === "failed" || st === "refused");
-    show(a.el, (done && c.there) || ["stopped", "failed", "running", "refused"].includes(st));
+    show(a.el, (done && (c.there || c.learned > 0)) || ["stopped", "failed", "running", "refused"].includes(st));
   };
   return a;
 }
@@ -503,6 +506,7 @@ function chapterMenu(id) {
   menu(c.label, [
     ["pages", "Pages", () => go(`#/c/${id}`)],
     ["messages", "Messages", () => go(`#/c/${id}/messages`)],
+    done && c.learned > 0 && ["edit", "Review names", doing(() => openNames(id))],
     done && ["again", "Translate again", () => act(id, "again")],
     null,
     ["up", "Move up", () => act(id, "up"), {disabled: i === 0}],
@@ -680,6 +684,48 @@ async function openGlossary(id) {
       button("link", "upload", "Load a JSON file", () => file.click()), file),
   ], [g.own && g.name && button("btn danger", null, "Delete", drop), button("btn", null, "Cancel", closeSheet),
     button("btn filled", null, g.own ? "Save" : "Save as mine", save)]));
+}
+
+async function openNames(id) {
+  // Review names: the names a chapter added to its names glossary, each with the lines it came from; a correction goes
+  // into the glossary (only that name, and only if no one changed it meanwhile), for the chapters translated after
+  const r = await api("GET", `/api/chapter/${id}/names`);
+  const fields = [], list = h("div", {class: "learned"});
+  for (const n of r.names || []) {
+    const en = h("input", {type: "text", value: n.english, placeholder: "(taken out of the glossary)", maxLength: 200,
+      "aria-label": `English for ${n.name}`, disabled: !r.own});
+    fields.push([n.name, n.english, en]);
+    list.append(h("div", {class: "learned-name"},
+      h("div", null, h("b", {text: n.name, lang: "und"}),
+        h("span", {class: "hint", text: ` · ${n.uses} balloon${n.uses === 1 ? "" : "s"}`})), en,
+      n.lines.map(l => h("p", {class: "hint"}, h("span", {text: `Page ${l.page}: `}),
+        h("span", {text: l.src, lang: "und"}), h("br"), h("span", {text: `→ ${l.en || "(no English)"}`})))));
+  }
+  const intro = r.names === null
+    ? "This chapter's job is gone (Delete the job when done removes it), so the names it added can't be told from the "
+      + `others. Open the glossary ${r.glossary} in the settings to check it.`
+    : !r.names.length ? `The glossary ${r.glossary} has none of the names this chapter added any more (changed or `
+      + "taken out since)."
+    : `In the glossary ${r.glossary}. A correction here is used by the chapters translated from now on; this chapter `
+      + "keeps its English until it is translated again. An empty name is taken out of the glossary, and a later "
+      + "chapter learns it again.";
+  let mine = null;
+  const save = again => doing(once(async () => {
+    const changes = {};
+    for (const [k, was, en] of fields) {
+      const now = en.value.trim().split(/\s+/).join(" ");
+      if (now !== was) changes[k] = [was, now];
+    }
+    const n = Object.keys(changes).length;
+    if (n || again) await api("POST", `/api/chapter/${id}/names`, {changes, again, file: r.file});
+    await closeSheet(mine);
+    toast(again ? "Saved; it is translated again" : n ? "Saved; the chapters translated from now on use them. This "
+      + "one keeps its English until it is translated again" : "Nothing changed");
+  }));
+  const can = fields.length && r.own;
+  mine = openSheet(sheet("Review names", [h("p", {class: "hint", text: intro}), list],
+    [button("btn", null, "Close", closeSheet), can && button("btn", "again", "Save and translate again", save(true)),
+      can && button("btn filled", null, "Save", save(false))]));
 }
 
 // --- adding chapters: uploaded from this device, or from the PC's own folders

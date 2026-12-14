@@ -14,7 +14,7 @@ import zlib
 from pathlib import Path
 
 import cli  # (standard library only at import time, as pipeline.py and runner.py are)
-from pipeline import natural
+from pipeline import digest, natural
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_OPTS = {"mode": "fast", "flux_steps": 4, "offline": False, "think": False, "about": "", "names": "",
@@ -137,6 +137,93 @@ def glossary_problem(text):
     return None
 
 
+def learned_names(job, glossary, most=2):
+    """The names a chapter added to this names glossary (job.json's names_learned: digests by the glossary's path,
+    pipeline.py), as the glossary has them now, each with up to `most` of the chapter's balloons that have it, in
+    page order: [{"name", "english", "uses", "lines": [{"page", "src", "en"}]}]. None when the job is gone (a chapter
+    that deleted its job when done), [] when it added none to this glossary or the glossary no longer has them."""
+    try:
+        meta = json.loads((Path(job) / "job.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return None
+    learned = meta.get("names_learned") if isinstance(meta, dict) else None
+    want = set(learned.get(digest(Path(glossary).expanduser().resolve()), []) if isinstance(learned, dict)
+               and glossary else [])
+    try:
+        have = json.loads(Path(glossary).expanduser().read_text()) if want else {}
+    except (OSError, ValueError):
+        have = {}
+    have = {k: v for k, v in have.items() if isinstance(k, str) and isinstance(v, str) and digest(k) in want} \
+        if isinstance(have, dict) else {}
+    script = {}
+    for f in ("translation_final.json", "translation.json") if have else ():  # (the English as it was lettered)
+        try:
+            script = json.loads((Path(job) / f).read_text())
+            break
+        except (OSError, ValueError):
+            continue
+    script = script if isinstance(script, dict) else {}
+    out = []
+    for k, v in have.items():
+        lines, uses = [], 0
+        for i, pg in enumerate(meta.get("pages") or [], 1):
+            entry = script.get(pg.get("stem")) if isinstance(pg, dict) else None
+            blocks = entry.get("blocks") if isinstance(entry, dict) else None
+            for b in blocks if isinstance(blocks, list) else ():
+                src, alt = (str(b.get("src") or ""), str(b.get("alt") or "")) if isinstance(b, dict) else ("", "")
+                if k in src or k in alt:
+                    uses += 1
+                    if len(lines) < most:  # (the reading that has the name)
+                        lines.append({"page": i, "src": src if k in src else alt, "en": str(b.get("text") or "")})
+        out.append({"name": k, "english": v, "uses": uses, "lines": lines})
+    return out
+
+
+def learned_count(job, glossary):
+    """How many names the job's chapter added to this glossary (job.json's names_learned), None if the job can't
+    tell (gone, or not read yet)."""
+    try:
+        meta = json.loads((Path(job) / "job.json").read_text())
+    except (OSError, ValueError, TypeError):
+        return None
+    learned = meta.get("names_learned") if isinstance(meta, dict) else None
+    if not glossary or not isinstance(learned, dict):
+        return 0
+    return len(learned.get(digest(Path(glossary).expanduser().resolve()), []))
+
+
+def fix_names(glossary, changes):
+    """The owner's corrections from Review names: {source name: [the English it showed, the new English]}, the new
+    one empty to take the name out (a later chapter learns it again). The file is read again under its lock and
+    only these names change; the glossaries that ship with the app are never written.
+    -> the names whose English had changed since it was shown ([]: saved); nothing is written unless all match.
+    ValueError for what isn't a glossary of strings, OSError when it can't be read or written."""
+    from translate import glossary_lock, write_glossary  # (only when saving: the apps start without it)
+    p = Path(glossary).expanduser().resolve()
+    if p.parent == (ROOT / "glossaries").resolve():
+        raise ValueError("the glossaries that come with s-translator are not changed")
+    if not isinstance(changes, dict) or not all(
+            isinstance(k, str) and isinstance(c, (list, tuple)) and len(c) == 2 and all(isinstance(x, str) for x in c)
+            for k, c in changes.items()):
+        raise ValueError("not a list of changes")
+    with glossary_lock(p):
+        have = json.loads(p.read_text())
+        if not isinstance(have, dict) or not all(isinstance(v, str) for v in have.values()):
+            raise ValueError("not a names glossary")
+        moved = [k for k, (was, _) in changes.items() if have.get(k) != was]
+        if moved:
+            return moved
+        new = dict(have)
+        for k, (_, now) in changes.items():
+            if " ".join(now.split()):
+                new[k] = " ".join(now.split())
+            else:
+                new.pop(k, None)
+        if new != have:
+            write_glossary(p, new)
+    return []
+
+
 def tilde(path):
     """A path as shown: the home folder as ~."""
     home, p = str(Path.home()), str(path)
@@ -257,13 +344,14 @@ def input_pages(paths, out):
 class Chapter:
     """One chapter in the list: what cli.scan() made of the inputs, the settings it gets, and where it stands."""
     SAVED = ("label", "paths", "stem", "folder", "opts", "state", "force", "note", "frac", "kept", "fixes", "log",
-             "counts")
+             "counts", "learned")
 
     def __init__(self, label, paths, stem, folder, opts, state=QUEUED, force=False, note="", frac=0.0, kept=0,
-                 fixes=0, log=None, counts=None):
+                 fixes=0, log=None, counts=None, learned=0):
         self.label, self.paths, self.stem, self.folder = label, [str(p) for p in paths], stem, str(folder)
         self.opts = {**DEFAULT_OPTS, **opts}
         self.state, self.force, self.note, self.frac, self.kept, self.fixes = state, force, note, frac, kept, fixes
+        self.learned = learned  # names its runs added to its names glossary (Review names), 0 for none
         self.counts = counts  # its last run's progress: [pages, read, erased, translated, lettered] (STEPS)
         self.log = list(log or [])
         self.job = self.job_future = self.st = self.pace = self.left = None
@@ -325,6 +413,7 @@ class Chapter:
             run["kept_lines"].append(s)
         elif m := re.match(r"(\d+) new names? added to the names glossary", s):
             run["names_added"] = int(m.group(1))
+            self.learned += run["names_added"] if self.opts["names"] else 0  # (until the job says, recount_learned)
         elif s.startswith("s-translator:") or s.startswith("usage:") or "error:" in s:
             run.setdefault("error", s.removeprefix("s-translator:").strip().rstrip(":"))
         elif "error" in run and line.startswith("  ") and "error_lines" in run:  # the list under "nothing was started"
@@ -338,9 +427,19 @@ class Chapter:
         self.st = st
         self.counts = [st[k] for k in ("pages", "read", "erase", "translate", "lettered")]
 
+    def recount_learned(self):
+        """Chapter.learned from its job: the command says how many names a run added only when the run finishes, so
+        one stopped after learning them, and the resume that then adds none, would hide them. True if it changed."""
+        n = learned_count(self.job, self.opts["names"]) if self.job is not None else None
+        if n is None or n == self.learned:
+            return False
+        self.learned = n
+        return True
+
     def ended(self, code, crashed=False, stopped=False):
         """The command has ended (its exit code; crashed: killed, or it never started; stopped: Stop was pressed):
         the chapter's state and the note under its name, from what the command said."""
+        self.recount_learned()
         run = self.run
         if not crashed and code in (0, 1) and run.get("done") and self.out.exists():
             m = re.search(r"\((\d+) pages?, ([\d.]+) min(?:, (\d+) kept untranslated)?\)", run["done"])
@@ -351,8 +450,8 @@ class Chapter:
             self.note = f"{pages} page{'' if pages == '1' else 's'} in {mins} min, finished at " \
                         f"{time.strftime('%H:%M')}" + (
                 f"; {kept} page{'s' if kept > 1 else ''} kept untranslated: " + ", ".join(which) if kept else "") + (
-                f"; {n} new name{'s' if n > 1 else ''} added to the names glossary (check {'them' if n > 1 else 'it'}"
-                " there)" if n else "")
+                f"; {n} new name{'s' if n > 1 else ''} added to the names glossary (Review names shows "
+                f"{'them' if n > 1 else 'it'})" if n else "")
             self.state, self.force, self.frac, self.kept = DONE, False, 1.0, kept
         elif not crashed and code == 0 and run.get("skipped") and self.out.exists():
             self.state, self.note = EXISTS, ""

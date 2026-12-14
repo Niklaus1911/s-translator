@@ -123,19 +123,30 @@ file is the rules and the working habits that aren't obvious from the code.
   stores them (`names`), and the translation lane (`translate.remember`; `translate.py` run on its own does the
   same) hands each later page the ones found in its text, in `name_list` with the owner's `--names` (which wins):
   a name keeps the English it got first. Only the names in the page's text are sent: the whole list coloured
-  unrelated names. `shorten_page` keeps a line's names (a shorter line that lost one is not taken; a line that is
-  nothing but a name is not asked). Hy-MT2 returns no names. Test: `tests/names_test.py` (no GPU, no network, ~1 s;
-  FINDINGS, "Names within a chapter").
+  unrelated names. The glossary goes whole: sending only its names on the page was measured and dropped (FINDINGS,
+  "Glossary names only on the pages that have them"). `shorten_page` keeps a line's names (a shorter line that lost
+  one is not taken; a line that is nothing but a name is not asked). Hy-MT2 returns no names. Test:
+  `tests/names_test.py` (no GPU, no network, ~1 s; FINDINGS, "Names within a chapter").
 - Names from chapter to chapter (the owner's choice, 2026-12-14): when the translation lane ends, `translate.learn`
   adds the chapter's names that its `--names` glossary lacks to that file (`translate.py --glossary` does the same).
   An entry already there never changes; a name with an honorific (`HONORIFICS`) is not learned; the glossaries in
   `app/glossaries` and a file that isn't a JSON object of strings are left alone; a file that can't be written gets
   one line and the chapter goes on. `job.json` records the glossary a job was translated with, as digests
-  (`names_glossary`, `pipeline.name_digests`, with what it added); on resume a glossary that only gained names counts
-  as unchanged, unless an added name is in a page already translated (`src`, and for DeepSeek also `alt`, as the
-  requests had them); a changed or removed name translates again.
+  (`names_glossary`, `pipeline.name_digests`, with what it added; `names_learned`, by the glossary's path, the
+  digests of the names this chapter added: `pipeline.record_learned`); on resume a glossary that only gained names
+  counts as unchanged, unless an added name is in a page already translated (`src`, and for DeepSeek also `alt`, as
+  the requests had them); a changed or removed name translates again. Every read-and-write of a glossary (`learn`,
+  the apps' saves) holds `translate.glossary_lock` (a lock on its folder: the file is replaced whole).
   How many were added goes to `timing.json` (`names_added`), `cli.names_line` under "done", and the chapter's note
-  (`chapters.py`). Test: `tests/series_names_test.py` (no GPU, no network, a few seconds); bench:
+  (`chapters.py`; `Chapter.learned`, from the job: `recount_learned`). Review names (both apps, on a finished chapter
+  that added names): `chapters.learned_names` reads them from the job (`names_learned` for that glossary, the glossary
+  as it is now, up to two of the chapter's balloons for each, from the script) and `chapters.fix_names` writes the
+  owner's corrections into the glossary that was shown, only those names and only if each still has the English shown,
+  never into `app/glossaries`; the chapter keeps its English until it is translated again (Save and translate again,
+  only for a finished chapter). Desktop: `gui_panels.NamesReview`, a window of its own; web: `/api/chapter/ID/names`
+  (the chapter's own glossary in the web app's folder only; refused if the chapter has another since: `file`) and
+  `openNames` in `app.js`. Tests: `tests/series_names_test.py`, `tests/names_review_test.py` (no GPU, no network, a
+  few seconds each); bench:
   `context_bench.py run` with `SERIES=1` or `SERIES=glossary` (FINDINGS, "Names from chapter to chapter").
 - Context within a chapter: a DeepSeek page request carries `earlier_pages`, `translate.earlier` of the chapter's
   script entries before it: the last `EARLIER_PAGES` (8) pages, at most `EARLIER_LINES` (120) balloons, each
@@ -183,8 +194,10 @@ file is the rules and the working habits that aren't obvious from the code.
   `gui_look.py` (colours, style sheet, icons, small widgets), `gui_jobs.py` (the pages as QImages; `Chapter`,
   `Page` and the job-folder readers are `chapters.py`'s, shared with the web app and imported here, so `gui.NAME`
   still finds them), `gui_panels.py` (the chapter rows, the settings with the DeepSeek provider's window, the Pages
-  panel), `gui_viewer.py` (the page viewer and Edit text) and `gui_window.py` (`Main`). The parts never import `gui` (run by the launcher it is
-  `__main__`). Tests and scripts use `gui.NAME` for everything: `gui.Whole` reads NAME from the part that
+  panel, Review names),
+  `gui_viewer.py` (the page viewer and Edit text) and `gui_window.py` (`Main`). The parts never import `gui`
+  (run by the launcher it is `__main__`). Tests and scripts use `gui.NAME` for everything: `gui.Whole` reads NAME
+  from the part that
   holds it and, when a test swaps one (`gui.deepseek_key = ...`), sets it in every part that uses it. It runs one `cli.py` process per chapter from its list (QProcess under
   `setpriv --pdeathsig TERM`), reads the job's `status.json` with `cli.read_status`/`cli.Pace` (the job folder
   from `cli.job_dir`), parses the command's `say()` lines (`waiting:`, `done:`, `REFUSED:`, `FAILED`,
@@ -238,7 +251,8 @@ file is the rules and the working habits that aren't obvious from the code.
   DELETE needs the `X-S-Translator` header and, where the browser sends one, a same-origin `Origin`; a file is only
   ever reached through a chapter's own scan (`Library.version`), an upload's `safe_name`, a glossary's name or a
   path under a `--browse` folder (`inside`); only an upload's own files are deleted (`remove`); a glossary saved
-  under the name it was opened with is refused if the file changed since (`file_version`: a chapter learned names);
+  under the name it was opened with is refused if the file changed since (`file_version`: a chapter learned names),
+  and Review names writes only the chapter's own glossary there, name by name;
   `.env` is only looked at for whether the key is there (`deepseek_key`) and the API's host (`provider`), and no
   page offers to set either; no request is logged or put on the terminal
   (`Server.handle_error`: a browser that went away is no error), and `web-errors.log` (tracebacks: it can hold file

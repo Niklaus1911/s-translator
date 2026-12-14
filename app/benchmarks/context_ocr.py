@@ -9,7 +9,8 @@ against the official English. Everything goes to out/ocr_ctx/ (git-ignored).
       .venv/bin/python -I pipeline.py out/ocr_ctx/pages_ep35_ja --job out/ocr_ctx/job_ep35_ja (and so on)
   .venv/bin/python -I benchmarks/context_ocr.py run TRANSLATE_PY NAME
       every job's pages translated again in order, as the pipeline's lane does (a page that failed is no context
-      for later ones) -> out/ocr_ctx/runs/<job>_NAME.json
+      for later ones) -> out/ocr_ctx/runs/<job>_NAME.json; GLOSSARY_DIR=DIR gives a job DIR/<job>.json as its
+      names glossary
   .venv/bin/python -I benchmarks/context_ocr.py page TRANSLATE_PY JOB STEM N
       one page translated N times with the context the job's earlier pages give: the balloons left out each time
   .venv/bin/python -I benchmarks/context_ocr.py pair N OLD NEW
@@ -78,11 +79,13 @@ def run1(module, job, name):
     tr = load(module, jd)
     stems = [p["stem"] for p in json.loads((jd / "job.json").read_text())["pages"]]
     script, previous, names = {}, [], {}
+    g = Path(os.environ.get("GLOSSARY_DIR") or "/nonexistent") / f"{job}.json"
+    glossary = json.loads(g.read_text()) if g.exists() else {}
     with contextlib.redirect_stdout(io.StringIO()):
         for stem in stems:
             ok = [e for e in script.values() if not failed(e)]
             ctx = tr.earlier(ok) if hasattr(tr, "earlier") else previous
-            script[stem] = tr.translate_page(stem, {}, "", ctx, names)
+            script[stem] = tr.translate_page(stem, glossary, "", ctx, names)
             if not failed(script[stem]):
                 tr.remember(names, script[stem])
                 previous = [b["text"] for b in script[stem]["blocks"]][-12:]

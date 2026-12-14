@@ -134,6 +134,20 @@ def name_digests(names):
     return {digest(k): digest(v) for k, v in names.items()}
 
 
+def record_learned(job, names, glossary, added):
+    """job.json once translate.learn added names to the glossary file `names` (glossary: as the job read it): its
+    names_glossary holds them too (only added: a resume compares the file with it), and names_learned which this
+    chapter added, by the glossary's path, for the apps' Review names (chapters.learned_names). Digests only: with
+    --private, job.json holds no page text."""
+    meta = json.loads((job / "job.json").read_text())
+    meta["names_glossary"] = {**(meta.get("names_glossary") or name_digests(glossary)), **name_digests(added)}
+    into = digest(Path(names).expanduser().resolve())
+    learned = meta.get("names_learned") if isinstance(meta.get("names_learned"), dict) else {}
+    learned[into] = sorted({*learned.get(into, []), *map(digest, added)})
+    meta["names_learned"] = learned
+    durable_write(job / "job.json", json.dumps(meta, indent=1))
+
+
 def sha256_of(paths):
     """One checksum over the input files (for a folder: every image in it, in name order)."""
     h = hashlib.sha256()
@@ -1258,11 +1272,7 @@ def main(argv):
         if added:
             say(f"  {len(added)} new name{'s' * (len(added) > 1)} added to the names glossary"
                 + ("" if a.private else ": " + ", ".join(f"{k} = {v}" for k, v in added.items())))
-            # the job's glossary now holds them too (only added: a resume compares the file with this)
-            meta_now = json.loads((job / "job.json").read_text())
-            meta_now["names_glossary"] = {**(meta_now.get("names_glossary") or name_digests(glossary)),
-                                          **name_digests(added)}
-            durable_write(job / "job.json", json.dumps(meta_now, indent=1))
+            record_learned(job, a.names, glossary, added)
 
     # chapter size from the measuring pass, then the final pass
     rss = []

@@ -128,18 +128,20 @@ def app_checks():
     import chapters
     import cli
     with tempfile.TemporaryDirectory() as tmp:
-        ch = chapters.Chapter("ch1.cbz", [Path(tmp) / "ch1.cbz"], "ch1", tmp, {})
+        ch = chapters.Chapter("ch1.cbz", [Path(tmp) / "ch1.cbz"], "ch1", tmp, {"names": str(Path(tmp) / "g.json")})
         ch.out.write_bytes(b"translated")
         ch.begin()
         for line in ("  done: chapter 1  (4 pages, 1.2 min)", "    " + cli.names_line(2)):
             ch.heard(line)
         ch.ended(0)
-        expect("the chapter's note says how many names were added, and where to check them",
-               ch.state == chapters.DONE and "2 new names added to the names glossary (check them there)" in ch.note)
+        expect("the chapter's note says how many names were added, and where to check them; the row offers "
+               "Review names", ch.state == chapters.DONE and ch.learned == 2
+               and "2 new names added to the names glossary (Review names shows them)" in ch.note)
         ch.begin()
         ch.heard("  done: chapter 1  (4 pages, 1.2 min)")
         ch.ended(0)
-        expect("...and nothing when none were", "names" not in ch.note)
+        expect("...and nothing when none were (the names added before still to review)",
+               "names" not in ch.note and ch.learned == 2)
     expect("one name: said so", cli.names_line(1) == "1 new name added to the names glossary")
 
 

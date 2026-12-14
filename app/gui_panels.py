@@ -1,14 +1,14 @@
 """The main window's parts: a chapter's row in the list (Card, with its StageMeter), the settings (Options, with
-the DeepSeek provider's window, ProviderWindow), the empty list's drop area (Empty) and the Pages panel (PagesView,
-PageDelegate)."""
+the DeepSeek provider's window, ProviderWindow), the empty list's drop area (Empty), the Pages panel (PagesView,
+PageDelegate) and Review names (NamesReview)."""
 import concurrent.futures
 import html
 from pathlib import Path
 
 import cli
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STEPS, STOPPED, STOPPING,
-                      THUMB_H, THUMB_W, chips, deepseek_key, glossary_problem, provider, set_provider, thumbnail,
-                      tilde)
+                      THUMB_H, THUMB_W, chips, deepseek_key, fix_names, glossary_problem, learned_names, provider,
+                      set_provider, thumbnail, tilde)
 from gui_look import ICON, Segmented, Tile, hint, icon, label, restyle, section, tones, warning
 from gui_qt import Qt, QtCore, QtGui, QtWidgets, Signal
 
@@ -20,12 +20,20 @@ ACTIONS = {
               "already read and erased are reused while its job is kept"),
     "resume": ("media-playback-start", "Resume", "Continue where it stopped"),
     "stop": ("media-playback-stop", "Stop", "Stop it; Resume continues where it stopped"),
+    "names": ("document-edit", "Review names", "The names this chapter added to the names glossary, with the lines "
+              "they came from: correct a spelling there"),
     "log": ("format-justify-left", "Messages", "Show the command's messages for this chapter"),
     "remove": ("window-close", "Remove", "Remove it from the list (Delete); no file is deleted"),
 }
 SHOWN = {QUEUED: ("remove",), RUNNING: ("stop",), STOPPING: (), STOPPED: ("resume", "remove"),
-         FAILED: ("log", "resume", "remove"), DONE: ("open", "folder", "again", "remove"),
-         EXISTS: ("open", "folder", "again", "remove"), REFUSED: ("log", "remove")}
+         FAILED: ("log", "resume", "remove"), DONE: ("open", "names", "folder", "again", "remove"),
+         EXISTS: ("open", "names", "folder", "again", "remove"), REFUSED: ("log", "remove")}
+
+
+def shown(ch, key, there):
+    """Whether a chapter's row (and its menu) offers this action now; there: its translation exists."""
+    return key in SHOWN[ch.state] and (there or key not in ("open", "folder")) and (
+        key != "names" or (ch.learned > 0 and bool(ch.opts["names"])))
 
 
 FILLED = ("open", "resume")  # a chapter's main action: a filled button with text
@@ -220,7 +228,7 @@ class Card(QtWidgets.QFrame):
         self.detail.setVisible(bool(detail))
         there = ch.out.exists()
         for k, b in self.buttons.items():
-            b.setVisible(k in SHOWN[st] and (there or k not in ("open", "folder")))
+            b.setVisible(shown(ch, k, there))
             if k in FILLED:
                 restyle(b, t.filled())
         self.buttons["resume"].setText("Try again" if st == FAILED else "Resume")
@@ -687,6 +695,121 @@ class PagesView(QtWidgets.QListWidget):
                        self.empty_text)
 
 
+class NamesReview(QtWidgets.QWidget):
+    """Review names, in its own window: the names a chapter added to its names glossary (chapters.learned_names),
+    each with the lines it came from, its English editable. Save writes the corrections into the glossary
+    (chapters.fix_names), so the chapters translated from then on spell them so; this chapter keeps its English
+    until it is translated again (Save and translate again)."""
+    def __init__(self, main):
+        super().__init__(main, Qt.WindowType.Window)
+        self.main, self.ch, self.fields, self.glossary = main, None, {}, ""
+        self.setWindowIcon(QtGui.QIcon(str(ICON)))
+        self.resize(640, 720)
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(16, 14, 16, 14)
+        v.setSpacing(8)
+        self.title = label(bold=True, size=1.15)
+        self.intro = label(muted=True, wrap=True)
+        self.area = QtWidgets.QScrollArea()
+        self.area.setWidgetResizable(True)
+        self.area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.status = label(size=0.9, wrap=True)
+        self.save_b = QtWidgets.QPushButton("Save")
+        self.save_b.setToolTip("Write the corrections into the names glossary: the chapters translated from now on "
+                               "use them")
+        self.again_b = QtWidgets.QPushButton(icon("view-refresh"), "Save and translate again")
+        self.again_b.setToolTip("Save, then translate this chapter again so it uses them too (the pages read and "
+                                "erased are reused while its job is kept)")
+        close = QtWidgets.QPushButton("Close")
+        self.save_b.clicked.connect(lambda: self.save())
+        self.again_b.clicked.connect(lambda: self.save(again=True))
+        close.clicked.connect(self.close)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addWidget(self.save_b)
+        buttons.addWidget(self.again_b)
+        buttons.addStretch(1)
+        buttons.addWidget(close)
+        v.addWidget(self.title)
+        v.addWidget(self.intro)
+        v.addWidget(self.area, 1)
+        v.addWidget(self.status)
+        v.addLayout(buttons)
+        QtGui.QShortcut(QtGui.QKeySequence("Escape"), self, activated=self.close)
+        restyle(self.save_b, tones().filled())
+
+    def open(self, ch, job, status="", glossary=None):
+        """Show the chapter's new names (job: its job folder; glossary: the one shown before, else the chapter's) and
+        bring the window up."""
+        self.ch, self.fields = ch, {}
+        self.glossary = glossary = glossary or ch.opts["names"]  # (saved into this one, whatever the chapter has now)
+        names = learned_names(job, glossary) if job is not None else None
+        self.setWindowTitle(f"Review names · {ch.label} · s-translator")
+        self.title.setText("Names this chapter added to the glossary")
+        body = QtWidgets.QWidget()
+        form = QtWidgets.QVBoxLayout(body)
+        form.setContentsMargins(0, 4, 8, 4)
+        form.setSpacing(4)
+        if names is None:
+            self.intro.setText("This chapter's job is gone (Delete the job when done removes it), so the names it "
+                               f"added can't be told from the others. The glossary is {tilde(glossary)}.")
+        elif not names:
+            self.intro.setText("The names glossary has none of the names this chapter added any more (changed or "
+                               f"taken out since). The glossary is {tilde(glossary)}.")
+        else:
+            self.intro.setText(f"In {tilde(glossary)}. A correction here is used by the chapters translated from now "
+                               "on; this chapter keeps its English until it is translated again. An empty name is "
+                               "taken out of the glossary, and a later chapter learns it again.")
+        for n in names or []:
+            form.addSpacing(6)
+            head = label(f"{n['name']}  ·  {n['uses']} balloon{'s' * (n['uses'] != 1)}", bold=True)
+            head.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            form.addWidget(head)
+            ed = QtWidgets.QLineEdit(n["english"])
+            ed.setAccessibleName(f"English for {n['name']}")
+            ed.setPlaceholderText("(taken out of the glossary)")
+            form.addWidget(ed)
+            for line in n["lines"]:
+                lab = label(f"Page {line['page']}: {line['src']}\n→ {line['en'] or '(no English)'}", size=0.9,
+                            muted=True, wrap=True)
+                lab.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                lab.setContentsMargins(10, 0, 0, 0)
+                form.addWidget(lab)
+            self.fields[n["name"]] = (n["english"], ed)
+        form.addStretch(1)
+        self.area.setWidget(body)
+        self.status.setText(status)
+        for b in (self.save_b, self.again_b):
+            b.setVisible(bool(self.fields))
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def save(self, again=False):
+        ch = self.ch
+        changes = {k: [was, ed.text()] for k, (was, ed) in self.fields.items() if " ".join(ed.text().split()) != was}
+        try:
+            moved = fix_names(self.glossary, changes) if changes else []
+        except (OSError, ValueError) as e:
+            self.status.setText(f"Not saved: {getattr(e, 'strerror', None) or e}.")
+            return
+        job = self.main.job_of(ch)
+        if moved:
+            self.open(ch, job, f"Not saved: {', '.join(moved[:5])}{'…' if len(moved) > 5 else ''} changed in the "
+                               "glossary since this was opened (another chapter, or an edit). Shown again as they are "
+                               "now.", self.glossary)
+            return
+        if again and ch.state in (DONE, EXISTS):
+            self.close()
+            self.main.on_action(ch, "again")
+            return
+        if again:
+            self.open(ch, job, "Saved. It is being translated now, or waits to be: Translate again once it is done "
+                      "makes it use them.", self.glossary)
+            return
+        self.open(ch, job, ("Saved. " if changes else "Nothing changed. ") + "This chapter keeps its English until it "
+                  "is translated again.", self.glossary)
+
+
 class ProviderWindow(QtWidgets.QWidget):
     """The DeepSeek provider, in its own window: the API's address, the key and the model, in the repo's .env
     (chapters.set_provider; translate.py reads it). The key is never shown: its field is empty, and left empty keeps
@@ -762,3 +885,4 @@ class ProviderWindow(QtWidgets.QWidget):
         self.key.clear()
         self.close()
         self.saved.emit()
+

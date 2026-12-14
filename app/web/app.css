@@ -314,6 +314,8 @@ body.dropping::after { content: "Drop to add the chapters"; position: fixed; ins
 .rowitem.check { padding: 6px 4px; align-items: center; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-bottom: 8px; font-size: .95em; }
 .pairs { display: grid; grid-template-columns: 1fr 1fr 40px; gap: 6px; align-items: center; }
+.learned-name { display: grid; gap: 4px; margin: 14px 0; }
+.learned-name p { margin: 0 0 0 10px; overflow-wrap: anywhere; }
 #toasts { position: fixed; left: 0; right: 0; top: calc(66px + var(--safe-t)); z-index: 60; display: grid;
   gap: 8px; justify-items: center; pointer-events: none; padding: 0 12px; }
 .toast { background: #2b2f33; color: #fcfcfc; border: 1px solid #5a5b5c; border-radius: 10px; padding: 10px 14px;

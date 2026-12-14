@@ -24,6 +24,8 @@ Usage:
   translate.py --shorten out/translate/<run>.json <letter output dir>
       re-translates the blocks the letterer flagged "tight" with a character budget (shorter wording)
 """
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -346,22 +348,41 @@ def learn(path, names):
     p = Path(path).expanduser().resolve()
     if p.parent == (ROOT / "glossaries").resolve():
         return {}
-    try:
-        have = json.loads(p.read_text())  # read again: it may have been edited while the chapter ran
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(have, dict) or not all(isinstance(v, str) for v in have.values()):
-        return {}  # (some other JSON file chosen by mistake, a list or a settings file: only read, never written)
-    new = {k: v for k, v in names.items() if k not in have and not k.endswith(HONORIFICS)}
-    if new:
-        tmp = p.with_name(p.name + ".tmp")
+    with glossary_lock(p):
         try:
-            tmp.write_text(json.dumps({**have, **new}, ensure_ascii=False, indent=1))
-            os.chmod(tmp, p.stat().st_mode & 0o777)
-            os.replace(tmp, p)  # whole or not at all
-        finally:
-            tmp.unlink(missing_ok=True)
+            have = json.loads(p.read_text())  # read again: it may have been edited while the chapter ran
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(have, dict) or not all(isinstance(v, str) for v in have.values()):
+            return {}  # (some other JSON file chosen by mistake, a list or a settings file: only read, never written)
+        new = {k: v for k, v in names.items() if k not in have and not k.endswith(HONORIFICS)}
+        if new:
+            write_glossary(p, {**have, **new})
     return new
+
+
+@contextlib.contextmanager
+def glossary_lock(path):
+    """Held while a names glossary is read and written again (learn; the apps' saves, chapters.fix_names and the
+    web app's editor), so a chapter that learns names and a save made meanwhile don't undo each other. The lock is
+    on the file's folder: the file itself is replaced whole. OSError if the folder can't be opened."""
+    fd = os.open(Path(path).parent, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def write_glossary(p, names):
+    """A names glossary written whole or not at all, keeping the file's permissions."""
+    tmp = p.with_name(p.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(names, ensure_ascii=False, indent=1))
+        os.chmod(tmp, p.stat().st_mode & 0o777)
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 EARLIER_PAGES, EARLIER_LINES = 8, 120  # a page's context: at most this many earlier pages, and balloons in them

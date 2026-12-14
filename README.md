@@ -127,6 +127,8 @@ English. Chapters run one at a time; the window title and the taskbar show how f
 - **Open** the finished `.en.cbz` in your comic viewer, or **Translate again** with other settings: only translating
   and lettering run again.
 - **Pages** shows every page as far as it has come; double-click one for the page viewer.
+- **Review names**: a chapter that added names to its names glossary lists them with the lines they came from;
+  correct a spelling there, and the next chapters use it (**Save and translate again** redoes this one too).
 
 <p align="center">
   <img src="docs/images/page-viewer.jpg" alt="The page viewer: an original Korean page beside its English translation">
@@ -206,8 +208,8 @@ remembered. What the desktop app does is there, laid out for a small screen:
   command and the runner: they take turns, and a chapter translated in one is reused by the others.
 - **Names glossaries** are made in the browser (Settings, the pencil beside Names glossary) and kept in
   `~/s-translator-jobs/web/glossaries`. Each chapter translated with one adds the names it used to it, and its line
-  says how many; they are at the end of the glossary's list, to check. Correct a wrong one there: a name removed
-  comes back with the next chapter that uses it.
+  says how many: its **Review names** shows them with the lines they came from, to correct one there (they are also
+  at the end of the glossary's list). A name removed comes back with the next chapter that uses it.
 
 | Option | Does |
 |---|---|
