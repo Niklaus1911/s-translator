@@ -23,6 +23,7 @@ core.*
 
 # secrets (API keys)
 .env
+.env.*.tmp
 
 # Your own pages, if you test on any (copyrighted material: never committed)
 samples/private/

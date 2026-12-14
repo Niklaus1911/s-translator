@@ -2987,7 +2987,7 @@ HTTP 403 "No accounts available". It served the same request with another User-A
 - The benches of the next two sections ran on it, about 750 requests, none failed.
 
 **Tests:**
-- `tests/provider_test.py`, 18 checks, on a `.env` in a temporary folder, never the repo's:
+- `tests/provider_test.py`, 30 checks, on a `.env` in a temporary folder, never the repo's:
   - the defaults, a save, and translate.py reading the same;
   - the other lines and comments kept, and the key kept when its field is empty;
   - refusals: plain http, no host, a key with a space or a line break, a blank key, a model with a space;
@@ -2995,6 +2995,26 @@ HTTP 403 "No accounts available". It served the same request with another User-A
   - the desktop window: the key never shown, a refusal, a save;
   - the web app: the host only.
 - `tests/translation_reply_types_test.py`: the address used, the https rule, the User-Agent.
+
+**The code review** (GPT-6.3 Astra on Codex, of the PR) found eight problems, each checked and fixed:
+- **A change during a chapter could mix two providers.** Each request read `.env` again, keeping the variables it
+  had already set, so a new address could go with the old key. Now a process resolves its provider once
+  (`translate.ds_provider`), and a change is used from the next chapter.
+- **A `.env` that couldn't be read counted as none,** so a save wrote a new file with the three lines only: the key
+  and every other line lost. Now it is never written over, nor one that isn't UTF-8 text.
+- **The apps and the requests read the settings differently.** An empty `DEEPSEEK_URL` in the environment showed
+  the file's host but sent to DeepSeek's own; an empty first `DEEPSEEK_API_KEY=` before a real one counted as a key
+  for the apps and none for the requests; an empty `MODEL=` was sent as an empty model. Now one function reads
+  them for both (`translate.provider_settings`): a value in the environment wins, an empty one doesn't, and an
+  empty line in `.env` sets nothing.
+- **Addresses:** one of two lines wrote an extra line into `.env`, one with a query got `/chat/completions` after
+  the query, and a broken one was saved and failed later. One check now serves the save and the requests
+  (`translate.check_url`), and refuses a user name, a query and a fragment too.
+- **The host shown** could carry a user name or a query. It is now the address's host, with its port.
+- **The temporary file** had a fixed name, kept an old file's permissions, and could be left behind. It is now
+  made new, readable only by its owner, and ignored by git.
+- **The tests** never set the environment against the file. They now do, with empty and blank values, a mid-run
+  change, and an unreadable or non-text `.env`: 30 checks.
 
 ## Requirement: user-selectable modes
 

@@ -6,8 +6,8 @@ file is the rules and the working habits that aren't obvious from the code.
 ## Hard rules
 
 - **Never print, log or commit `.env`.** It holds the DeepSeek API key. The key may only be sent to the API address
-  in `.env`'s `DEEPSEEK_URL` (default `api.deepseek.com`; https only, `translate.ds_endpoint`), which `translate.py`
-  reads with `load_env()`.
+  in `.env`'s `DEEPSEEK_URL` (default `api.deepseek.com`; https only, `translate.check_url`), which `translate.py`
+  reads with `provider_settings()`.
 - **No PyTorch FLUX.** FLUX runs only on stable-diffusion.cpp's `sd-server` (`FluxSdcpp`, `ERASE_ART=flux`). The
   diffusers version hard-hung the PC once and was removed (2026-11-12): don't bring it back.
 - **GPU work runs on ROCm, never on Vulkan.** Vulkan compute (llama-server and sd-server on Mesa RADV) hard-hung this
@@ -208,11 +208,16 @@ file is the rules and the working habits that aren't obvious from the code.
   `check-ink.svg`). Test: `tests/gui_test.py` (no GPU, offscreen, ~1 min: the real `cli.py` drives
   `tests/fake_pipeline.py`). Any script that opens the app's window sets `DBUS_SESSION_BUS_ADDRESS` to nowhere,
   as the tests do: else its progress shows on the owner's taskbar icon and its notifications on their desktop.
-- The DeepSeek provider: `.env`'s `DEEPSEEK_URL` (default DeepSeek's own API; https only), `DEEPSEEK_API_KEY` and
-  `MODEL`, read by `translate.load_env`/`ds_endpoint` (requests send a User-Agent: a gateway refused Python's
-  default). The desktop app sets them (`gui_panels.ProviderWindow`, through `chapters.set_provider`: the other
-  lines kept, mode 600, the key never shown, its field left empty keeps it); `chapters.provider` says which (never
-  the key). Test: `tests/provider_test.py` (a `.env` in a temporary folder, never the repo's; no network).
+- The DeepSeek provider: `.env`'s `DEEPSEEK_URL` (default DeepSeek's own API), `DEEPSEEK_API_KEY` and `MODEL`.
+  One reading for everything, `translate.provider_settings`: each from the environment where it has a value (an
+  empty one doesn't count), else `.env`'s first value, else the default. A process resolves its provider once, at
+  its first request (`translate.ds_provider`), so a change while a chapter runs is used from the next chapter,
+  never in part. The address must pass `translate.check_url` (one line, https, a host, no user, query or fragment);
+  requests send a User-Agent (a gateway refused Python's default). The desktop app sets the three lines
+  (`gui_panels.ProviderWindow`, through `chapters.set_provider`: the other lines kept, a `.env` that can't be read
+  or isn't text never written over, a temporary file of the owner's only, the key never shown and kept when its
+  field is left empty); `chapters.provider` says which (the host, never the key). Test: `tests/provider_test.py`
+  (a `.env` in a temporary folder, never the repo's; no network).
 - `chapters.py` (standard library only) is what the two front ends share: `Chapter` (a chapter in a list, its
   settings, its `cli.py` command, and a run as its front end follows it: `begin()`, the command's `say()` lines in
   `heard()`, `status.json` in `progress()`, the exit in `ended()`, the row's line and badge in `detail()` and

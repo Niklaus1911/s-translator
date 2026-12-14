@@ -87,15 +87,94 @@ def fix_cjk(stem, blocks, glossary, about, previous, names=None):
 USAGE = {"requests": 0, "prompt": 0, "cache_hit": 0, "completion": 0, "seconds": 0.0}
 
 
+PROVIDER = ("DEEPSEEK_URL", "DEEPSEEK_API_KEY", "MODEL")  # the .env lines that say where translations go
+DEFAULT_URL, DEFAULT_MODEL = "https://api.deepseek.com", "deepseek-flash"
+
+
+def env_path():
+    return ROOT.parent / ".env"
+
+
+def env_lines(strict=False):
+    """The repo's .env as lines ([] when there is none). strict: a file that can't be read, or isn't UTF-8 text,
+    raises (OSError, UnicodeDecodeError) instead of counting as none (before it is written again)."""
+    try:
+        return env_path().read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError):
+        if strict:
+            raise
+        return []
+
+
+def env_name(line):
+    """The variable a .env line sets ("" for a comment, a blank line or no assignment)."""
+    k, eq, _ = line.strip().partition("=")
+    return "" if not eq or line.strip().startswith("#") else k.strip().removeprefix("export ").strip()
+
+
+def env_values(lines=None):
+    """{name: value} of .env: for each name its first assignment that has a value (an empty one sets nothing)."""
+    out = {}
+    for line in env_lines() if lines is None else lines:
+        k, v = env_name(line), line.partition("=")[2].strip().strip("'\"").strip()
+        if k and v and k not in out:
+            out[k] = v
+    return out
+
+
 def load_env():
-    """KEY=value lines of the repo's .env (never printed); variables already in the environment win."""
-    f = ROOT.parent / ".env"
-    if f.exists():
-        for line in f.read_text().splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip().removeprefix("export ").strip(), v.strip().strip("'\""))
+    """The repo's .env into the environment (never printed). A variable the environment already gives a value wins;
+    an empty one doesn't (as provider_settings reads them)."""
+    for k, v in env_values().items():
+        if not os.environ.get(k, "").strip():
+            os.environ[k] = v
+
+
+def check_url(url):
+    """An API address that can be given the key: one line, https, a host, no user, query or fragment.
+    -> the address without a trailing slash; ValueError otherwise."""
+    url = url.strip()
+    if not url or any(c.isspace() or not c.isprintable() for c in url):
+        raise ValueError("the address is one line without spaces")
+    try:
+        u = urllib.parse.urlsplit(url)
+        host, _ = u.hostname, u.port
+    except ValueError:
+        raise ValueError("the address isn't a valid URL") from None
+    if u.scheme != "https" or not host:
+        raise ValueError("the address must start with https:// and name a host (the key is sent to it)")
+    if u.username or u.password or u.query or u.fragment:
+        raise ValueError("the address takes no user name, ? or #")
+    return url.rstrip("/")
+
+
+def provider_settings():
+    """The DeepSeek-compatible API as a process here reads it: each setting from the environment where it has a
+    value, else .env's first value, else the default. {"url", "key", "model", "from_env": the names the environment
+    sets, "file": .env's values}. Holds the key: never show it (chapters.provider gives the apps a yes or no)."""
+    have = env_values()
+    pick = lambda k, default="": os.environ.get(k, "").strip() or have.get(k, "") or default  # noqa: E731
+    return {"url": pick("DEEPSEEK_URL", DEFAULT_URL), "key": pick("DEEPSEEK_API_KEY"),
+            "model": pick("MODEL", DEFAULT_MODEL), "from_env": [k for k in PROVIDER if os.environ.get(k, "").strip()],
+            "file": {k: v for k, v in have.items() if k in PROVIDER}}
+
+
+IN_USE = {}  # the provider this process sends its requests to, once resolved (ds_provider)
+
+
+def ds_provider():
+    """The endpoint, key and model this process's requests go with: resolved at its first request and kept, so a
+    provider changed while a chapter runs is used from the next chapter on, never in part (a new address with the
+    old key). RuntimeError without a key, or with an address that can't be given it."""
+    if not IN_USE:
+        load_env()  # (the other variables .env may hold, DS_THINK and the like)
+        s = provider_settings()
+        if not s["key"]:
+            raise RuntimeError("DeepSeek has no key: DEEPSEEK_API_KEY in the repo's .env")
+        IN_USE.update(endpoint=ds_endpoint(s["url"]), key=s["key"], model=s["model"])
+    return IN_USE
 
 
 DS_SYSTEM = """You translate manga, manhwa and manhua into English at the quality of a professional release.
@@ -154,32 +233,33 @@ def reply_object(content):
         return {**obj, "names": names}
 
 
-def ds_endpoint():
-    """The chat completions URL: DEEPSEEK_URL (default DeepSeek's own API) + /chat/completions. Only https: the key
-    goes in every request."""
-    url = (os.environ.get("DEEPSEEK_URL") or "https://api.deepseek.com").strip().rstrip("/")
-    if not (url.startswith("https://") and urllib.parse.urlsplit(url).hostname):
-        raise RuntimeError("DEEPSEEK_URL must be an https:// address (the API key is sent to it)")
-    return url if url.endswith("/chat/completions") else url + "/chat/completions"
+def ds_endpoint(url=None):
+    """The chat completions URL: the address (default provider_settings') + /chat/completions, unless it ends so.
+    RuntimeError for an address check_url refuses: the key goes in every request."""
+    try:
+        url = check_url(provider_settings()["url"] if url is None else url)
+    except ValueError as e:
+        raise RuntimeError(f"DEEPSEEK_URL: {e}") from None
+    return url if urllib.parse.urlsplit(url).path.endswith("/chat/completions") else url + "/chat/completions"
 
 
 def ds_chat(messages, max_tokens=8192, tries=4):
     """One DeepSeek completion in JSON mode -> parsed object (reply_object). Connection errors, timeouts, 429/5xx,
     blank replies (JSON mode returns blanks when its output was not valid JSON) and replies that don't parse are
     retried; other 4xx fail at once."""
-    load_env()
-    body = {"model": os.environ.get("MODEL", "deepseek-flash"), "messages": messages, "max_tokens": max_tokens,
+    use = ds_provider()
+    body = {"model": use["model"], "messages": messages, "max_tokens": max_tokens,
             "stream": False, "response_format": {"type": "json_object"},
             "thinking": {"type": "enabled" if os.environ.get("DS_THINK") else "disabled"}}
     if os.environ.get("DS_THINK"):
         body["reasoning_effort"] = os.environ.get("DS_EFFORT", "high")
-    url, last = ds_endpoint(), None
+    url, last = use["endpoint"], None
     for k in range(tries):
         t = time.time()
         try:
             req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json", "User-Agent": "s-translator",
-                                                  "Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"]})
+                                                  "Authorization": "Bearer " + use["key"]})
             with urllib.request.urlopen(req, timeout=600) as r:
                 j = json.load(r)
             u = j.get("usage", {})
@@ -514,7 +594,7 @@ def translate_page(stem, glossary, about, previous, names=None):
             print(f"{stem}: no English left for {b['files']}; its original text is kept", flush=True)
     said = " ".join(b["text"] for b in blocks if "text" in b and not b.get("passthrough"))  # (as used_names)
     found = {k: v for k, v in found.items() if says(said, v)}  # (a line fix_cjk rewrote may have lost its name)
-    name = (os.environ.get("MODEL", "deepseek-flash") + (" thinking" if os.environ.get("DS_THINK") else "")
+    name = ((IN_USE.get("model") or provider_settings()["model"]) + (" thinking" if os.environ.get("DS_THINK") else "")
             if BACKEND["name"] == "deepseek" else "Hy-MT2-7B")
     entry = {"lang": "en", "source": f"machine translation ({name}) of {stem}", "translator": name,
              "blocks": [b for b in blocks if "text" in b], "skipped": [b for b in blocks if "skip" in b]}
