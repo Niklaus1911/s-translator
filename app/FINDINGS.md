@@ -2963,6 +2963,59 @@ page is lettered.
 - `tests/translate_guards_test.py`: no English is marked and the page isn't failed; a retry with no answer, or one
   whose request fails, is a failed balloon.
 
+## The DeepSeek provider, set by the user (2026-12-14)
+
+**Why:** the account at api.deepseek.com ran out of credit during the benches. The owner moved to another provider
+of `deepseek-flash` with an OpenAI-style API, and wanted the provider to be the user's setting.
+
+**What it is:**
+- Three lines in `.env`: `DEEPSEEK_URL` (the API's address; default DeepSeek's own; `/chat/completions` is
+  added), `DEEPSEEK_API_KEY` and `MODEL`.
+- The address must be https: the key goes with every request (`translate.ds_endpoint`, `chapters.set_provider`).
+- The desktop app sets them: Settings, **Provider** (`gui_panels.ProviderWindow`).
+  - The key is never shown. Its field starts empty, and left empty it keeps the key there.
+  - The other lines of `.env` stay, and the file is written readable only by its owner.
+- The web app shows only the provider's host, beside "DeepSeek key found". As before, no web page can set the key:
+  the web app runs over plain HTTP on the home network.
+
+**Found on the way:** the new provider (a gateway) refused every request sent with Python's default User-Agent:
+HTTP 403 "No accounts available". It served the same request with another User-Agent, so requests now send
+`User-Agent: s-translator`.
+
+**Checked:**
+- One page through `ds_chat`: 1.2 s, the right JSON.
+- The benches of the next two sections ran on it, about 750 requests, none failed.
+
+**Tests:**
+- `tests/provider_test.py`, 30 checks, on a `.env` in a temporary folder, never the repo's:
+  - the defaults, a save, and translate.py reading the same;
+  - the other lines and comments kept, and the key kept when its field is empty;
+  - refusals: plain http, no host, a key with a space or a line break, a blank key, a model with a space;
+  - the environment winning over the file;
+  - the desktop window: the key never shown, a refusal, a save;
+  - the web app: the host only.
+- `tests/translation_reply_types_test.py`: the address used, the https rule, the User-Agent.
+
+**The code review** (GPT-6.3 Astra on Codex, of the PR) found eight problems, each checked and fixed:
+- **A change during a chapter could mix two providers.** Each request read `.env` again, keeping the variables it
+  had already set, so a new address could go with the old key. Now a process resolves its provider once
+  (`translate.ds_provider`), and a change is used from the next chapter.
+- **A `.env` that couldn't be read counted as none,** so a save wrote a new file with the three lines only: the key
+  and every other line lost. Now it is never written over, nor one that isn't UTF-8 text.
+- **The apps and the requests read the settings differently.** An empty `DEEPSEEK_URL` in the environment showed
+  the file's host but sent to DeepSeek's own; an empty first `DEEPSEEK_API_KEY=` before a real one counted as a key
+  for the apps and none for the requests; an empty `MODEL=` was sent as an empty model. Now one function reads
+  them for both (`translate.provider_settings`): a value in the environment wins, an empty one doesn't, and an
+  empty line in `.env` sets nothing.
+- **Addresses:** one of two lines wrote an extra line into `.env`, one with a query got `/chat/completions` after
+  the query, and a broken one was saved and failed later. One check now serves the save and the requests
+  (`translate.check_url`), and refuses a user name, a query and a fragment too.
+- **The host shown** could carry a user name or a query. It is now the address's host, with its port.
+- **The temporary file** had a fixed name, kept an old file's permissions, and could be left behind. It is now
+  made new, readable only by its owner, and ignored by git.
+- **The tests** never set the environment against the file. They now do, with empty and blank values, a mid-run
+  change, and an unreadable or non-text `.env`: 30 checks.
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:

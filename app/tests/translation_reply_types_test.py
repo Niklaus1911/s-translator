@@ -27,8 +27,9 @@ def response(content):
     return io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(content)}}]}).encode())
 
 
-with patch.object(translate, "load_env", lambda: None), patch.dict(translate.os.environ,
-        {"DEEPSEEK_API_KEY": "synthetic-unused-value"}), patch.object(translate.time, "sleep", lambda _: None):
+with patch.object(translate, "load_env", lambda: None), patch.object(translate, "env_lines", lambda strict=False: []), \
+        patch.dict(translate.os.environ, {"DEEPSEEK_API_KEY": "synthetic-unused-value"}), \
+        patch.object(translate.time, "sleep", lambda _: None):
     def retry_types():
         for bad in (None, [], 7, "not an object", True):
             with patch.object(translate.urllib.request, "urlopen", side_effect=[response(bad), response({"1": "Hello"})]) as request:
@@ -91,6 +92,36 @@ with patch.object(translate, "load_env", lambda: None), patch.dict(translate.os.
                               side_effect=[raw(text), response({"1": "Right"})]) as request:
                 assert translate.ds_chat([]) == {"1": "Right"} and request.call_count == 2, text
     check("any other reply that doesn't parse is retried, not read in part", not_that_slip)
+
+    def endpoint():
+        seen = []
+
+        def capture(req, timeout=None):
+            seen.append((req.full_url, req.get_header("User-agent")))
+            return response({"1": "Hi"})
+        for url, want in ((None, "https://api.deepseek.com/chat/completions"),
+                          ("https://host.example/v1/", "https://host.example/v1/chat/completions"),
+                          (" https://host.example/v1/chat/completions", "https://host.example/v1/chat/completions")):
+            translate.IN_USE.clear()
+            with patch.dict(translate.os.environ, {"DEEPSEEK_URL": url or ""}), \
+                    patch.object(translate.urllib.request, "urlopen", side_effect=capture):
+                translate.ds_chat([])
+            assert seen[-1] == (want, "s-translator"), seen[-1]
+        for bad in ("http://host.example/v1", "http://127.0.0.1:8080/v1", "ftp://host.example", "https://",
+                    "api.deepseek.com", "https://user:pw@host.example/v1", "https://host.example/v1?x=1",
+                    "https://[::1/v1", "https://host.example/v1\nX=1"):
+            translate.IN_USE.clear()
+            with patch.dict(translate.os.environ, {"DEEPSEEK_URL": bad}), \
+                    patch.object(translate.urllib.request, "urlopen") as never:
+                try:
+                    translate.ds_chat([])
+                    raise AssertionError(f"{bad} was used")
+                except RuntimeError:
+                    pass
+                assert never.call_count == 0, bad
+        translate.IN_USE.clear()
+    check("the API address: DEEPSEEK_URL or DeepSeek's own, https only (the key goes with it), with a User-Agent",
+          endpoint)
 
 with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
     crops = Path(directory)

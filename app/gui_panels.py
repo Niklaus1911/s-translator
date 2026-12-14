@@ -1,12 +1,14 @@
-"""The main window's parts: a chapter's row in the list (Card, with its StageMeter), the settings (Options), the
-empty list's drop area (Empty) and the Pages panel (PagesView, PageDelegate)."""
+"""The main window's parts: a chapter's row in the list (Card, with its StageMeter), the settings (Options, with
+the DeepSeek provider's window, ProviderWindow), the empty list's drop area (Empty) and the Pages panel (PagesView,
+PageDelegate)."""
 import concurrent.futures
 import html
 from pathlib import Path
 
 import cli
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STEPS, STOPPED, STOPPING,
-                      THUMB_H, THUMB_W, chips, deepseek_key, glossary_problem, thumbnail, tilde)
+                      THUMB_H, THUMB_W, chips, deepseek_key, glossary_problem, provider, set_provider, thumbnail,
+                      tilde)
 from gui_look import ICON, Segmented, Tile, hint, icon, label, restyle, section, tones, warning
 from gui_qt import Qt, QtCore, QtGui, QtWidgets, Signal
 
@@ -280,13 +282,19 @@ class Options(QtWidgets.QWidget):
         self.offline.setToolTip("Hy-MT2 on this PC: no internet needed; slower, and weaker on damaged text")
         self.translator = Segmented((self.deepseek, self.offline))
         self.keyok = label("✓ DeepSeek key found", size=0.9)
-        self.nokey = warning("No DeepSeek key: add DEEPSEEK_API_KEY=… to the .env file in the repository, or "
-                             "choose Hy-MT2.")
+        self.nokey = warning("No DeepSeek key: set one under Provider, or choose Hy-MT2.")
+        self.provider_b = QtWidgets.QToolButton()
+        self.provider_b.setObjectName("link")
+        self.provider_b.setToolTip("Where the text to translate is sent, with which key and model (saved in the "
+                                   ".env file in the repository)")
+        self.provider_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.provider_b.clicked.connect(self.open_provider)
+        self.provider_w = None
         self.offline_hint = label("No internet needed; slower, and weaker on damaged text", size=0.9, muted=True,
                                   wrap=True)
         self.think = QtWidgets.QCheckBox("Thinking mode")
         self.think.setToolTip("DeepSeek repairs more damaged OCR text; about 5× slower to translate")
-        for w in (self.translator, self.keyok, self.nokey, self.offline_hint, self.think,
+        for w in (self.translator, self.keyok, self.nokey, self.provider_b, self.offline_hint, self.think,
                   hint("Repairs badly read text · about 5× slower")):
             v.addWidget(w)
 
@@ -388,11 +396,19 @@ class Options(QtWidgets.QWidget):
         key = deepseek_key()
         self.nokey.setVisible(self.deepseek.isChecked() and not key)
         self.keyok.setVisible(self.deepseek.isChecked() and key)
+        self.provider_b.setText(f"Provider: {provider()['host']} · change")
+        self.provider_b.setVisible(self.deepseek.isChecked())
         self.offline_hint.setVisible(self.offline.isChecked())
         bad = glossary_problem(self.names.text())
         self.bad_names.setText(f"This glossary can't be used: {bad}" if bad else "")
         self.bad_names.setVisible(bad is not None)
         self.changed.emit()
+
+    def open_provider(self):
+        if self.provider_w is None:
+            self.provider_w = ProviderWindow(self)
+            self.provider_w.saved.connect(self._changed)
+        self.provider_w.open()
 
     def pick_names(self):
         f, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Names glossary",
@@ -669,3 +685,80 @@ class PagesView(QtWidgets.QListWidget):
             p.setPen(self.palette().color(QtGui.QPalette.ColorRole.PlaceholderText))
             p.drawText(self.viewport().rect(), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                        self.empty_text)
+
+
+class ProviderWindow(QtWidgets.QWidget):
+    """The DeepSeek provider, in its own window: the API's address, the key and the model, in the repo's .env
+    (chapters.set_provider; translate.py reads it). The key is never shown: its field is empty, and left empty keeps
+    the one there."""
+    saved = Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent, Qt.WindowType.Window)
+        self.setWindowIcon(QtGui.QIcon(str(ICON)))
+        self.setWindowTitle("DeepSeek provider · s-translator")
+        self.resize(520, 360)
+        v = QtWidgets.QVBoxLayout(self)
+        v.setContentsMargins(16, 14, 16, 14)
+        v.setSpacing(6)
+        v.addWidget(label("DeepSeek provider", bold=True, size=1.15))
+        v.addWidget(label("Where the text to translate goes, and the key that goes with it: DeepSeek's own API, or "
+                          "another provider of DeepSeek's models with an OpenAI-style API. Saved in the .env file in "
+                          "the repository, readable only by you.", muted=True, wrap=True))
+        self.url, self.key, self.model = QtWidgets.QLineEdit(), QtWidgets.QLineEdit(), QtWidgets.QLineEdit()
+        self.url.setPlaceholderText("https://api.deepseek.com")
+        self.key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)
+        self.model.setPlaceholderText("deepseek-flash")
+        for text, w, tip in (("Address", self.url, "The API's address, such as https://host/v1 (/chat/completions "
+                                                   "is added); empty for DeepSeek's own"),
+                             ("API key", self.key, "The provider's key"),
+                             ("Model", self.model, "The model's name at this provider; empty for deepseek-flash")):
+            lab = label(text, size=0.95)
+            lab.setBuddy(w)
+            w.setToolTip(tip)
+            w.setClearButtonEnabled(w is not self.key)
+            v.addWidget(lab)
+            v.addWidget(w)
+        self.note = label(size=0.9, muted=True, wrap=True)
+        self.status = warning()
+        v.addWidget(self.note)
+        v.addWidget(self.status)
+        v.addStretch(1)
+        self.save_b = QtWidgets.QPushButton("Save")
+        cancel = QtWidgets.QPushButton("Cancel")
+        self.save_b.clicked.connect(self.save)
+        cancel.clicked.connect(self.close)
+        row = QtWidgets.QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(cancel)
+        row.addWidget(self.save_b)
+        v.addLayout(row)
+        QtGui.QShortcut(QtGui.QKeySequence("Escape"), self, activated=self.close)
+        restyle(self.save_b, tones().filled())
+        restyle(self.status, f"QLabel {{ background: {tones().state['bad'][1].name()}; "
+                             f"color: {tones().state['bad'][2].name()}; border-radius: 4px; padding: 6px 8px; }}")
+
+    def open(self):
+        p = provider()
+        self.url.setText(p["set_url"])
+        self.model.setText(p["set_model"])
+        self.key.clear()
+        self.key.setPlaceholderText("set: leave empty to keep it" if p["key"] else "the provider's key")
+        self.note.setText("Set in the environment the app started with, which wins over the file: "
+                          + ", ".join(p["from_env"]) if p["from_env"] else "")
+        self.note.setVisible(bool(p["from_env"]))
+        self.status.hide()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def save(self):
+        try:
+            set_provider(self.url.text(), self.key.text() or None, self.model.text())
+        except (OSError, ValueError) as e:
+            self.status.setText(f"Not saved: {getattr(e, 'strerror', None) or e}.")
+            self.status.show()
+            return
+        self.key.clear()
+        self.close()
+        self.saved.emit()

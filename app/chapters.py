@@ -6,7 +6,9 @@ import fcntl
 import json
 import os
 import re
+import tempfile
 import time
+import urllib.parse
 import zipfile
 import zlib
 from pathlib import Path
@@ -62,6 +64,62 @@ def deepseek_key():
         if k.strip().removeprefix("export ").strip() == "DEEPSEEK_API_KEY" and v.strip().strip("'\""):
             return True
     return False
+
+
+def provider():
+    """The DeepSeek-compatible API the pipeline will use (translate.provider_settings: the environment's value where
+    it has one, else .env's, else the default): {"host" (with its port, if any), "model", "key": whether there is
+    one, "from_env": the names the environment sets, "set_url", "set_model": the .env lines}. Never the key."""
+    import translate  # (standard library only: the apps still start without it)
+    s = translate.provider_settings()
+    try:
+        u = urllib.parse.urlsplit(translate.check_url(s["url"]))
+        host = u.hostname + (f":{u.port}" if u.port else "")
+    except ValueError:
+        host = "an address that can't be used"
+    return {"host": host, "model": s["model"], "key": bool(s["key"]), "from_env": s["from_env"],
+            "set_url": s["file"].get("DEEPSEEK_URL", ""), "set_model": s["file"].get("MODEL", "")}
+
+
+def set_provider(url, key, model):
+    """The provider's lines in the repo's .env: url ("" for DeepSeek's own API), key (None: keep the one there),
+    model ("" for deepseek-flash). The other lines stay; the file is written whole, readable only by its owner.
+    ValueError for a value that can't be used (translate.check_url's address, a key or model with spaces) or a file
+    that isn't text; OSError for one that can't be read or written. Nothing is written then."""
+    import translate
+    url, model = url.strip(), model.strip()
+    url = translate.check_url(url) if url else ""
+    if key is not None and (not key.strip() or any(c.isspace() or not c.isprintable() for c in key.strip())
+                            or len(key.strip()) > 500):
+        raise ValueError("the key is one line without spaces")
+    if model and not re.fullmatch(r"[\w.:/@+-]{1,100}", model):
+        raise ValueError("the model is a name like deepseek-flash")
+    try:
+        lines = translate.env_lines(strict=True)  # (a file that can't be read is never written over)
+    except UnicodeDecodeError:
+        raise ValueError("the .env file isn't UTF-8 text: fix it by hand first") from None
+    new = {"DEEPSEEK_URL": url, "MODEL": model}
+    if key is not None:
+        new["DEEPSEEK_API_KEY"] = key.strip()
+    out, done = [], set()
+    for line in lines:
+        k = translate.env_name(line)
+        if k in new:
+            if k not in done and new[k]:
+                out.append(f"{k}={new[k]}")
+            done.add(k)
+        else:
+            out.append(line)
+    out += [f"{k}={v}" for k, v in new.items() if v and k not in done]
+    f = translate.env_path()
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".env.", suffix=".tmp")  # (made readable only by its owner)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(out) + "\n")
+        os.replace(tmp, f)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def glossary_problem(text):
