@@ -1,0 +1,133 @@
+"""The languages s-translator translates into (standard library only: cli.py, the apps and the stages import it).
+
+Every language here is one both translators handle (Hy-MT2-7B's list, which DeepSeek covers too) and the letterer
+can set: a font with its glyphs, its direction, whether its words are spaced, its hyphenation dictionary. English is
+the default and is lettered exactly as before (ComicNeue). Mongolian is in its Cyrillic alphabet, Cantonese in
+traditional characters. Not offered: Thai, Khmer and Burmese, whose words are not spaced (lettering them needs a
+word splitter), and Mongolian's traditional script (written top to bottom) (FINDINGS, "Other languages than
+English").
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+NOTO = ROOT / "models" / "fonts_noto"  # fetched by setup.sh (models.json, group "fonts")
+SHANTELL = ROOT / "fonts" / "ShantellSans-Variable.ttf"
+
+
+class Lang:
+    """code: the app's code (the file names' .CODE.cbz); name: in English (the translators' prompts); native: as
+    it writes itself; script: latin, cyrillic, cjk, arabic, hebrew, indic, tibetan; font: the lettering font (None:
+    English's own); rtl: written right to left; spaced: words separated by spaces (else lines break between
+    characters, or Tibetan's syllables); cased: upper case exists (balloons are lettered in capitals); hyphen: a
+    pyphen dictionary, or None; leading: line height / size; cap: a character of the script's full height, to
+    measure it; width: a Noto font's width axis, for a script of long words (100: normal); sample: a line of the
+    language (the tests letter it)."""
+    def __init__(self, code, name, native, script, font, rtl=False, spaced=True, hyphen=None, leading=1.12,
+                 cap="H", width=None, sample=""):
+        self.code, self.name, self.native, self.script, self.font = code, name, native, script, font
+        self.rtl, self.spaced, self.hyphen, self.width = rtl, spaced, hyphen, width
+        self.leading, self.cap, self.sample = leading, cap, sample
+        self.cased = script in ("latin", "cyrillic")
+
+    def upper(self, text):
+        if not self.cased:
+            return text
+        if self.code == "tr":  # (Turkish dotted i: i -> İ, ı -> I)
+            text = text.replace("i", "İ")
+        return text.upper()
+
+    def fonts_present(self):
+        return self.font is None or Path(self.font).exists()
+
+
+def _l(*a, **k):
+    return Lang(*a, **k)
+
+
+_LATIN = dict(script="latin", font=str(SHANTELL))
+_CYR = dict(script="cyrillic", font=str(SHANTELL))
+LANGS = {x.code: x for x in (
+    _l("en", "English", "English", "latin", None, hyphen="en_US", leading=1.06, sample="Wait, where are you going?"),
+    _l("fr", "French", "Français", hyphen="fr", sample="Attends, où vas-tu ? Ça déjà été très près !", **_LATIN),
+    _l("es", "Spanish", "Español", hyphen="es", sample="¿Adónde vas? ¡Espera, señor! Pingüino", **_LATIN),
+    _l("pt", "Portuguese", "Português", hyphen="pt_PT", sample="Espera, aonde você vai? Ação, não!", **_LATIN),
+    _l("it", "Italian", "Italiano", hyphen="it_IT", sample="Aspetta, dove vai? Perché così?", **_LATIN),
+    _l("de", "German", "Deutsch", hyphen="de_DE", sample="Warte, wohin gehst du? Größe, Äpfel, Öl!", **_LATIN),
+    _l("nl", "Dutch", "Nederlands", hyphen="nl_NL", sample="Wacht, waar ga je heen? Één ijsje!", **_LATIN),
+    _l("pl", "Polish", "Polski", hyphen="pl_PL", sample="Czekaj, dokąd idziesz? Zażółć gęślą jaźń!", **_LATIN),
+    _l("cs", "Czech", "Čeština", hyphen="cs_CZ", sample="Počkej, kam jdeš? Příliš žluťoučký kůň!", **_LATIN),
+    _l("tr", "Turkish", "Türkçe", sample="Bekle, nereye gidiyorsun? İstanbul'da ışık!", **_LATIN),
+    _l("vi", "Vietnamese", "Tiếng Việt", leading=1.3, sample="Khoan đã, cậu đi đâu thế? Đường Nguyễn!", **_LATIN),
+    _l("id", "Indonesian", "Bahasa Indonesia", hyphen="id_ID", sample="Tunggu, kamu mau ke mana?", **_LATIN),
+    _l("ms", "Malay", "Bahasa Melayu", sample="Tunggu, awak nak ke mana?", **_LATIN),
+    _l("tl", "Filipino", "Filipino", sample="Sandali, saan ka pupunta? Salamat po!", **_LATIN),
+    _l("ru", "Russian", "Русский", hyphen="ru_RU", sample="Подожди, куда ты идёшь? Съешь же ещё!", **_CYR),
+    _l("uk", "Ukrainian", "Українська", hyphen="uk_UA", sample="Зачекай, куди ти йдеш? Їжак, ґанок, є!", **_CYR),
+    _l("kk", "Kazakh", "Қазақ тілі", sample="Тоқта, қайда барасың? Әке, ұл, қыз!", **_CYR),
+    _l("mn", "Mongolian", "Монгол", hyphen="mn_MN", sample="Хүлээ, чи хаашаа явж байна? Өдөр!", **_CYR),
+    _l("zh", "Chinese", "简体中文", "cjk", str(NOTO / "NotoSansSC.ttf"), spaced=False, leading=1.18, cap="国",
+       sample="等等，你要去哪里？「我马上回来！」"),
+    _l("zh-Hant", "Traditional Chinese", "繁體中文", "cjk", str(NOTO / "NotoSansTC.ttf"), spaced=False, leading=1.18,
+       cap="國", sample="等等，你要去哪裡？「我馬上回來！」"),
+    _l("yue", "Cantonese", "粵語", "cjk", str(NOTO / "NotoSansTC.ttf"), spaced=False, leading=1.18, cap="國",
+       sample="等陣，你去邊度呀？我即刻返嚟！"),
+    _l("ja", "Japanese", "日本語", "cjk", str(NOTO / "NotoSansJP.ttf"), spaced=False, leading=1.18, cap="国",
+       sample="待って、どこへ行くの？「すぐ戻るよ！」"),
+    _l("ko", "Korean", "한국어", "cjk", str(NOTO / "NotoSansKR.ttf"), leading=1.18, cap="국",
+       sample="잠깐, 어디 가는 거야? 금방 돌아올게!"),
+    _l("ar", "Arabic", "العربية", "arabic", str(NOTO / "NotoSansArabic.ttf"), rtl=True, leading=1.55, cap="ك",
+       sample="انتظر، إلى أين أنت ذاهب؟ سأعود حالاً!"),
+    _l("fa", "Persian", "فارسی", "arabic", str(NOTO / "NotoSansArabic.ttf"), rtl=True, leading=1.55, cap="ک",
+       sample="صبر کن، کجا داری می‌روی؟ زود برمی‌گردم!"),
+    _l("ur", "Urdu", "اردو", "arabic", str(NOTO / "NotoSansArabic.ttf"), rtl=True, leading=1.6, cap="ک",
+       sample="رکو، تم کہاں جا رہے ہو؟ میں ابھی آتا ہوں!"),
+    _l("ug", "Uyghur", "ئۇيغۇرچە", "arabic", str(NOTO / "NotoSansArabic.ttf"), rtl=True, leading=1.55, cap="ك",
+       sample="توختا، نەگە بارىسەن؟ ھازىرلا قايتىمەن!"),
+    _l("he", "Hebrew", "עברית", "hebrew", str(NOTO / "NotoSansHebrew.ttf"), rtl=True, leading=1.25, cap="ש",
+       sample="חכה, לאן אתה הולך? אני כבר חוזר!"),
+    _l("hi", "Hindi", "हिन्दी", "indic", str(NOTO / "NotoSansDevanagari.ttf"), leading=1.5, cap="क",
+       sample="रुको, तुम कहाँ जा रहे हो? मैं अभी आता हूँ!"),
+    _l("mr", "Marathi", "मराठी", "indic", str(NOTO / "NotoSansDevanagari.ttf"), leading=1.5, cap="क",
+       sample="थांब, तू कुठे जात आहेस? मी लगेच येतो!"),
+    _l("bn", "Bengali", "বাংলা", "indic", str(NOTO / "NotoSansBengali.ttf"), leading=1.5, cap="ক",
+       sample="দাঁড়াও, তুমি কোথায় যাচ্ছ? আমি এখনই আসছি!"),
+    _l("gu", "Gujarati", "ગુજરાતી", "indic", str(NOTO / "NotoSansGujarati.ttf"), leading=1.5, cap="ક",
+       sample="થોભો, તમે ક્યાં જાઓ છો? હું હમણાં આવું છું!"),
+    _l("te", "Telugu", "తెలుగు", "indic", str(NOTO / "NotoSansTelugu.ttf"), leading=1.6, cap="క",
+       sample="ఆగు, నువ్వు ఎక్కడికి వెళ్తున్నావు? నేను వెంటనే వస్తాను!"),
+    # (condensed: its long words had it lettered at 30 px where the others got ~43, 7 balloons of 15 tight; at width
+    # 75 and leading 1.35, 35 px and 3: FINDINGS, "Other languages than English")
+    _l("ta", "Tamil", "தமிழ்", "indic", str(NOTO / "NotoSansTamil.ttf"), leading=1.35, cap="க", width=75,
+       sample="நில், நீ எங்கே போகிறாய்? நான் இப்போதே வருகிறேன்!"),
+    _l("bo", "Tibetan", "བོད་ཡིག", "tibetan", str(NOTO / "NotoSerifTibetan.ttf"), spaced=False, leading=1.7, cap="ཀ",
+       sample="སྒུག་དང་། ཁྱེད་རང་ག་པར་འགྲོ་གི་ཡོད། ང་ལམ་སང་ཡོང་གི་ཡིན།"),
+)}
+DEFAULT = "en"
+
+
+def lang(code):
+    """The Lang of a code; ValueError for one that isn't offered."""
+    try:
+        return LANGS[code or DEFAULT]
+    except KeyError:
+        raise ValueError(f"not a language s-translator translates into: {code!r}") from None
+
+
+def suffix(code):
+    """The output's name before ".cbz": ".en", ".fr", ".zh-Hant"."""
+    return "." + (code or DEFAULT)
+
+
+READ_FROM = ("ja", "ko", "zh", "zh-Hant", "yue")  # the languages the app reads: a raw is often named so (ch.ko.cbz)
+
+
+def output_code(name):
+    """The language of one of our translations, from its file name (NAME.CODE.cbz), else None. Not for the languages
+    the app reads from: ch.ja.cbz may be a raw to translate (and one of our Japanese translations can be read)."""
+    low = name.lower()
+    return next((c for c in LANGS if c not in READ_FROM and low.endswith(f".{c.lower()}.cbz")), None)
+
+
+def is_output(name):
+    """Whether a file name looks like one of our translations (output_code)."""
+    return output_code(name) is not None

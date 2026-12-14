@@ -5,8 +5,9 @@
 <h1 align="center">s-translator</h1>
 
 <p align="center">
-  <b>Manga, manhwa and manhua chapters translated into English and lettered like a release.</b><br>
-  A CBZ, a ZIP or a folder of pages goes in; the same chapter comes out as <code>&lt;name&gt;.en.cbz</code>.
+  <b>Manga, manhwa and manhua chapters translated into English (or 34 other languages) and lettered like a release.</b><br>
+  A CBZ, a ZIP or a folder of pages goes in; the same chapter comes out as <code>&lt;name&gt;.en.cbz</code>
+  (<code>.fr.cbz</code>, <code>.ja.cbz</code>, …).
 </p>
 
 <p align="center">
@@ -35,7 +36,8 @@
 
 ## What it does
 
-- **Reads** Japanese, Korean and Chinese, detected balloon by balloon, and **writes** English.
+- **Reads** Japanese, Korean and Chinese, detected balloon by balloon, and **writes** English, or any of
+  [34 other languages](#other-languages), with either translator.
 - **Erases** the original text (flat fills and gradients where the background allows, inpainting over artwork) and
   **letters** the English in a comic font, sized for the chapter and coloured like the original. Sound effects stay
   as drawn.
@@ -104,6 +106,7 @@ s-translator-gui --install-menu
 | `./setup.sh --check` | Only check; changes nothing |
 | `./setup.sh --models=base` | Fast mode with DeepSeek only: 3.6 GB of models instead of 20 |
 | `./setup.sh --models=base,quality` | Both modes, no offline translator |
+| `./setup.sh --models=fonts` | The fonts for other languages than English (56 MB; in the default set) |
 | `app/fetch_models.py --list` | Every model: what it is for, its source, size and licence |
 | `./setup.sh` again | After moving to another distro, or to repair: it only does what is missing |
 
@@ -120,8 +123,8 @@ s-translator-gui --install-menu
 Run `s-translator-gui`, drop chapters in, press **Translate** and watch every page go from the original to the
 English. Chapters run one at a time; the window title and the taskbar show how far it is.
 
-- **Settings** on the left: Fast or Quality (and Quality's quicker 3-step setting), DeepSeek or offline, a line
-  about the series, a names glossary, the output folder.
+- **Settings** on the left: Fast or Quality (and Quality's quicker 3-step setting), DeepSeek or offline, the
+  language to translate into, a line about the series, a names glossary, the output folder.
 - **Stop** and **Resume** at any point. After a crash or a reboot a chapter comes back stopped; nothing starts on
   its own.
 - **Open** the finished `.en.cbz` in your comic viewer, or **Translate again** with other settings: only translating
@@ -243,6 +246,7 @@ cleanly; the same command again continues where it stopped, also after a crash o
 | `--flux-steps 3` | With `-q`: FLUX in 3 steps instead of 4, about a sixth quicker; a small drawing right beside the text can come out smeared |
 | `--offline` | Translate with the local Hy-MT2-7B: no internet, slower, weaker on damaged text |
 | `--think` | DeepSeek's thinking mode: repairs more damaged OCR text, about 5× slower to translate |
+| `--to CODE` | The language to translate into (default `en`): `fr`, `de`, `ja`, `ar`, … ([the list](#other-languages)); the output is `<name>.CODE.cbz` |
 | `--about "…"` | One line about the series for the translator (genre, who is who, what the pages don't say, such as a character's gender) |
 | `--names FILE` | A JSON glossary `{"source name": "English name"}`, so names stay the same in every chapter (within a chapter a name keeps the English it got first; this list overrides it). Each chapter adds the names it used that the glossary lacks (the job's console log lists them, except with `--private`), so the next chapter spells them the same; fix a spelling in the file (the app's own examples in `app/glossaries/` are never changed) |
 | `-o FILE`, `--out-dir DIR` | Where the translation goes (one chapter / all of them) |
@@ -267,7 +271,7 @@ empty.
 ~/s-translator-jobs/outbox/      chapter.en.cbz and chapter.report.txt
 ~/s-translator-jobs/done/        the original, once its job finished
 ~/s-translator-jobs/failed/      the original, if its job couldn't finish after 5 starts
-~/s-translator-jobs/runner.json  default settings, e.g. {"mode": "quality", "private": true}
+~/s-translator-jobs/runner.json  default settings, e.g. {"mode": "quality", "private": true, "to": "fr"}
 ```
 
 </details>
@@ -288,6 +292,29 @@ Quality mode has a quicker setting, **FLUX in 3 steps** (`--flux-steps 3`, "Quic
 `"flux_steps": 3` for the runner): each redrawn region takes a fifth less time, about a sixth of a long chapter.
 It scores the same as 4 steps on the benchmark, but on one test page a small drawing right beside the text came
 out smeared, so 4 steps stay the default.
+
+## Other languages
+
+English is the default. Both translators, DeepSeek and the offline Hy-MT2, also write these 34 (`--to CODE`, or
+"Translate into" in the settings of either app):
+
+| Script | Languages |
+|---|---|
+| Latin | French `fr`, Spanish `es`, Portuguese `pt`, Italian `it`, German `de`, Dutch `nl`, Polish `pl`, Czech `cs`, Turkish `tr`, Vietnamese `vi`, Indonesian `id`, Malay `ms`, Filipino `tl` |
+| Cyrillic | Russian `ru`, Ukrainian `uk`, Kazakh `kk`, Mongolian `mn` |
+| Chinese, Japanese, Korean | Chinese `zh`, Traditional Chinese `zh-Hant`, Cantonese `yue`, Japanese `ja`, Korean `ko` |
+| Right to left | Arabic `ar`, Persian `fa`, Urdu `ur`, Uyghur `ug`, Hebrew `he` |
+| Indian | Hindi `hi`, Marathi `mr`, Bengali `bn`, Gujarati `gu`, Telugu `te`, Tamil `ta` |
+| Tibetan | Tibetan `bo` |
+
+Latin and Cyrillic are lettered in capitals in Shantell Sans, a hand-lettered font with every accent; the other
+scripts in Noto fonts (`./setup.sh --models=fonts`, 56 MB), right to left where they are written so, with each
+script's own line breaking. Each language is a job of its own: translating a chapter into French doesn't replace its
+English. A balloon already in Japanese or Korean, translated into that language, is lettered as it was read.
+
+Not yet: the names glossary is English only (it is left out, and says so, for other languages); English text already
+on the page stays English; Thai, Khmer and Burmese (no spaces between words: they need a word splitter) and Mongolian
+in its traditional script aren't offered.
 
 ## How it works
 
@@ -329,6 +356,7 @@ none is redistributed here. `app/fetch_models.py --list` shows them all.
 | base | LaMa, anime and manga | Apache-2.0 |
 | quality | FLUX.2-klein 4B, Qwen3-4B, FLUX.2 small decoder | Apache-2.0 |
 | offline | Hy-MT2-7B | Apache-2.0 |
+| fonts | Noto Sans SC, TC, JP, KR, Arabic, Hebrew, Devanagari, Bengali, Gujarati, Telugu, Tamil; Noto Serif Tibetan | SIL OFL 1.1 |
 
 </details>
 
@@ -378,7 +406,8 @@ samples/demo/         sources.json: the benchmarks' demo pages, fetched by app/b
 - The pages in the screenshots: [Pepper&Carrot](https://www.peppercarrot.com) by David Revoy, episodes 6, 31 and 37,
   CC BY 4.0; the Korean and Chinese editions, translated into English by s-translator.
 - Lettering fonts: SIL Open Font License (`app/fonts/OFL.txt`); DejaVu Sans under its own licence
-  (`app/fonts/DejaVu-LICENSE.txt`).
+  (`app/fonts/DejaVu-LICENSE.txt`); the Noto fonts for other scripts, downloaded by `setup.sh`, SIL Open Font License
+  (`app/models/fonts_noto/OFL.txt`).
 - GPU servers: [llama.cpp](https://github.com/ggml-org/llama.cpp) and
   [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), MIT.
 

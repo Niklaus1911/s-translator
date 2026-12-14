@@ -74,6 +74,7 @@ def main(argv):
     ap.add_argument("--flux-steps", type=int, choices=[3, 4], default=4)
     ap.add_argument("--translator", default="deepseek")
     ap.add_argument("--about", default="")
+    ap.add_argument("--to", default="en")
     ap.add_argument("--names")
     ap.add_argument("--workers")
     ap.add_argument("--vram")
@@ -83,13 +84,14 @@ def main(argv):
     job, out = Path(a.job), Path(a.out)
     opts = {"art": {"fast": "lama", "quality": "flux"}[a.mode],
             "flux_steps": a.flux_steps if a.mode == "quality" else None, "private": a.private,
-            "translator": a.translator, "think": a.think, "about": a.about,
+            "translator": a.translator, "think": a.think, "about": a.about, "target": a.to,
             "names": sha256_of([a.names]) if a.names else None}
     sha = sha256_of(a.inputs)
     meta = None
     if a.resume and (job / "job.json").exists():
         meta = json.loads((job / "job.json").read_text())
-        if meta["sha256"] != sha or any(meta["options"].get(k) != opts[k] for k in IMAGE_OPTS):
+        if meta["sha256"] != sha or any(meta["options"].get(k) != opts[k] for k in IMAGE_OPTS) \
+                or meta["options"].get("target", "en") != opts["target"]:
             print(f"{job} holds a job for another input, eraser, --flux-steps or --private setting", file=sys.stderr)
             sys.exit(3)
     if meta is None:

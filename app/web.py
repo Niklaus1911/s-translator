@@ -49,11 +49,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import cli  # noqa: E402
+import languages  # noqa: E402
 import edits  # noqa: E402
 import qr  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, fix_names, glossary_problem,
-                      input_pages, job_busy, job_pages, learned_names, provider, stamp, tilde)
+                      input_pages, into, job_busy, job_pages, learned_names, provider, stamp, tilde)
 from pipeline import LIMITS, natural  # noqa: E402
 
 HOME = Path.home() / "s-translator-jobs" / "web"
@@ -350,6 +351,11 @@ class Library:
         o["flux_steps"] = o["flux_steps"] if o["mode"] == "quality" else 4
         if o["names"] and (bad := glossary_problem(o["names"])):
             return None, f"The names glossary can't be used: {bad}."
+        lg = languages.LANGS.get(o.get("target") or "en")
+        if lg is None:
+            return None, "That language isn't offered."
+        if not lg.fonts_present():
+            return None, f"The font for {lg.name} isn't installed on the PC: ./setup.sh --models=fonts."
         return o, None
 
     def out_dir_for(self, folder, paths):
@@ -374,6 +380,8 @@ class Library:
             o["about"] = plain(new["about"])
         if "names" in new:
             o["names"] = str(self.glossary_file(new["names"])) if new["names"] else ""
+        if new.get("target") in languages.LANGS:  # (the fixed list only: it goes into a command and a file name)
+            o["target"] = new["target"]
         self.options = o
         self.follow_settings()
         self.save()
@@ -397,7 +405,7 @@ class Library:
     def give_opts(ch, opts):
         """The chapter takes these settings; other ones can give it another job folder (cli.job_dir: mode, FLUX's
         steps, private)."""
-        if any(ch.opts[k] != opts[k] for k in ("mode", "flux_steps", "private")):
+        if any(ch.opts.get(k) != opts.get(k) for k in ("mode", "flux_steps", "private", "target")):
             ch.job, ch.job_future, ch.scan = None, None, None
         names = ch.opts["names"] != opts["names"]
         ch.opts = opts
@@ -639,7 +647,7 @@ class Library:
                 dirs.append({"name": e.name, "pages": pages_in(e.path)})
             elif e.is_file() and Path(e.name).suffix.lower() in (".cbz", ".zip"):
                 files.append({"name": e.name, "size": e.stat().st_size,
-                              "translation": e.name.lower().endswith(".en.cbz")})
+                              "translation": languages.is_output(e.name)})
         rel = "" if d == base else str(d.relative_to(base))
         return {"root": int(root), "name": base.name or "/", "path": rel, "dirs": dirs[:2000], "files": files[:2000],
                 "pages": pages_in(d), "single": len(self.roots) == 1}
@@ -858,7 +866,8 @@ class Library:
             if ch.job_future is None:
                 ch.job_future = (pool or self.pool).submit(cli.job_dir, self.jobs, ch.label,
                                                            [Path(p) for p in ch.paths],
-                                                           cli.job_mode(ch.opts["mode"], ch.opts["flux_steps"]),
+                                                           cli.job_mode(ch.opts["mode"], ch.opts["flux_steps"],
+                                                                        ch.opts.get("target", "en")),
                                                            ch.opts["private"])
             elif ch.job_future.done():
                 if ch.job_future.exception() is None:
@@ -991,6 +1000,7 @@ class Library:
             metered = bool(ch.counts) and st in (RUNNING, STOPPING, STOPPED, FAILED)
             rows.append({
                 "id": ch.id, "label": ch.label, "state": st, "badge": [kind, mark, text], "chips": chips(ch.opts),
+                "into": into(ch.opts),
                 "out": ch.out.name, "where": "" if ch.upload else tilde(ch.out), "uploaded": bool(ch.upload),
                 "detail": ch.detail(self.active), "frac": min(1.0, ch.frac),
                 "counts": ch.counts if metered else None, "live": st == RUNNING,
@@ -1003,6 +1013,8 @@ class Library:
         _, wrong = self.chapter_opts()
         return {"chapters": rows, "options": o, "wrong": wrong, "key": self.has_key(), "provider": self.key[2],
                 "glossaries": self.glossaries(), "browse": bool(self.roots), "active": self.active,
+                "languages": [[c, x.native if x.native == x.name else f"{x.native} · {x.name}", x.fonts_present()]
+                              for c, x in languages.LANGS.items()],
                 "current": self.current.id if self.current is not None else None, "notice": self.notice,
                 "waiting": n[QUEUED], "finished": n[DONE] + n[EXISTS] + n[REFUSED],
                 "summary": " · ".join(f"{k} {w}" for k, w in (

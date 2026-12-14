@@ -569,6 +569,8 @@ function buildSettings() {
     + "or in the .env file in the repository on the PC, or choose Hy-MT2."});
   const offhint = h("div", {class: "hint", text: "No internet needed; slower, and weaker on damaged text"});
   const think = check("think", "Thinking mode", "Repairs badly read text · about 5× slower");
+  const target = h("select", {class: "target", onchange: () => send({target: target.value})});
+  const targetNote = h("div", {class: "hint target-note", hidden: true});
   const about = h("input", {type: "text", placeholder: "Genre, who is who", maxLength: 500, enterKeyHint: "done",
     oninput: () => send({about: about.value})});
   const names = h("select", {onchange: () => send({names: names.value})});
@@ -580,6 +582,7 @@ function buildSettings() {
     h("h2", {text: "Settings for new chapters"}), h("div", {class: "hint", text: "Also used by every chapter not started yet"}),
     h("h3", {text: "Mode"}), h("div", {class: "tiles"}, fast, quality), flux3.el,
     h("h3", {text: "Translation"}), h("div", {class: "seg"}, online, offline_), keyok, nokey, offhint, think.el,
+    h("label", {class: "field"}, "Translate into", target), targetNote,
     h("h3", {text: "Series (optional)"}),
     h("label", {class: "field"}, "About the series", about),
     h("label", {class: "field"}, "Names glossary", h("div", {class: "names"}, names, editNames)), wrong,
@@ -605,6 +608,17 @@ function buildSettings() {
     think.box.checked = !!o.think;
     think.box.disabled = !!o.offline;
     think.el.classList.toggle("off", !!o.offline);
+    const langs = s.languages || [["en", "English", true]];
+    const langsKey = JSON.stringify(langs);
+    if (st.langsKey !== langsKey) {
+      st.langsKey = langsKey;
+      target.replaceChildren(...langs.map(([value, text, ok]) =>
+        h("option", {value, text: ok ? text : `${text} (font missing)`, disabled: !ok})));
+    }
+    if (document.activeElement !== target) target.value = o.target || "en";
+    const into = (o.target || "en") !== "en";
+    show(targetNote, into);
+    set(targetNote, into ? "The names glossary is used only for English; text already in English stays as it is" : "");
     if (document.activeElement !== about && !("about" in st.pending)) about.value = o.about;
     const list = [["", "None"]].concat(s.glossaries.map(g => [g.id, g.own ? g.name : `${g.name} (example)`]));
     if (o.names && !list.some(x => x[0] === o.names)) list.push([o.names, o.names]);
@@ -1370,6 +1384,7 @@ function viewerScreen(id) {
     const said = v.working && !v.balloons ? "Finding the balloons…" : v.said
       || (n ? `${plural(n, "balloon")} changed on this page: Letter again letters ${n > 1 ? "them all" : "it"}.` : "");
     const key = JSON.stringify([v.balloonsFor, v.sel, b && b.blocks.map(x => [x.key, x.fix]), !!v.balloons, !!b || n > 0]);
+    const into = (chapter(id) || {}).into || "English";  // (the language the chapter is translated into)
     if (v.editorKey !== key) {  // (built again only for another balloon: the English being typed keeps its place)
       v.editorKey = key;
       v.fields = [];
@@ -1377,8 +1392,8 @@ function viewerScreen(id) {
       if (!b) {
         kids.push(h("div", {class: "row"}, h("b", {class: "grow", text: "Edit text"})),
           h("p", {class: "hint", text: v.balloons && !v.balloons.length ? "This page has no lettered balloons."
-            : "Tap a balloon on the page to change its English; change as many as you like, then Letter again letters "
-            + "them all. Your English is kept as a fix: resuming and Translate again keep it."}));
+            : `Tap a balloon on the page to change its ${into}; change as many as you like, then Letter again letters `
+            + `them all. Your ${into} is kept as a fix: resuming and Translate again keep it.`}));
       } else {
         kids.push(h("div", {class: "row"}, h("b", {class: "grow", text: `Balloon ${v.sel + 1} of ${v.balloons.length}`}),
           iconButton("up", "Previous balloon (Ctrl+↑)", () => stepBalloon(-1)),
@@ -1391,7 +1406,7 @@ function viewerScreen(id) {
         for (const blk of b.blocks) {
           const base = blk.fix != null ? blk.fix : blk.machine;
           const area = h("textarea", {rows: 3, value: blk.key in d ? d[blk.key].text : base, enterKeyHint: "enter",
-            "aria-label": "English", oninput: () => {
+            "aria-label": into, oninput: () => {
               const dd = pageDrafts(id, v.balloonsFor, true);
               if (area.value.trim() !== base.trim()) dd[blk.key] = {text: area.value, src: blk.src, machine: blk.machine};
               else delete dd[blk.key];
@@ -1403,15 +1418,15 @@ function viewerScreen(id) {
           v.fields.push([blk, area]);
           kids.push(h("div", {class: "src"}, h("h3", {text: "Original · as read"}), h("p", {text: blk.src || "(no text read)"}),
             blk.alt && blk.alt !== blk.src && h("div", {class: "hint", text: `Other reading: ${blk.alt}`})),
-            h("h3", {text: "English"}), area,
+            h("h3", {text: into}), area,
             blk.fix != null && h("div", {class: "hint", text: `Machine translation: ${blk.machine
-              || "none (the translator gave no English)"}`}));
+              || `none (the translator gave no ${into})`}`}));
         }
         if (b.kind === "source-kept" && b.why === "no English") {
-          kids.push(h("div", {class: "box warn", text: "The translator gave no English for this balloon, so its "
-            + "original text was put back. Type the English here."}));
+          kids.push(h("div", {class: "box warn", text: `The translator gave no ${into} for this balloon, so its `
+            + `original text was put back. Type the ${into} here.`}));
         } else if (b.kind === "source-kept") {
-          kids.push(h("div", {class: "box warn", text: "No English fitted this balloon, so its original text was put "
+          kids.push(h("div", {class: "box warn", text: `No ${into} fitted this balloon, so its original text was put `
             + "back. A shorter line may fit."}));
         } else if (b.tight && b.size && b.page_size) {
           kids.push(h("div", {class: "box warn", text: `Tight: lettered at ${b.size} (the chapter's size is `

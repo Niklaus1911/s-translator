@@ -3309,6 +3309,141 @@ more, spread over the runs of four requests at once. No hang.
 Scripts and data, git-ignored: `app/out/offline/` (the runs' scripts and logs, `prompt_regress.py`, `timing.py`),
 `app/out/eval/` (the sets, runs, judge files and verdicts).
 
+## Other languages than English (2026-12-14)
+
+**The question** (the owner): translate into every language both translators support, DeepSeek and the offline
+Hy-MT2, and offer it in the apps. This reverses the settled "Target language: always English".
+
+**Which languages.** Hy-MT2-7B's model card lists 38: 33 languages, plus Tibetan, Kazakh, Mongolian, Uyghur and
+Cantonese. DeepSeek writes all of them. Offered: English and 34 others (`languages.py`, `--to CODE`).
+- **Not offered:** Thai, Khmer and Burmese. They have no spaces between words, so a line can only break inside a
+  word without a word splitter, and there isn't one. Nor Mongolian in its traditional (vertical) script: `mn` is
+  Cyrillic.
+- **English stays as it was:**
+  - Its lettering is byte for byte the same: 33 pages of 5 finished jobs lettered by the old and new `letter.py`
+    (images, layouts and console). Checked again on the final code.
+  - Its prompts are word for word the same (`tests/languages_test.py`).
+  - Its job names and `.en.cbz` are unchanged.
+
+**Lettering.**
+- **Latin and Cyrillic** (17 languages): Shantell Sans, already in `app/fonts` (OFL), at Bold with Informality 100,
+  its hand-lettered look, in capitals as English is. Turkish keeps its dotted İ.
+- **The other scripts:** Noto fonts (OFL), 56 MB, in `models.json` as the group `fonts` (pinned to a google/fonts
+  commit, checksummed, downloaded by `setup.sh`):
+  - Sans SC, TC, JP and KR;
+  - Arabic (also Persian, Urdu and Uyghur) and Hebrew;
+  - Devanagari (Hindi, Marathi), Bengali, Gujarati, Telugu and Tamil;
+  - Serif Tibetan.
+- **Coverage:** every language's font covers its sample line, in capitals and lower case, glyph by glyph.
+- **Shaping:** Pillow's raqm (fribidi, harfbuzz) sets right-to-left text and shapes Arabic and the Indic
+  scripts.
+- **Line breaks:**
+  - Chinese and Japanese break between characters. Closing marks and small kana stay with the character before,
+    opening marks with the one after.
+  - Tibetan breaks after its syllable marks.
+  - Spaced languages hyphenate with their own pyphen dictionary.
+- **Tamil is condensed.** Its long words had it lettered at 30 px where the others got about 43 px, and 7 balloons
+  of 15 were tight. At Noto's width 75 and a leading of 1.35 it gets 35 px and 3 tight balloons, and it doesn't
+  look cramped.
+
+**Translation.**
+- **DeepSeek:** a brief of its own for the other languages (`DS_OTHER`). English keeps its own (`DS_SYSTEM`).
+- **Hy-MT2:** its prompt names the language.
+- **Source characters in the output:** asked again only in scripts the target doesn't use. Japanese may keep kana
+  and Han, Chinese Han, and Korean Hangul.
+- **Names in a chapter:** found by their stem in inflected languages (Перцу for Перец), and inside a word in
+  unspaced ones.
+- **The names glossary is English only.** For another language it is left out (the run says so) and learns
+  nothing.
+- **A balloon already in the target language:**
+  - Japanese and Korean pass through, as erased English does into English.
+  - Chinese doesn't. The OCR reads Traditional as `zh` too, so Chinese into Chinese goes through the translator.
+    On episode 34 into Chinese, DeepSeek changed 38 of 86 lines lightly: 么 to 吗, a 的 corrected to 得, a comma.
+- **A job holds one language.** Each language is a job of its own (`fast-fr`), so a French translation never
+  replaces the English one. A resume with another language starts the job over.
+
+**Measured on pages** (DeepSeek; copies of finished jobs, read and erased once, translated and lettered again):
+- **Coverage:** the 4 Korean Pepper&Carrot pages (`samples/color`, 15 balloons) went into all 34 languages.
+  Episodes 35 (13 Japanese pages) and 34 (11 Chinese pages) went into 4 and 3 languages.
+- **Results:**
+  - Every run finished: no page failed and no balloon was left untranslated.
+  - No balloon got its original text back: the translation always fitted.
+  - 5 to 17 s per 4 pages (5 s: Korean into Korean, which passes through).
+- **Sizes** (4 Korean pages): the chapter's text size, the median balloon's, and the balloons lettered smaller
+  than the chapter (tight, of 15):
+
+  | Language | size | median | tight | Language | size | median | tight |
+  |---|---:|---:|---:|---|---:|---:|---:|
+  | English | 46.3 | 43 | 0 | Chinese | 49.5 | 49 | 1 |
+  | French | 43.5 | 41 | 0 | Traditional Chinese | 51.0 | 47 | 0 |
+  | Spanish | 41.8 | 36 | 1 | Cantonese | 50.5 | 50 | 0 |
+  | Portuguese | 43.5 | 40 | 1 | Japanese | 45.5 | 43 | 0 |
+  | Italian | 41.8 | 37 | 2 | Korean (as read) | 47.3 | 48 | 1 |
+  | German | 44.5 | 37 | 3 | Arabic | 46.3 | 44 | 0 |
+  | Dutch | 43.3 | 41 | 1 | Persian | 45.8 | 41 | 2 |
+  | Polish | 43.8 | 40 | 0 | Urdu | 44.8 | 42 | 0 |
+  | Czech | 45.8 | 44 | 1 | Uyghur | 42.8 | 37 | 1 |
+  | Turkish | 42.8 | 38 | 2 | Hebrew | 50.5 | 54 | 1 |
+  | Vietnamese | 42.5 | 37 | 3 | Hindi | 47.8 | 47 | 0 |
+  | Indonesian | 45.3 | 38 | 3 | Marathi | 45.3 | 43 | 0 |
+  | Malay | 41.3 | 35 | 0 | Bengali | 46.5 | 42 | 0 |
+  | Filipino | 42.5 | 36 | 2 | Gujarati | 48.8 | 43 | 0 |
+  | Russian | 44.0 | 41 | 2 | Telugu | 44.3 | 40 | 0 |
+  | Ukrainian | 45.3 | 42 | 2 | Tamil (condensed) | 41.8 | 35 | 3 |
+  | Kazakh | 43.3 | 38 | 3 | Tibetan | 45.3 | 40 | 3 |
+  | Mongolian | 41.5 | 37 | 2 | | | | |
+
+- **Looked at, zoomed in on the balloons:** French, Russian, Vietnamese, Japanese, Chinese, Arabic, Hebrew, Hindi, Tamil and
+  Tibetan.
+  - Right to left is right, with the sentence's end mark on the left.
+  - Conjuncts are shaped; Vietnamese stacks its marks; Tibetan breaks between syllables.
+
+**Measured on text: chrF against Pepper&Carrot's own editions.**
+- **The set:** `benchmarks/eval_bench.py fetch_to CODE`, the dev episodes with the CODE edition as the reference.
+  French is the original; the Japanese, Korean and Chinese editions are translations of it.
+- **The sample:** 2 chapters × 4 pages from each source edition: 24 pages (16 into Japanese, which has two
+  sources).
+- **The runs:** with `TO=CODE`, both translators on the same lines.
+- **What chrF can tell:** it is a screen, not a verdict. Scores aren't comparable across target languages (their
+  references differ, and Japanese counts characters). Within a language, it compares the two translators.
+
+  | Into | DeepSeek | Hy-MT2 (offline) |
+  |---|---:|---:|
+  | English | 47.0 | 42.3 |
+  | French | 48.5 | 41.7 |
+  | German | 42.7 | 40.8 |
+  | Spanish | 43.2 | 40.3 |
+  | Russian | 37.0 | 37.3 |
+  | Japanese | 16.5 | 19.3 |
+
+  (Each is the mean of the source editions' scores.)
+- **Both write every language cleanly:** no line was empty, and every line over 8 characters is in the target's
+  script: Cyrillic in Russian, kana in Japanese (but one, in kanji only).
+- **The gap between them is about what it is in English** (4.7 points): 6.8 in French, 1.9 in German and 2.9 in
+  Spanish. In Russian there is none, and in Japanese Hy-MT2 scores higher.
+- **Speed:** 24 pages in 29 to 51 s on the GPU (DeepSeek: about 9 s).
+- **What it can't fix:** a name that a source edition translated. Korean renders Pepper as 후추, "pepper" the spice.
+  It comes out Poivre (French), フッチュ (Japanese) and Хучу (Russian), where the editions say Pepper. In English,
+  `--names` fixes that; for the other languages there is no glossary yet.
+
+**Not done:**
+- The names glossary for other languages. It is English, so it needs a glossary per language.
+- English text on the page (skipped as English) stays English.
+- Thai, Khmer and Burmese.
+
+**Tests:** `tests/languages_test.py`, no GPU and no network, about 2 s:
+- all 35 languages lettered on a test page, in their fonts, with nothing left out;
+- the line-breaking units, Tibetan, Turkish and right to left;
+- the prompts per target, English word for word;
+- the source-character checks per target;
+- names by stem and inside words;
+- job and file names, and which inputs look like earlier outputs.
+
+`tests/web_ui_test.py` picks a language in the web app. The whole suite passes.
+
+Scripts and data, git-ignored: `app/out/langs/` (the runs, the English lettering comparison, the sheets) and
+`app/out/eval/` (the sets and runs).
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:

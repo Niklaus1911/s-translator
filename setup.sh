@@ -45,7 +45,7 @@ export UV_PYTHON_PREFERENCE=only-managed  # uv's own Python builds, never the di
 export GPU_MAX_HW_QUEUES=2                # as pipeline.py: the GPU check must not take the card's queues
 
 check_only=0
-models=base,quality,offline
+models=base,quality,offline,fonts
 for arg in "$@"; do
   case "$arg" in
     --check) check_only=1 ;;

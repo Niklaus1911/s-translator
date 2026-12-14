@@ -4,6 +4,7 @@ import json
 import time
 
 import cli
+from chapters import into
 from gui_jobs import DONE, EXISTS, ROOT, STAGE_TEXT, STAGES, job_busy, load_image, side_by_side
 from gui_look import GREEN, ICON, ORANGE, Segmented, icon, label, restyle, section, tones
 from gui_qt import Qt, QtCore, QtGui, QtWidgets
@@ -114,6 +115,8 @@ class Editor(QtWidgets.QFrame):
         self.note.setVisible(False)
         if b is None:
             return
+        ch = self.viewer.ch  # (the language its chapter is translated into names the fields)
+        lang = into(ch.opts) if ch is not None else "English"
         for blk in b["blocks"]:
             box = QtWidgets.QFrame()
             box.setObjectName("src")
@@ -128,7 +131,7 @@ class Editor(QtWidgets.QFrame):
             if blk["alt"] and blk["alt"] != blk["src"]:
                 bv.addWidget(label(f"Other reading: {blk['alt']}", size=0.9, muted=True, wrap=True))
             self.form.addWidget(box)
-            self.form.addWidget(section("English"))
+            self.form.addWidget(section(lang))
             draft = (drafts or {}).get(blk["key"])
             ed = QtWidgets.QPlainTextEdit(draft[1] if draft is not None and draft[1] is not None else
                                           blk["fix"] if blk["fix"] is not None else blk["machine"])
@@ -136,15 +139,15 @@ class Editor(QtWidgets.QFrame):
             ed.textChanged.connect(lambda: self.undo.setEnabled(self.go.isEnabled() and self.can_undo()))
             self.form.addWidget(ed)
             if blk["fix"] is not None:
-                machine = blk["machine"] or "none (the translator gave no English)"
+                machine = blk["machine"] or f"none (the translator gave no {lang})"
                 self.form.addWidget(label(f"Machine translation: {machine}", size=0.9, muted=True, wrap=True))
             self.fields.append((blk, ed))
         self.undo.setEnabled(self.can_undo())
         if b.get("kind") == "source-kept" and b.get("why") == "no English":
-            self.note.setText("The translator gave no English for this balloon, so its original text was put back. "
-                              "Type the English here.")
+            self.note.setText(f"The translator gave no {lang} for this balloon, so its original text was put back. "
+                              f"Type the {lang} here.")
         elif b.get("kind") == "source-kept":
-            self.note.setText("No English fitted this balloon, so its original text was put back. A shorter line "
+            self.note.setText(f"No {lang} fitted this balloon, so its original text was put back. A shorter line "
                               "may fit.")
         elif b.get("tight") and b.get("size") and b.get("page_size"):
             self.note.setText(f"Tight: lettered at {b['size']} (the chapter's size is {b['page_size']:.0f}). A "

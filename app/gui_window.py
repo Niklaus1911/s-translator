@@ -607,7 +607,7 @@ class Main(QtWidgets.QMainWindow):
         """The chapter takes these settings; when they give it another job (cli.job_dir: mode, FLUX's steps,
         private), the English typed for the old job in the page viewer goes. True if some did."""
         lost = False
-        if any(ch.opts[k] != opts[k] for k in ("mode", "flux_steps", "private")):
+        if any(ch.opts.get(k) != opts.get(k) for k in ("mode", "flux_steps", "private", "target")):
             lost = self.viewer is not None and self.viewer.forget(ch) > 0  # (typed for the old job's translation)
             ch.job, ch.job_future, ch.scan = None, None, None
         names = ch.opts["names"] != opts["names"]
@@ -898,7 +898,8 @@ class Main(QtWidgets.QMainWindow):
             if ch.job_future is None:
                 ch.job_future = (pool or self.pool).submit(cli.job_dir, self.jobs, ch.label,
                                                            [Path(p) for p in ch.paths],
-                                                           cli.job_mode(ch.opts["mode"], ch.opts["flux_steps"]),
+                                                           cli.job_mode(ch.opts["mode"], ch.opts["flux_steps"],
+                                                                        ch.opts.get("target", "en")),
                                                            ch.opts["private"])
             elif ch.job_future.done():
                 if ch.job_future.exception() is None:

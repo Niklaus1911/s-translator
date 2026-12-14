@@ -1,15 +1,15 @@
-"""s-translator: translate manga, manhwa and manhua chapters into English.
+"""s-translator: translate manga, manhwa and manhua chapters into English (or another language: --to).
 
 Each .cbz/.zip file and each folder of page images is one chapter; image files given together are one
 chapter. The chapters are translated one after another, and each translation is saved next to its input as
-<name>.en.cbz. The source language (Japanese, Korean, Chinese) is detected per balloon.
+<name>.en.cbz (<name>.fr.cbz with --to fr). The source language (Japanese, Korean, Chinese) is detected per balloon.
 
 A stopped run (Ctrl-C, a crash, a reboot) continues where it stopped when the same command is run again
 (within 30 days: a job that hasn't moved for longer is deleted). A finished chapter's job is kept for 14 days: translating it again (--force, or -o another file) with other
 translation settings (--offline, --think, --about, --names) reuses the pages already read and erased, so only
 translating and lettering run (in quality mode, minutes instead of most of the time). Fast and quality jobs
-are kept apart, and so are quality jobs with --flux-steps 3. Inputs named *.en.cbz are taken for earlier outputs
-and skipped."""
+are kept apart, and so are quality jobs with --flux-steps 3 and jobs into each language. Inputs named *.en.cbz
+(or *.fr.cbz, ...: any language but those it reads from) are taken for earlier outputs and skipped."""
 import argparse
 import json
 import os
@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from pipeline import IMAGE_EXT, sha256_of  # noqa: E402
+import languages  # noqa: E402
 from runner import GpuLock, die_with_parent  # noqa: E402
 
 PY = ROOT / ".venv" / "bin" / "python"
@@ -75,6 +76,9 @@ def parse(argv):
                         "(not with --offline)")
     g.add_argument("--about", metavar="TEXT", default="",
                    help="one line about the series for the translator (genre, who is who)")
+    g.add_argument("--to", metavar="CODE", default="en", choices=list(languages.LANGS),
+                   help="the language to translate into (default en): " + ", ".join(
+                       f"{c} {x.name}" for c, x in languages.LANGS.items()))
     g.add_argument("--names", metavar="FILE",
                    help='a JSON glossary {"source name": "English name"} so names stay the same in every '
                         "chapter; each chapter adds the names it used that the glossary lacks (not to the examples "
@@ -123,8 +127,8 @@ def scan(inputs, force, private=False):
             else:
                 out.append((p.name, [p], p.name, p.parent))
         elif p.suffix.lower() in (".cbz", ".zip"):
-            if p.name.lower().endswith(".en.cbz") and not force:
-                skipped.append(f"skipped {x if private else p.name}: it looks like a translation (*.en.cbz; --force "
+            if (code := languages.output_code(p.name)) and not force:
+                skipped.append(f"skipped {x if private else p.name}: it looks like a translation (*.{code}.cbz; --force "
                                "translates it anyway)")
                 continue
             if not zipfile.is_zipfile(p):
@@ -154,16 +158,20 @@ def chapters(inputs, force, private=False):
     return out
 
 
-def output_path(stem, folder, out=None, out_dir=None):
-    """Where a chapter's translation is saved: -o FILE, else <stem>.en.cbz in --out-dir or next to the input."""
-    return (Path(out).expanduser().resolve() if out
-            else (Path(out_dir).expanduser().resolve() if out_dir else folder) / f"{stem}.en.cbz")
+def output_path(stem, folder, out=None, out_dir=None, target="en"):
+    """Where a chapter's translation is saved: -o FILE, else <stem>.<target>.cbz (<stem>.en.cbz, <stem>.fr.cbz) in
+    --out-dir or next to the input."""
+    if out:
+        return Path(out).expanduser().resolve()
+    return (Path(out_dir).expanduser().resolve() if out_dir else folder) / f"{stem}{languages.suffix(target)}.cbz"
 
 
-def job_mode(mode, flux_steps=4):
+def job_mode(mode, flux_steps=4, target="en"):
     """The mode as a job folder is named for it: fast, quality, or quality3 (quality with FLUX in 3 steps: its
-    erased pages are not the 4-step job's, so each keeps its own folder)."""
-    return f"quality{flux_steps}" if mode == "quality" and flux_steps != 4 else mode
+    erased pages are not the 4-step job's, so each keeps its own folder); another language than English adds its
+    code (fast-fr): a job holds one language's translation, fixes and names."""
+    base = f"quality{flux_steps}" if mode == "quality" and flux_steps not in (4, None) else mode
+    return base if (target or "en") == "en" else f"{base}-{target}"
 
 
 def job_dir(jobs, label, paths, mode, private):
@@ -282,7 +290,7 @@ def run_chapter(i, total, label, paths, out, args, say):
     mode = "quality" if args.quality else "fast"
     translator = "hymt" if args.offline else "deepseek"
     jobs = Path(args.jobs_dir).expanduser().resolve()  # the pipeline runs in app/: never a relative path
-    job = job_dir(jobs, label, paths, job_mode(mode, args.flux_steps), args.private)
+    job = job_dir(jobs, label, paths, job_mode(mode, args.flux_steps, args.to), args.private)
     shown = f"chapter {i}" if args.private else label  # private: no file or folder names on screen
     how = "Hy-MT2, offline" if args.offline else "DeepSeek, thinking" if args.think else "DeepSeek"
     say(f"[{i}/{total}] {shown} ({mode} mode{', FLUX in 3 steps' if args.flux_steps == 3 else ''}, {how})")
@@ -290,6 +298,7 @@ def run_chapter(i, total, label, paths, out, args, say):
            "--mode", mode, "--translator", translator, "--vram", str(args.vram)]
     cmd += ["--flux-steps", str(args.flux_steps)] if args.flux_steps != 4 else []
     cmd += ["--think"] if args.think else []
+    cmd += ["--to", args.to] if args.to != "en" else []
     cmd += [f"--about={args.about}"] if args.about else []  # (as one argument: the text may start with -)
     cmd += ["--names", str(Path(args.names).expanduser().resolve())] if args.names else []
     cmd += ["--private"] if args.private else []
@@ -434,7 +443,7 @@ def main(argv):
     plan, outs, clash = [], {}, []
     for k, (label, paths, stem, folder) in enumerate(todo, 1):
         name = f"chapter {k}" if args.private else label
-        out = output_path(stem, folder, args.out, args.out_dir)
+        out = output_path(stem, folder, args.out, args.out_dir, args.to)
         if out in outs:
             if outs[out][1] == paths:
                 continue  # the same chapter given twice

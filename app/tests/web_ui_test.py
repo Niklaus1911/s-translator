@@ -291,6 +291,12 @@ def phone(fx, url, lib, access, ch1, edit):
     fx.shot("phone-3-settings")
     fx.click(".sheet .tile b", "Fast")
     wait("Fast again", lambda: fx.texts(".card .chips")[0].startswith("Fast"))
+    pick = "const s = document.querySelector('.settings select.target'); s.value = '%s'; s.dispatchEvent(new Event('change'))"
+    fx.js(pick % "fr")  # (another language: its chip, and the note that the glossary is English only)
+    wait("Into French on the chapters", lambda: lib.options["target"] == "fr" and "Into French" in fx.texts(".card .chips")[0])
+    assert "only for English" in fx.text(".settings .target-note")
+    fx.js(pick % "en")
+    wait("English again", lambda: lib.options["target"] == "en" and "Into" not in fx.texts(".card .chips")[0])
     fx.type(".settings input[type=text]", "a witch and her cat")
     wait("the line about the series", lambda: lib.options["about"] == "a witch and her cat")
     fx.js("history.back()")
@@ -309,14 +315,14 @@ def phone(fx, url, lib, access, ch1, edit):
     fx.click(top + "footer button", "Save")
     wait("the glossary in use", lambda: lib.options["names"].endswith("/glossaries/Pepper.json"))
     assert json.loads(Path(lib.options["names"]).read_text()) == {"小辣椒": "Pepper"}
-    wait("it is chosen", lambda: fx.js("return document.querySelector('.settings select').value") == "own/Pepper")
+    wait("it is chosen", lambda: fx.js("return document.querySelector('.settings .names select').value") == "own/Pepper")
     assert "Names glossary" in fx.js("return document.querySelector('.card .chips').textContent")
     fx.click(".settings button[aria-label^='Change this glossary']")  # the same sheet changes it, or deletes it
     wait("the glossary's own sheet", lambda: fx.find(".sheet h2", "Names: Pepper"))
     assert fx.js(f"return document.querySelector('{top} .pairs input').value") == "小辣椒"
     fx.click(top + "footer button", "Delete")
     wait("no glossary again", lambda: lib.options["names"] == "" and not list(lib.own_names.iterdir()))
-    wait("None is chosen", lambda: fx.js("return document.querySelector('.settings select').value") == "")
+    wait("None is chosen", lambda: fx.js("return document.querySelector('.settings .names select').value") == "")
     fx.click(".sheet footer button", "Done")
     wait("the settings closed", lambda: not fx.find(".sheet"))
 

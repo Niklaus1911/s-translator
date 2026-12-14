@@ -32,10 +32,11 @@ GROUPS = {
     "base": "detection, OCR and LaMa: fast mode",
     "quality": "FLUX.2-klein on sd-server: quality mode",
     "offline": "Hy-MT2-7B: translating offline (--offline)",
+    "fonts": "Noto fonts: lettering in other languages than English (--to)",
     "osor": "OSOR-SDXL: the eraser ERASE_ART=osor",
     "bench": "only the benchmarks",
 }
-DEFAULT = ["base", "quality", "offline"]
+DEFAULT = ["base", "quality", "offline", "fonts"]
 UA = "s-translator-setup"
 CHUNK = 1 << 20
 

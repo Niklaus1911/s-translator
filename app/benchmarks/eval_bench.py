@@ -16,11 +16,15 @@ Sets (fetched from where they are published):
                        five lines a "page", no speaker names. Dev: its dev split; test: its test split.
 
   .venv/bin/python -I benchmarks/eval_bench.py fetch
+  .venv/bin/python -I benchmarks/eval_bench.py fetch_to CODE
+      other languages than English (fr, de, es, ru, ja): Pepper&Carrot's dev episodes with its own CODE edition as
+      the reference (fr is the original), as the sets pc_ja_CODE, pc_kr_CODE, pc_cn_CODE; run them with TO=CODE
   .venv/bin/python -I benchmarks/eval_bench.py run TRANSLATE_PY NAME [dev|test] [SET,...]
       every chapter translated as pipeline.py's translation lane does (the context of its earlier pages, the
       chapter's names for DeepSeek), four chapters at a time -> out/eval/runs/NAME.json. BACKEND=hymt: Hy-MT2 at
       MT_URL (HY='{...}' its settings, SEED its seed), and no API request; else DeepSeek. CHAPTERS=N: N
-      chapters of each set (the same ones every run), PAGES=N: a chapter's first N pages.
+      chapters of each set (the same ones every run), PAGES=N: a chapter's first N pages. TO=CODE: translate into
+      that language (languages.py) instead of English.
   .venv/bin/python -I benchmarks/eval_bench.py chrf NAME...
       chrF (character 6-grams, beta 2) against the references, per set: a screen, not a verdict
   .venv/bin/python -I benchmarks/eval_bench.py pair OLD NEW N [CHAPTERS]
@@ -50,6 +54,7 @@ PC_LANGS = {"pc_ja": "ja", "pc_kr": "kr", "pc_cn": "cn"}
 MANTRA = "https://raw.githubusercontent.com/mantra-inc/open-mantra-dataset/main/annotation.json"
 BSD = "https://raw.githubusercontent.com/tsuruoka-lab/BSD/master/{}.json"
 LANG_NAME = {"ja": "Japanese", "kr": "Korean", "cn": "Chinese", "zh": "Chinese"}
+PC_TO = {"fr": "fr", "de": "de", "es": "es", "ru": "ru", "ja": "ja"}  # our code: Pepper&Carrot's edition
 
 
 def get(url):
@@ -69,11 +74,11 @@ def episodes():
     return sorted(set(re.findall(r'href="(ep\d\d_[^"/]+)', listing)))
 
 
-def pc_chapter(ep, lang):
-    """One episode in one language: its pages, each balloon (text in CJK) with the English of the same SVG element,
-    in reading order as context_bench.fetch orders them; the credits page left out. None if the episode has no
-    such translation."""
-    for lg in (lang, "en"):
+def pc_chapter(ep, lang, to="en"):
+    """One episode in one language: its pages, each balloon (text in CJK) with the English (or the `to` edition's
+    text) of the same SVG element, in reading order as context_bench.fetch orders them; the credits page left out.
+    None if the episode has no such translation."""
+    for lg in dict.fromkeys((lang, "en", to)):
         d = cb.OUT / "svg" / ep / lg
         manifest = d / "listing.json"  # (written once every file of the listing is there: a cut fetch isn't "done")
         try:
@@ -94,16 +99,17 @@ def pc_chapter(ep, lang):
             manifest.write_text(json.dumps(names))
         if any(not (d / n).exists() for n in names):
             manifest.unlink(missing_ok=True)
-            return pc_chapter(ep, lang)  # (a file gone since: fetched again)
+            return pc_chapter(ep, lang, to)  # (a file gone since: fetched again)
     pages, n_src, n_ref = [], 0, 0
-    src_dir, en_dir = cb.OUT / "svg" / ep / lang, cb.OUT / "svg" / ep / "en"
+    src_dir, en_dir, to_dir = cb.OUT / "svg" / ep / lang, cb.OUT / "svg" / ep / "en", cb.OUT / "svg" / ep / to
     for f in sorted(src_dir.glob("*.svg"), key=lambda p: int(re.search(r"P(\d+)", p.name)[1])):
         en = en_dir / f.name
         en_blocks = cb.svg_blocks(en) if en.exists() else []
         en_text = " ".join(" ".join(b["lines"]) for b in en_blocks)
         if re.search(r"patron|Patreon|Liberapay|support Pepper", en_text, re.I):
             continue  # the credits page
-        ref = {b["id"]: " ".join(b["lines"]) for b in en_blocks}
+        to_blocks = en_blocks if to == "en" else cb.svg_blocks(to_dir / f.name) if (to_dir / f.name).exists() else []
+        ref = {b["id"]: " ".join(b["lines"]) for b in to_blocks}
         bl = [b for b in cb.svg_blocks(f) if cb.CJK.search(" ".join(b["lines"]))]
         seen = Counter("".join(b["lines"]) for b in bl)
         bl = sorted((b for b in bl if seen["".join(b["lines"])] < 3), key=lambda b: (b["y"], b["x"]))
@@ -163,9 +169,22 @@ def fetch():
     save("bsd_ja", "ja", chapters)
 
 
-def save(name, lang, chapters):
-    (OUT / "sets" / f"{name}.json").write_text(json.dumps({"lang": lang, "chapters": chapters}, ensure_ascii=False,
-                                                           indent=1))
+def fetch_to(code):
+    """Sets for measuring another language than English: Pepper&Carrot's dev episodes with its CODE edition as the
+    reference (the French is the original), from each source edition but CODE's own."""
+    pc = PC_TO[code]
+    for name, lang in PC_LANGS.items():
+        if lang == pc:
+            continue
+        with ThreadPoolExecutor(4) as ex:
+            got = list(zip(cb.EPISODES, ex.map(lambda e: pc_chapter(e, lang, pc), cb.EPISODES)))
+        save(f"{name}_{code}", lang, {ep: {"split": "dev", "pages": pages} for ep, pages in got if pages},
+             base=name, to=code)
+
+
+def save(name, lang, chapters, **extra):
+    (OUT / "sets" / f"{name}.json").write_text(json.dumps({"lang": lang, "chapters": chapters, **extra},
+                                                           ensure_ascii=False, indent=1))
     n = Counter(c["split"] for c in chapters.values())
     lines = Counter(c["split"] for c in chapters.values() for p in c["pages"] for b in p["blocks"])
     print(f"{name:<10} {len(chapters):>3} chapters (dev {n['dev']}, test {n['test']}), "
@@ -192,12 +211,15 @@ def run(module, name, split="dev", only=None):
         tr.PARAMS["seed"] = int(os.environ["SEED"])
     if os.environ.get("HY"):
         tr.HY.update(json.loads(os.environ["HY"]))
+    if os.environ.get("TO"):
+        tr.TARGET["code"] = os.environ["TO"]
     sets = load_sets(only)
     work = []
     for s, d in sets.items():
         ids = sorted(cid for cid, c in d["chapters"].items() if c["split"] == split)
         if os.environ.get("CHAPTERS"):  # (a sample, the same every run)
-            ids = sorted(random.Random(f"{s}-{split}").sample(ids, min(int(os.environ["CHAPTERS"]), len(ids))))
+            ids = sorted(random.Random(f"{d.get('base', s)}-{split}").sample(ids, min(int(os.environ["CHAPTERS"]),
+                                                                                      len(ids))))
         cap = int(os.environ.get("PAGES") or 10 ** 6)
         work += [(s, cid, {**d["chapters"][cid], "pages": d["chapters"][cid]["pages"][:cap]}) for cid in ids]
 
@@ -244,6 +266,7 @@ def run(module, name, split="dev", only=None):
     n_pages = sum(len(c["pages"]) for d in res.values() for c in d.values())
     (OUT / "runs" / f"{name}.json").write_text(json.dumps(
         {"module": str(module), "split": split, "backend": tr.BACKEND["name"], "hy": getattr(tr, "HY", None),
+         "to": os.environ.get("TO") or "en",
          "seconds": round(time.time() - t0, 1), "pages": n_pages, "usage": tr.USAGE, "sets": res},
         ensure_ascii=False, indent=1))
     print(f"runs/{name}.json: {n_pages} pages in {time.time() - t0:.0f} s, {tr.USAGE['requests']} API requests")
@@ -340,6 +363,8 @@ if __name__ == "__main__":
     cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
     if cmd == "fetch":
         fetch()
+    elif cmd == "fetch_to" and len(args) == 1 and args[0] in PC_TO:
+        fetch_to(args[0])
     elif cmd == "run" and 2 <= len(args) <= 4:
         run(Path(args[0]).resolve(), args[1], args[2] if len(args) > 2 else "dev",
             args[3].split(",") if len(args) > 3 else None)
