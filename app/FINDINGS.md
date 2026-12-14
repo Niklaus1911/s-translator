@@ -2853,6 +2853,59 @@ source of names, and teaches the glossary nothing.
   turned off, the "grown" one without the resume rule, and the "held" one without its condition.
 - `tests/web_test.py`: a save refused after the file changed under the editor, then accepted once opened again.
 
+## Three fixes from a review of the translation (2026-12-14)
+
+GPT-6.3 Astra (on Codex) went through the translation's code and the bench data for what could still be improved
+(no API call: the DeepSeek account was out of credit). Three of its findings were bugs, each checked in the code and
+fixed:
+
+- **A balloon could still come out empty.**
+  - `fix_cjk` translates again a line whose English keeps Chinese, Japanese or Korean characters, and if they
+    remain it strips them. A line that was nothing but such characters became `""`.
+  - Hy-MT2's block-by-block answer could be blank too.
+  - Either way the balloon was lettered as nothing over its erased text, and the page didn't count as failed.
+  - Now English that came out empty is a failed balloon, and the page fails as a whole and is kept untranslated, as
+    for a balloon DeepSeek left out.
+  - DeepSeek left no such character in any bench run, so the case is rare there; it is Hy-MT2's (offline) more.
+- **Resume read only the first OCR reading.** Whether a name added to the glossary is in a page already translated
+  ("Names from chapter to chapter") was checked against each balloon's `src`. The request also sends `alt`, the
+  second reading, which every one of the 192 OCR'd balloons on the bench has. A name only that reading held
+  didn't make the chapter translate again. It now checks both readings.
+- **A name could outlive its line.** The names a reply lists are checked against its English, but `fix_cjk` may
+  rewrite a line afterwards ("Kaien 魔法" asked again: "Cayenne's magic"). The old name stayed in the page's list,
+  and with the series glossary it would have been learned. Now the page's names are checked again against the
+  final English.
+
+**The code review of these fixes** (before merging) found more in the same code; each was checked and fixed:
+- **A stray mark could still be lettered.** The source-character class (`translate.CJK`) left out CJK punctuation,
+  so "魔法！" was stripped to "！", which isn't empty. A line `fix_cjk` stripped is now a failure when no word is
+  left in it.
+- **Characters missed.** The class now also takes Hangul jamo ("ㅋㅋㅋ"), CJK punctuation (「」。〜), and half-width
+  kana and Hangul, none of which the comic fonts have glyphs for.
+- **Spellings within the page.** The line asked again was given only the chapter's names, not the ones this page's
+  reply had just listed, so it could spell a name another way. It now gets both, and the names it lists itself are
+  kept instead of thrown away.
+- **English put back unchanged** (erased English text) no longer counts when checking whether a name is still on
+  the page, as in `used_names`.
+- **Resume:** the second reading counts only for DeepSeek jobs (Hy-MT2's requests never had it), and a damaged
+  `translation.json` makes the chapter translate again instead of crashing.
+- **Left as it is, for the owner to decide:** with Hy-MT2 (offline, a fixed seed), a balloon that always comes out
+  empty now fails its page on every run, where before the page kept one blank balloon that Edit text could fill.
+  Keeping that balloon's original text and lettering the rest would need a change in `letter.py`.
+
+**Tests:**
+- `tests/translate_guards_test.py`, 11 checks: the nine for these bugs fail on the code before.
+- `tests/series_names_test.py`: resumes where only the second reading holds the added name (DeepSeek: translated
+  again; Hy-MT2: not), and one with a damaged `translation.json`.
+
+**Its two improvement candidates** wait for a decision and for credit:
+- **Review new names with the lines they came from:** 48 of the carried names' occurrences in three runs repeated
+  an early wrong spelling, 46 of them from four names: Chaosah 25, Cayenne 9, Hereva 8, Qualicity 4.
+- **Send a learned name only to a page that holds it:** 96% of the learned entries sent had no match on their page,
+  about 240 prompt tokens a page. A DeepSeek A/B has to show it doesn't hurt.
+
+Its script: `app/out/astra_review/audit.py` (git-ignored).
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:

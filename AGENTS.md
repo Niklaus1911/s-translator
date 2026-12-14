@@ -131,7 +131,8 @@ file is the rules and the working habits that aren't obvious from the code.
   `app/glossaries` and a file that isn't a JSON object of strings are left alone; a file that can't be written gets
   one line and the chapter goes on. `job.json` records the glossary a job was translated with, as digests
   (`names_glossary`, `pipeline.name_digests`, with what it added); on resume a glossary that only gained names counts
-  as unchanged, unless an added name is in a page already translated; a changed or removed name translates again.
+  as unchanged, unless an added name is in a page already translated (`src`, and for DeepSeek also `alt`, as the
+  requests had them); a changed or removed name translates again.
   How many were added goes to `timing.json` (`names_added`), `cli.names_line` under "done", and the chapter's note
   (`chapters.py`). Test: `tests/series_names_test.py` (no GPU, no network, a few seconds); bench:
   `context_bench.py run` with `SERIES=1` or `SERIES=glossary` (FINDINGS, "Names from chapter to chapter").
@@ -141,7 +142,11 @@ file is the rules and the working habits that aren't obvious from the code.
   the script, so a resume gets the same context and nothing more is stored: a page whose translation failed, whole
   or in part, is left out; a page without text is an empty list; a line the shortening step shortened gives its
   `longer` English. The brief asks for English for every balloon, never an empty one: with the context, a file-name
-  gag came back `""` and failed its page 7 times in 8 (FINDINGS, "Context, a second look"). Hy-MT2 gets the previous
+  gag came back `""` and failed its page 7 times in 8 (FINDINGS, "Context, a second look"). English that still comes
+  out with no word in it (`fix_cjk` stripped a line of source characters, "魔法！" to "！", a blank Hy-MT2 answer) is
+  a failed balloon. `translate.CJK` is every script the comic fonts lack (kana, ideographs, Hangul with its jamo, CJK
+  punctuation, half-width forms). A line `fix_cjk` asks again gets the page's own names, its own listed names are
+  kept, and a page's names are checked again against its final English (`tests/translate_guards_test.py`). Hy-MT2 gets the previous
   page's English
   (`last_english`). It cut the blind judge's errors by a quarter on 11 Japanese Pepper&Carrot episodes; what no
   page shows (a character's gender) still needs `--about`. A reply whose balloons' object closes before `"names"`

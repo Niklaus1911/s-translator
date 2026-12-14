@@ -164,25 +164,27 @@ def resume_checks():
             Image.new("RGB", (64, 64), "white").save(pages / "001.png")
             g = tmp / "g.json"
 
-            def resume(name, recorded, now, record=True, translated=""):
+            def resume(name, recorded, now, record=True, translated="", alt="", translator="deepseek", script=None):
                 j = tmp / name
                 (j / "progress").mkdir(parents=True)
                 (j / ".pipeline-job").touch()
                 g.write_text(json.dumps(recorded, ensure_ascii=False))
-                opts = {"art": "lama", "flux_steps": None, "translator": "deepseek", "think": False, "about": "",
+                opts = {"art": "lama", "flux_steps": None, "translator": translator, "think": False, "about": "",
                         "format": "same", "private": False, "names": pipeline.sha256_of([str(g)]), "script": None}
                 meta = {"sha256": pipeline.sha256_of([str(pages)]), "options": opts, "revs": pipeline.STEP_REVS,
                         "pages": [{"stem": "001", "name": "001.png", "ext": ".png", "file": "001.png"}]}
                 if record:
                     meta["names_glossary"] = pipeline.name_digests(recorded)
-                (j / "translation.json").write_text(json.dumps(
-                    {"001": {"blocks": [{"src": translated or "ペッパー！", "text": "Pepper!"}]}}, ensure_ascii=False))
+                (j / "translation.json").write_text(json.dumps(script or
+                    {"001": {"blocks": [{"src": translated or "ペッパー！", "text": "Pepper!",
+                                         **({"alt": alt} if alt else {})}]}}, ensure_ascii=False))
                 (j / "job.json").write_text(json.dumps(meta, ensure_ascii=False))
                 g.write_text(json.dumps(now, ensure_ascii=False))
                 forgot.clear()
                 try:
                     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                        pipeline.main([str(pages), "--job", str(j), "--resume", "--names", str(g)])
+                        pipeline.main([str(pages), "--job", str(j), "--resume", "--names", str(g),
+                                       "--translator", translator])
                 except Reached:
                     pass
                 return bool(forgot), json.loads((j / "job.json").read_text()).get("names_glossary")
@@ -198,6 +200,15 @@ def resume_checks():
                               translated="カイエン様、ありがとう")
             expect("a name added that the pages already translated hold: translated again (they spelled it their way)",
                    again)
+            again, _ = resume("added_in_alt", {"コモナ": "Komona"}, {"コモナ": "Komona", "카이엔": "Cayenne"},
+                              translated="카이언 님", alt="카이엔 님")
+            expect("...also when only the second OCR reading holds it (the request sends both readings)", again)
+            again, _ = resume("alt_hymt", {"コモナ": "Komona"}, {"コモナ": "Komona", "카이엔": "Cayenne"},
+                              translated="카이언 님", alt="카이엔 님", translator="hymt")
+            expect("...but not for Hy-MT2, whose requests never had the second reading", not again)
+            again, _ = resume("damaged", {"コモナ": "Komona"}, {"コモナ": "Komona", "カイエン": "Kaien"},
+                              script={"001": {"blocks": None}})
+            expect("a damaged translation.json: translated again, no crash", again)
             again, _ = resume("removed", {"コモナ": "Komona", "カイエン": "Cayenne"}, {"コモナ": "Komona"})
             expect("a name removed from it: translated again", again)
             again, _ = resume("old", {"コモナ": "Komona"}, {"コモナ": "Komona", "カイエン": "Cayenne"}, record=False)

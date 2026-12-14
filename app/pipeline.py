@@ -908,11 +908,13 @@ def main(argv):
         if old.get("names") != opts["names"] and isinstance(was, dict) and isinstance(names_now, dict):
             now = name_digests(names_now)
             added = [k for k in names_now if digest(k) not in was]
-            try:  # the source text of the pages already translated
+            try:  # the source text of the pages already translated, as the requests had it (DeepSeek's also sends
                 done = json.loads((job / ("translation_final.json" if (job / "translation_final.json").exists()
-                                          else "translation.json")).read_text())
-                src = " ".join(b.get("src", "") for e in done.values() for b in e.get("blocks", []))
-            except (OSError, ValueError, AttributeError):
+                                          else "translation.json")).read_text())  # the second OCR reading, alt)
+                alt = opts["translator"] == "deepseek"
+                src = " ".join(f"{b.get('src', '')} {b.get('alt', '') if alt else ''}" for e in done.values()
+                               for b in e.get("blocks", []))
+            except (OSError, ValueError, AttributeError, TypeError):  # (a damaged script: translated again)
                 src = None
             if all(now.get(k) == v for k, v in was.items()) and src is not None and not any(k in src for k in added):
                 # names were only added (by another chapter of the series, or by hand), none that the pages
