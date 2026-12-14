@@ -166,10 +166,10 @@ file is the rules and the working habits that aren't obvious from the code.
   page's names are checked again against its final English (`tests/translate_guards_test.py`). The context cut the
   blind judge's errors by a quarter on 11 Japanese Pepper&Carrot episodes (DeepSeek); what no page shows (a
   character's gender) still needs `--about`. Hy-MT2 (offline, `translate.hy_translate`) gets the last 3 of those
-  pages' source and English, at most 40 balloons (`hy_background`), and answers greedily (`translate.HY`): 5% fewer
-  errors on held-out chapters (22% on the dev ones), at the same speed (FINDINGS, "Offline: greedy, and the earlier
-  pages"). A reply whose balloons' object closes before `"names"` is read as it is (`translate.reply_object`); a
-  balloon it lacks is still asked again. Tests: `tests/chapter_context_test.py`,
+  pages' source and English, at most 40 balloons and 3,000 characters (`hy_background`), and answers greedily
+  (`translate.HY`): 5% fewer errors on held-out chapters (22% on the dev ones), at the same speed (FINDINGS, "Offline:
+  greedy, and the earlier pages"). A reply whose balloons' object closes before `"names"` is read as it is
+  (`translate.reply_object`); a balloon it lacks is still asked again. Tests: `tests/chapter_context_test.py`,
   `tests/translation_reply_types_test.py` (no GPU, no network, under a second). Benches: `benchmarks/context_bench.py`
   with `benchmarks/context_judge.md` (FINDINGS, "Context from earlier pages"), and the larger, harder
   `benchmarks/eval_bench.py` with `benchmarks/eval_judge.md`: Pepper&Carrot in Japanese, Korean and Chinese, the

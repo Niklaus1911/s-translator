@@ -137,6 +137,19 @@ def fetch():
     (OUT / "chapters_ja.json").write_text(json.dumps(chapters, ensure_ascii=False, indent=1))
 
 
+def offline_guard(tr):
+    """BACKEND: hymt (Hy-MT2; the translator's DeepSeek request then refuses, so nothing reaches the paid API even from
+    another revision's code) or deepseek; anything else stops the run."""
+    name = os.environ.get("BACKEND", "deepseek")
+    if name not in ("hymt", "deepseek"):
+        raise SystemExit(f"BACKEND={name}: hymt or deepseek")
+    if name == "hymt":
+        def no_api(*a, **k):
+            raise SystemExit("an offline run asked the API")
+        tr.ds_chat = no_api
+    return name
+
+
 def run(module, name):
     import importlib.util
     sys.path.insert(0, str(ROOT))
@@ -144,7 +157,7 @@ def run(module, name):
     tr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tr)
     tr.ROOT = ROOT  # the repo's .env, wherever the file is
-    tr.BACKEND["name"] = os.environ.get("BACKEND", "deepseek")
+    tr.BACKEND["name"] = offline_guard(tr)
     offline = tr.BACKEND["name"] == "hymt"
     if os.environ.get("SEED"):
         tr.PARAMS["seed"] = int(os.environ["SEED"])

@@ -39,7 +39,9 @@ def load(module, job):
     spec = importlib.util.spec_from_file_location("translate_under_test", module)
     tr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tr)
-    tr.ROOT, tr.BACKEND["name"] = ROOT, os.environ.get("BACKEND", "deepseek")  # BACKEND=hymt: Hy-MT2 (MT_URL)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from context_bench import offline_guard
+    tr.ROOT, tr.BACKEND["name"] = ROOT, offline_guard(tr)  # BACKEND=hymt: Hy-MT2 (MT_URL), and no API request
     if os.environ.get("SEED"):
         tr.PARAMS["seed"] = int(os.environ["SEED"])
     return tr

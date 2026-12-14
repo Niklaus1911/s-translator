@@ -48,7 +48,7 @@ PARAMS = {"temperature": 0.7, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05,
 # earlier: the last N pages' source and English as background (at most `lines` balloons), 0 for the previous page's
 # English only. Measured on eval_bench.py's harder sets: 5% fewer errors on held-out chapters, 22% on the dev ones
 # (FINDINGS, "Offline: greedy, and the earlier pages")
-HY = {"greedy": True, "earlier": 3, "lines": 40}
+HY = {"greedy": True, "earlier": 3, "lines": 40, "chars": 3000}  # chars: the earlier lines' length, at most
 BACKEND = {"name": "hymt"}
 # the source scripts, which the comic fonts have no glyphs for: kana, CJK ideographs, Hangul syllables, and also Hangul
 # jamo (ㅋㅋㅋ), CJK punctuation (「」。〜), half-width kana and Hangul
@@ -427,6 +427,8 @@ def hy_background(about, previous):
     out = [about] if about else []
     if HY["earlier"]:
         lines = [f"{x['text']} → {x['en']}" for page in previous[-HY["earlier"]:] for x in page][-HY["lines"]:]
+        while lines and sum(len(x) + 1 for x in lines) > HY["chars"]:  # (dense pages: the request must fit the
+            lines.pop(0)  # server's context, -c 8192; a CJK character is about a token, so the newest lines stay)
         if lines:
             out.append("Earlier in this chapter (original → English):\n" + "\n".join(lines))
     elif last_english(previous):
@@ -556,8 +558,9 @@ def hy_translate(stem, blocks, todo, glossary, about, previous):
     except RuntimeError as e:  # e.g. a dense page too long for the context: each block alone is short
         print(f"{stem}: page request failed ({e}); translating one block at a time", flush=True)
         out = None
+        background = hy_background(about, [])  # (refused, it may have been too long: the blocks go without history)
     mode = "page"
-    if out is None:  # one block at a time (slower, always well-formed), with the same background
+    if out is None:  # one block at a time (slower, always well-formed), with the background (no history if refused)
         mode = "per block"
         out, done = {}, []
         for k, i in todo.items():

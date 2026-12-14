@@ -3277,8 +3277,32 @@ delete").
 **The GPU during the runs** (`sys_log.sh`, 93 minutes): peak 282 W and a 99 °C junction; 61 seconds at 95 °C or
 more, spread over the runs of four requests at once. No hang.
 
+**The code review** (GPT-6.3 Astra, of the PR) found seven problems, each checked and fixed:
+- **A dense chapter could stay untranslated.** 40 balloons of history have no bound in tokens: three dense pages
+  could fill the server's 8192-token context on their own. The page then failed, and the one-block-at-a-time
+  fallback sent the same history, so every block failed too, and the next page got the same history again. Now:
+  - the history is also at most 3,000 characters, the newest kept (a CJK character is about a token);
+  - a page request the server refuses sends its blocks without the chapter's history.
+- **The benches skipped the guards production applies** (`fix_cjk`: English left with source characters is asked
+  again, then stripped). In the measured runs, six Japanese quotation marks counted as errors against both
+  versions of one episode. `eval_bench.py` now applies `fix_cjk` as `translate_page` does. The numbers above are
+  from before this: raw output, the same for both arms.
+- **The Korean set was thin.** Pepper&Carrot's Korean and English editions often give their text elements other
+  ids, so 12 of 33 Korean chapters kept only their title line. Three of the eight held-out ties were such chapters.
+  A chapter now needs at least 5 lines with an English element, and 60% of its lines. The sets are now: Korean
+  15 chapters (199 + 444 lines); Japanese and Chinese 33 each (the wordless specials are out).
+- **The offline guard only counted requests afterwards.** Now `context_bench.offline_guard` swaps the translator's
+  DeepSeek request for one that stops the run before any request goes out, and a mistyped `BACKEND` stops it too.
+- **A cut fetch looked complete**, so an episode could keep only its cover. Each language folder now gets its
+  listing written once every file is there.
+- **Pairs** now check that both runs have the same pages and lines.
+- **The test** of the 3-page limit passed even without it. It now has short pages that the 40 balloons don't
+  limit.
+
 **Tests:** `tests/chapter_context_test.py`:
-- Hy-MT2's background holds the earlier pages' source and English, the last 3 pages, at most 40 balloons;
+- Hy-MT2's background holds the earlier pages' source and English, the last 3 pages, at most 40 balloons and
+  3,000 characters (newest kept);
+- a refused page request: its blocks go without the history;
 - `HY` earlier 0 gives the previous page's English, as before;
 - requests are greedy, and the model card's sampling when `greedy` is off.
 

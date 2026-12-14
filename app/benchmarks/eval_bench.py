@@ -75,10 +75,14 @@ def pc_chapter(ep, lang):
     such translation."""
     for lg in (lang, "en"):
         d = cb.OUT / "svg" / ep / lg
-        if not (d.is_dir() and any(d.glob("*.svg"))):
+        manifest = d / "listing.json"  # (written once every file of the listing is there: a cut fetch isn't "done")
+        try:
+            names = json.loads(manifest.read_text())
+        except (OSError, ValueError):
             try:
                 listing = get(f"{cb.SITE}{ep}/lang/{lg}/").decode(errors="replace")
-            except OSError:
+            except OSError as e:
+                print(f"{ep} {lg}: no listing ({type(e).__name__}): left out", flush=True)
                 return None
             names = sorted(set(re.findall(r'href="(E\d+P\d+\.svg)"', listing)))
             if not names:
@@ -87,7 +91,11 @@ def pc_chapter(ep, lang):
             for n in names:
                 if not (d / n).exists():
                     (d / n).write_bytes(get(f"{cb.SITE}{ep}/lang/{lg}/{n}"))
-    pages = []
+            manifest.write_text(json.dumps(names))
+        if any(not (d / n).exists() for n in names):
+            manifest.unlink(missing_ok=True)
+            return pc_chapter(ep, lang)  # (a file gone since: fetched again)
+    pages, n_src, n_ref = [], 0, 0
     src_dir, en_dir = cb.OUT / "svg" / ep / lang, cb.OUT / "svg" / ep / "en"
     for f in sorted(src_dir.glob("*.svg"), key=lambda p: int(re.search(r"P(\d+)", p.name)[1])):
         en = en_dir / f.name
@@ -108,10 +116,15 @@ def pc_chapter(ep, lang):
         sep = " " if lang == "kr" else ""
         blocks = [{"src": sep.join(b["lines"]), "ref": ref.get(b["id"], "")} for row in rows
                   for b in sorted(row, key=lambda b: b["x"])]
+        n_src += len(blocks)
         blocks = [b for b in blocks if b["ref"]]  # (a balloon the English edition has no element for: no reference)
+        n_ref += len(blocks)
         if blocks:
             pages.append({"stem": ep[:4] + f.stem[3:].lower(), "blocks": blocks})
-    return pages or None
+    if n_ref < 5 or n_ref < 0.6 * n_src:  # (the editions' element ids differ: a title and little else would be left)
+        print(f"{ep} {lang}: {n_ref} of {n_src} lines have an English element of the same id: left out", flush=True)
+        return None
+    return pages
 
 
 def fetch():
@@ -173,7 +186,7 @@ def run(module, name, split="dev", only=None):
     tr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tr)
     tr.ROOT = ROOT
-    tr.BACKEND["name"] = os.environ.get("BACKEND", "deepseek")
+    tr.BACKEND["name"] = cb.offline_guard(tr)  # (hymt: no API request; a typo stops the run)
     offline = tr.BACKEND["name"] == "hymt"
     if os.environ.get("SEED"):
         tr.PARAMS["seed"] = int(os.environ["SEED"])
@@ -192,7 +205,7 @@ def run(module, name, split="dev", only=None):
         s, cid, c = item
         done, names, pages = [], {}, []
         for p in c["pages"]:
-            blocks = [{"src": b["src"]} for b in p["blocks"]]
+            blocks = [{"src": b["src"], "files": [f"{i}.png"]} for i, b in enumerate(p["blocks"])]
             todo = {str(i + 1): i for i in range(len(blocks))}
             t = time.time()
             ctx = tr.earlier(done)
@@ -204,9 +217,15 @@ def run(module, name, split="dev", only=None):
             except RuntimeError as e:
                 print(f"{s} {p['stem']}: {e}", flush=True)
                 eng, found, mode = {}, {}, "failed"
-            dt = time.time() - t
             for k, i in todo.items():
-                blocks[i]["text"] = eng.get(k, "")
+                if eng.get(k):
+                    blocks[i]["text"] = eng[k]
+            # as translate_page goes on: English left with source characters is asked again, then stripped
+            for k, v in tr.fix_cjk(p["stem"], blocks, {}, "", ctx, {**names, **found}).items():
+                found.setdefault(k, v)
+            dt = time.time() - t
+            for b in blocks:
+                b["text"] = b.get("text", "") if "skip" not in b else ""
             entry = {"blocks": [b for b in blocks if b["text"]], "names": found}
             if all(b["text"] for b in blocks):
                 done.append(entry)
@@ -274,6 +293,10 @@ def pair(old, new, n, per_set=2):
             key[tag] = {"X": "new" if x_new else "old", "Y": "old" if x_new else "new"}
             X, Y = (runs[new], runs[old]) if x_new else (runs[old], runs[new])
             out.append(f"\n## {tag} ({lang})\n")
+            same = [(p["stem"], [(b["src"], b["ref"]) for b in p["blocks"]]) for p in X[s][cid]["pages"]] == \
+                [(p["stem"], [(b["src"], b["ref"]) for b in p["blocks"]]) for p in Y[s][cid]["pages"]]
+            if not same:  # (runs of different sets: a refetch changed the chapter)
+                raise SystemExit(f"{tag}: the two runs don't have the same pages and lines")
             for px, py in zip(X[s][cid]["pages"], Y[s][cid]["pages"]):
                 out.append(f"\n### page {px['stem']}\n")
                 for i, (bx, by) in enumerate(zip(px["blocks"], py["blocks"])):
