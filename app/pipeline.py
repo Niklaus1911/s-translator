@@ -1406,7 +1406,14 @@ def main(argv):
             z.comment = languages.MARK + b" " + target.code.encode()
     with open(tmp_cbz, "rb") as f:
         os.fsync(f.fileno())
-    os.replace(tmp_cbz, out_cbz)
+    if target.code in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
+        try:
+            languages.publish(tmp_cbz, out_cbz, target.code)
+        except FileExistsError as e:
+            print(f"FAILED: {e}: the translation is in {tmp_cbz.name}", file=sys.stderr)
+            sys.exit(2)
+    else:
+        os.replace(tmp_cbz, out_cbz)
     clock.add("main", "write cbz", "-", t, time.time())
 
     total = time.time() - clock.t0

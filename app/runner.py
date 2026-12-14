@@ -48,10 +48,10 @@ GPU_BUSY_MB = 3000          # VRAM held by other programs above which a job wait
 DEFAULTS = {"mode": "fast", "flux_steps": 4, "translator": "deepseek", "about": "", "names": None, "private": True,
             "workers": None, "vram": 10, "to": "en"}
 STOP = {"now": False, "child": None}
-VALID = {"mode": lambda v: v in ("fast", "quality"), "flux_steps": lambda v: v in (3, 4) and not isinstance(v, bool),
+VALID = {"mode": lambda v: v in ("fast", "quality"), "flux_steps": lambda v: type(v) is int and v in (3, 4),
          "translator": lambda v: v in ("deepseek", "hymt"), "about": lambda v: isinstance(v, str),
          "names": lambda v: v is None or isinstance(v, str), "private": lambda v: isinstance(v, bool),
-         "workers": lambda v: v is None or (isinstance(v, int) and not isinstance(v, bool) and v > 0),
+         "workers": lambda v: v is None or (type(v) is int and v > 0),
          "vram": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0,
          "to": lambda v: isinstance(v, str)}
 
@@ -251,6 +251,11 @@ def run_job(root, cbz):
         out, k = root / "outbox" / f"{cbz.stem}{end}", 2
         while out.exists() or report_of(out, s["to"]).exists():  # an earlier job's output, or report, stays
             out, k = root / "outbox" / f"{cbz.stem} ({k}){end}", k + 1
+        (root / "outbox").mkdir(exist_ok=True)
+        # (its report is written now, so the name is taken: a later job never picks it, even while this one waits
+        # to resume; report() writes the outcome over it)
+        write_whole(report_of(out, s["to"]),
+                    f"{cbz.name}\nnot finished yet (started {time.strftime('%Y-%m-%d %H:%M')})\n")
         write_whole(out_f, out.name)
     if attempts > MAX_ATTEMPTS:
         log(root, f"{jid}: started {MAX_ATTEMPTS} times without finishing; given up")

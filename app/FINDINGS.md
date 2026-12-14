@@ -3540,6 +3540,28 @@ source edition, 22 lines per language), checked for the script each language cam
     another language than the run's.
 - **`translate.py`** reads the glossary only once it knows the target is English.
 
+**A third look** found 8 narrower cases, each fixed:
+- **"Use the current settings" and Edit text didn't check for clashes,** so a marked translation that was also
+  another chapter's input could be edited. Applying settings, Edit text and Letter again now refuse when
+  `out_problem` finds anything.
+- **A raw that turned up during a run** (minutes, in quality mode) would have been replaced at the end. The finished
+  CBZ is now put in place with a hard link where no file is, which fails if one turned up meanwhile. An existing
+  file is replaced only if it is ours. `reletter.py` does the same.
+- **Names:**
+  - Korean joins particles to a name (페퍼는), so Korean now takes endings.
+  - A Slavic stem now has to be a capitalized word ending in a case ending: Вера is found in "Да, Вера, …" and Яна in
+    "Яне", but "верно" no longer counts.
+  - Tested on 25 cases in 10 languages.
+- **A chapter that couldn't take the settings stayed blocked** after the clash was resolved. Translate now gives the
+  settings again before starting. Tested in the desktop app: refused while a raw `ch1.ja.cbz` was there, started
+  with Japanese once it was gone.
+- **The runner:**
+  - A resumed job could still take a report's name. A report is now written ("not finished yet") as soon as its
+    name is chosen.
+  - `"flux_steps": 3.0` passed the type check and then failed every start. Whole numbers only now.
+- **The desktop app's fix count** is kept only if the chapter still has the job it was edited in.
+- **The bench:** a set whose reference language isn't known (no `refs`, and no set file any more) isn't scored.
+
 **Not done:**
 - The names glossary for other languages. It is English, so it needs a glossary per language.
 - English text on the page (skipped as English) stays English.

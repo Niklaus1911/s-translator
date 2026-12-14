@@ -4,8 +4,7 @@ import json
 import time
 
 import cli
-import languages
-from chapters import into
+from chapters import into, out_problem
 from gui_jobs import DONE, EXISTS, ROOT, STAGE_TEXT, STAGES, job_busy, load_image, side_by_side
 from gui_look import GREEN, ICON, ORANGE, Segmented, icon, label, restyle, section, tones
 from gui_qt import Qt, QtCore, QtGui, QtWidgets
@@ -299,8 +298,8 @@ class Viewer(QtWidgets.QWidget):
                           f"{cli.KEEP_DAYS} days), and lettering again needs it")
         if pg is None or pg.stem is None or "translated" not in pg.versions:
             return None, "This page has no lettered version"
-        if languages.stranger(ch.out, ch.opts.get("target") or "en"):
-            return None, f"{ch.out.name} isn't one of our translations (a chapter of its own?)"
+        if (why := out_problem(ch, self.main.chapters)) is not None:  # (another chapter's file, or not one of ours)
+            return None, f"Its translation can't be changed here: {why}"
         if not ch.out.is_file():
             return None, f"{ch.out.name} was moved or deleted (Translate again makes it again)"
         return job, None
@@ -549,6 +548,8 @@ class Viewer(QtWidgets.QWidget):
         self.editor.busy(True, "Lettering the page again…")
         ch, sel = self.ch, self.sel
 
+        out = ch.out
+
         def done(result):
             self.key = None
             left = self.drafts.get(pid, {})
@@ -558,9 +559,10 @@ class Viewer(QtWidgets.QWidget):
                 self.drafts.pop(pid, None)
             if ch.scan is not None:  # the lettered page changed: look again (the last scan bridges the new file's
                 ch.scan = (0, ch.scan[1])  # settling time, so the page stays "translated" meanwhile)
-            self.main.fixes_changed(ch, result["fixes"])
+            if self.main.job_of(ch) == job:  # (still its job: not other settings meanwhile)
+                self.main.fixes_changed(ch, result["fixes"])
             n = len(self.drafts.get(pid, {}))
-            self.editor.busy(False, f"Done: the page and {ch.out.name} are updated." + (
+            self.editor.busy(False, f"Done: the page and {out.name} are updated." + (
                 f" {n} balloon{'s' if n > 1 else ''} still changed on this page, not lettered yet." if n else ""))
             if ch is self.ch and pid == self.shown_page():  # (else the viewer moved on: its page's balloons load)
                 self.balloons = result["balloons"]
@@ -568,7 +570,7 @@ class Viewer(QtWidgets.QWidget):
                     self.sel = sel
                     self.show_selected()
             self.refresh()
-        self.run_helper(["page", job, pg.stem, ch.out], done, json.dumps(changes, ensure_ascii=False).encode())
+        self.run_helper(["page", job, pg.stem, out], done, json.dumps(changes, ensure_ascii=False).encode())
 
     def confirm_discard(self):
         """True when the viewer may close: no English typed but not lettered, or the owner lets it go."""

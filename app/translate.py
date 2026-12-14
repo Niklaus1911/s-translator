@@ -367,16 +367,19 @@ def name_list(names, glossary, text):
 
 
 INFLECTED = ("ru", "uk", "pl", "cs")  # Slavic: a name changes its ending (Перец, Перцу; Мария, Марию)
-SUFFIXED = ("kk", "mn", "mr", "bn", "gu", "te", "ta")  # an ending joins the name (Пепперге, पेपरला)
+SUFFIXED = ("ko", "kk", "mn", "mr", "bn", "gu", "te", "ta")  # an ending joins the name (페퍼는, Пепперге, पेपरला)
 VOWELS = set("аеёиоуыэюяіїєaeiouyąęóáéíúůý")
+ENDINGS = {"", *"аеиоуыюяьіїєaeiouyąęý", "ой", "ою", "ей", "ею", "ом", "ем", "ём", "ам", "ям", "ами", "ями", "ах",
+           "ях", "ов", "ев", "ого", "ему", "ому", "ові", "еві", "ie", "em", "om", "owi", "ego", "emu", "ou", "ovi"}
 
 
 def says(line, name, code=None):
     """Whether a translated line holds a name: in English, and most languages, as a word of its own ("Rin", not the
     middle of "During"; "Marie", not "marier"); in a language written without spaces, or right to left (Arabic and
     Hebrew join a word like "and" to it), anywhere; in German also with a genitive s (Peppers); in a language that
-    joins endings to it at a word's start (SUFFIXED); in a Slavic one also by its stem, in a word at most two
-    letters longer than the name (Марию for Мария, Перцу for Перец, not первый)."""
+    joins endings to it (SUFFIXED: Korean's particles, 페퍼는) at a word's start; in a Slavic one also as a capitalized
+    word of its stem and a case ending (ENDINGS): Марию for Мария, Яне for Яна, Перцу for Перец; not "верно" for
+    Вера, "первый" for Перец)."""
     code = code or TARGET["code"]
     if code != "en":
         import languages
@@ -387,14 +390,19 @@ def says(line, name, code=None):
             return True
         if code in SUFFIXED:
             return re.search(rf"(?<!\w){re.escape(name)}", line, re.I) is not None
-        if code in INFLECTED:  # (the name with a short ending, or its stem: the last vowel off, Мари-ю; a vowel that
-            stems = {name}     # drops before the last letter, Перц-у)
-            if name[-1:].lower() in VOWELS and len(name) >= 4:
+        if code in INFLECTED:  # (the name, or its stem: the last vowel off, Мари-ю; a vowel dropped before the last
+            stems = {name}     # letter, Перц-у)
+            if name[-1:].lower() in VOWELS and len(name) >= 3:
                 stems.add(name[:-1])
             if len(name) >= 5:
                 stems.add(name[:-2] + name[-1])
-            return any(len(m.group(0)) <= len(name) + 2 for stem in stems
-                       for m in re.finditer(rf"(?<!\w){re.escape(stem)}\w*", line, re.I))
+            caps = line.isupper()
+            for m in re.finditer(r"\w+", line):
+                w = m.group(0)
+                if not (w[0].isupper() or caps):
+                    continue  # (a name is capitalized: "верно" is no Вера)
+                if any(w.lower().startswith(st.lower()) and w[len(st):].lower() in ENDINGS for st in stems):
+                    return True
         return False
     return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", line, re.I) is not None
 

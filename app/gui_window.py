@@ -634,8 +634,8 @@ class Main(QtWidgets.QMainWindow):
             if ch.state in (RUNNING, STOPPING):
                 continue
             new = Chapter(ch.label, ch.paths, ch.stem, ch.folder, dict(opts))
-            if any(c is not ch and c.out == new.out for c in self.chapters):
-                clash.append(f"{ch.label}: would be saved as {tilde(new.out)}, like another chapter in the list")
+            if (why := out_problem(new, [c for c in self.chapters if c is not ch])) is not None:
+                clash.append(f"{ch.label}: {why} (kept its own settings)")
                 continue
             if ch.opts != new.opts and self.give_opts(ch, new.opts):
                 lost.append(ch.label)
@@ -648,6 +648,9 @@ class Main(QtWidgets.QMainWindow):
 
     # --- the list's work: one command at a time
     def start(self):
+        lost = self.follow_settings()  # (a chapter that couldn't take the settings may now: a clash resolved since)
+        if lost:
+            self.tell("\n".join(map(self.dropped_note, lost)))
         self.active = True
         self.next()
         self.refresh()

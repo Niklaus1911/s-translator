@@ -423,7 +423,11 @@ class Library:
             raise Refused(wrong)
         if ch.state in (RUNNING, STOPPING):
             raise Refused("It is being translated: stop it first")
-        self.give_opts(ch, {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)})
+        new = {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}
+        if (why := out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new),
+                               [c for c in self.chapters if c is not ch])) is not None:
+            raise Refused(f"Not with these settings: {why}")
+        self.give_opts(ch, new)
         if ch.state in (DONE, EXISTS, REFUSED):
             ch.state, ch.force, ch.note = (EXISTS, False, "") if ch.out.exists() else (QUEUED, False, "")
         self.save()
@@ -679,6 +683,7 @@ class Library:
 
     # --- the list's work: one command at a time
     def start(self):
+        self.follow_settings()  # (a chapter that couldn't take the settings may now: a clash resolved since)
         self.active = True
         self.next()
 
@@ -955,8 +960,8 @@ class Library:
                           f"{cli.KEEP_DAYS} days), and lettering again needs it")
         if not ch.out.is_file():
             return None, f"{ch.out.name} was moved or deleted (Translate again makes it again)"
-        if languages.stranger(ch.out, ch.opts.get("target") or "en"):
-            return None, f"{ch.out.name} isn't one of our translations (a chapter of its own?)"
+        if (why := out_problem(ch, self.chapters)) is not None:  # (another chapter's file, or not one of ours)
+            return None, f"Its translation can't be changed here: {why}"
         return job, None
 
     def helper(self, args, stdin=None):

@@ -110,7 +110,8 @@ def page(job, stem, out_cbz, changes):
     held = lock(job)  # noqa: F841  (released when the process ends)
     meta = json.loads((job / "job.json").read_text())
     import languages
-    if languages.stranger(out_cbz, meta.get("options", {}).get("target", "en")):
+    target = meta.get("options", {}).get("target", "en")
+    if languages.stranger(out_cbz, target):
         raise FileExistsError(f"{out_cbz.name} isn't one of our translations (a chapter of its own?); nothing was "
                               "changed")
     p = next(x for x in meta["pages"] if x["stem"] == stem)
@@ -155,7 +156,10 @@ def page(job, stem, out_cbz, changes):
         # the fix is kept and the next lettering puts it in), then the CBZ, the job's page and its layout
         edits.save(job, fixes)
         try:
-            os.replace(part, out_cbz)
+            if target in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
+                languages.publish(part, out_cbz, target)
+            else:
+                os.replace(part, out_cbz)
             os.replace(tmp, final)
             os.replace(tmp_layout, layout_f)
         except OSError as e:

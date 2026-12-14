@@ -288,9 +288,14 @@ def leaks():
            not translate.says("Je marche vite.", "Marie", "fr") and not translate.says("Elle va se marier !", "Marie", "fr")
            and translate.says("Peppers Hut", "Pepper", "de") and not translate.says("Pepperoni", "Pepper", "de")
            and translate.says("وبيبر هنا", "بيبر", "ar") and translate.says("Пепперге бер", "Пеппер", "kk"))
-    expect("Slavic endings: Марию for Мария, Анне for Анна, Kokosową for Kokosowa; not Аннушка",
+    expect("Slavic endings: Марию for Мария, Анне for Анна, Яне for Яна, Kokosową for Kokosowa; not Аннушка, "
+           "nor верно for Вера",
            translate.says("Отдай Марию!", "Мария", "ru") and translate.says("Скажи Анне.", "Анна", "ru")
-           and translate.says("Wybierz Kokosową", "Kokosowa", "pl") and not translate.says("Аннушка", "Анна", "ru"))
+           and translate.says("Позвони Яне!", "Яна", "ru") and translate.says("Wybierz Kokosową", "Kokosowa", "pl")
+           and not translate.says("Аннушка", "Анна", "ru") and not translate.says("Это верно!", "Вера", "ru")
+           and translate.says("Да, Вера, это совершенно верно!", "Вера", "ru"))
+    expect("Korean: a name with its particle (페퍼는) is found; a line without it isn't",
+           translate.says("페퍼는 지금 어디에 있어?", "페퍼", "ko") and not translate.says("어디 있어?", "페퍼", "ko"))
     translate.TARGET["code"] = "fr"
     head = translate.hy_background("", [[{"text": "こんにちは", "en": "Bonjour"}]])
     translate.TARGET["code"] = "en"
@@ -337,6 +342,22 @@ def strangers(tmp):
     translate.TARGET["code"] = "en"
     expect("translate.py into French doesn't open the (English) glossary at all, and says so",
            not opened and "not used for French" in said.getvalue())
+    tmp_cbz, new = tmp / "a.part", tmp / "new.ja.cbz"
+    tmp_cbz.write_bytes(b"ours")
+    languages.publish(tmp_cbz, new, "ja")
+    tmp_cbz.write_bytes(b"ours again")
+    try:
+        languages.publish(tmp_cbz, raw, "ja")
+        refused = False
+    except FileExistsError:
+        refused = True
+    with zipfile.ZipFile(mine, "a") as z:
+        z.comment = languages.MARK + b" ja"
+    languages.publish(tmp_cbz, mine, "ja")
+    expect("a finished translation is put in place where none is, and over one of ours; never over a raw that "
+           "turned up meanwhile (left as it was, the translation kept aside)",
+           new.read_bytes() == b"ours" and refused and tmp_cbz.exists() is False and mine.read_bytes() == b"ours again"
+           and zipfile.ZipFile(raw).namelist() == ["1.png"])
 
 
 def runner_jobs(tmp):
@@ -348,6 +369,7 @@ def runner_jobs(tmp):
            runner.job_id(f, True, "fr") == runner.job_id(f, True) + "-fr" and runner.job_id(f, True).count("-") == 1)
     bad = []
     for text in ("null", "[]", '{"to": []}', '{"mode": null}', '{"vram": "big"}', '{"to": "xx"}', "{",
+                 '{"mode": "quality", "flux_steps": 3.0}', '{"workers": 2.0}',
                  '{"translator": "hymt", "to": "mn"}'):
         (tmp / "runner.json").write_text(text)
         try:

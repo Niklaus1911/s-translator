@@ -170,6 +170,26 @@ def stranger(path, code):
     return code in READ_FROM and Path(path).exists() and not ours(path)
 
 
+def publish(tmp, out, code):
+    """Put a finished CBZ in place without ever writing over someone's file: where none is, by a hard link, which
+    fails if one turned up meanwhile; where one is, only if it is ours (or the language is one the app doesn't read).
+    FileExistsError otherwise; tmp is then left as it is."""
+    import os
+    if not Path(out).exists():
+        try:
+            os.link(tmp, out)
+            os.unlink(tmp)
+            return
+        except FileExistsError:
+            pass
+        except OSError:  # (no hard links on this file system: the check below, then the rename)
+            pass
+    if stranger(out, code):
+        raise FileExistsError(f"{Path(out).name} turned up meanwhile and isn't one of our translations; it was left "
+                              "as it is")
+    os.replace(tmp, out)
+
+
 def output_code(name):
     """The language of one of our translations, from its file name (NAME.CODE.cbz), else None. Not for the languages
     the app reads from: ch.ja.cbz may be a raw to translate (and one of our Japanese translations can be read)."""
