@@ -2,7 +2,9 @@
 character of a line that kept only source characters, or Hy-MT2 answered a balloon with nothing) is a failed
 balloon, not a blank one lettered over erased text: the page then fails as a whole, as for a balloon left out. And
 a name whose English is no longer on the page after fix_cjk rewrote its line is not kept (it would be learned into
-the series' glossary). No GPU, no network: DeepSeek, Hy-MT2 and the grouping are stand-ins. Run from app/:
+the series' glossary); the line asked again gets the page's own spellings, and the names it lists are kept.
+Jamo, CJK punctuation and half-width kana count as source characters. No GPU, no network: DeepSeek, Hy-MT2 and
+the grouping are stand-ins. Run from app/:
   .venv/bin/python -I tests/translate_guards_test.py
 """
 import contextlib
@@ -29,23 +31,34 @@ def expect(name, ok):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        lines = ["カイエンの魔法", "いいわ"]
-        d = tmp / "crops" / "p1"
-        d.mkdir(parents=True)
-        (d / "boxes.json").write_text(json.dumps([{"file": f"{i}.png", "box": [10, 100 * i, 200, 100 * i + 60]}
-                                                  for i in range(2)]))
-        (d / "ocr_routed.json").write_text(json.dumps({f"{i}.png": {"lang": "ja", "text": t}
-                                                       for i, t in enumerate(lines)}, ensure_ascii=False))
+        pages = {"p1": [("カイエンの魔法", "ja"), ("いいわ", "ja")],
+                 "p2": [("カイエンの魔法", "ja"), ("いいわ", "ja"), ("KAIEN'S SHOP", "en")]}  # (p2: English put back)
+        for stem, lines in pages.items():
+            d = tmp / "crops" / stem
+            d.mkdir(parents=True)
+            boxes = [[10, 100 * i, 200, 100 * i + 60] for i in range(len(lines))]
+            (d / "boxes.json").write_text(json.dumps([{"file": f"{i}.png", "box": b} for i, b in enumerate(boxes)]))
+            (d / "ocr_routed.json").write_text(json.dumps({f"{i}.png": {"lang": lang, "text": t}
+                                                           for i, (t, lang) in enumerate(lines)}, ensure_ascii=False))
+        (tmp / "erase").mkdir()
+        (tmp / "erase" / "p2.regions.json").write_text(json.dumps([{"box": [10, 200, 200, 260], "method": "flat"}]))
         translate.CROPS, translate.ERASE = tmp / "crops", tmp / "erase"
         translate.BACKEND["name"] = "deepseek"
-        group.group_blocks = lambda stem: [{"files": [f"{i}.png"]} for i in range(2)]
+        group.group_blocks = lambda stem: [{"files": [f"{i}.png"]} for i in range(len(pages[stem]))]
+        asked = []
 
-        def page(replies):
-            """translate_page with DeepSeek answering the page, then each single balloon asked again, in turn."""
+        def page(replies, stem="p1"):
+            """translate_page with DeepSeek answering the page, then each single balloon asked again, in turn (a
+            stand-in that runs out answers {}: the balloon is then asked again, and in the end left out)."""
             it = iter(replies)
-            translate.ds_chat = lambda messages, *a, **k: next(it)
+
+            def chat(messages, *a, **k):
+                asked.append(json.loads(messages[1]["content"]))
+                return next(it, {})
+            translate.ds_chat = chat
+            asked.clear()
             with contextlib.redirect_stdout(io.StringIO()):
-                return translate.translate_page("p1", {}, "", [], {})
+                return translate.translate_page(stem, {}, "", [], {})
 
         # DeepSeek keeps source characters, twice: fix_cjk strips them all, nothing is left
         e = page([{"1": "魔法", "2": "Fine.", "names": {}}, {"1": "魔法"}])
@@ -53,6 +66,12 @@ def main():
                [b["text"] for b in e["blocks"]] == ["Fine."]
                and any(b["skip"].startswith("translation failed") for b in e["skipped"]))
         expect("...so the page counts as failed (the pipeline keeps it untranslated)", translate.failed(e))
+        e = page([{"1": "魔法！", "2": "Fine.", "names": {}}, {"1": "「魔法」！"}])
+        expect("...also when only a mark is left (\"魔法！\" to \"！\"): no word, a failed balloon",
+               [b["text"] for b in e["blocks"]] == ["Fine."] and translate.failed(e))
+        e = page([{"1": "Haha ㅋㅋㅋ", "2": "Fine.", "names": {}}, {"1": "Haha ㅋㅋㅋ"}])
+        expect("Hangul jamo (ㅋㅋㅋ) count as source characters: asked again, then stripped",
+               [b["text"] for b in e["blocks"]] == ["Haha", "Fine."] and len(asked) == 2)
 
         # the first reply names Kaien in a line that keeps a source character; asked again, the line says Cayenne
         e = page([{"1": "Kaien 魔法", "2": "Fine.", "names": {"カイエン": "Kaien"}}, {"1": "Cayenne's magic"}])
@@ -60,14 +79,22 @@ def main():
                e["blocks"][0]["text"] == "Cayenne's magic" and "names" not in e)
         e = page([{"1": "Kaien's 魔法", "2": "Fine.", "names": {"カイエン": "Kaien"}}, {"1": "Kaien's magic"}])
         expect("...one still on the page is kept", e.get("names") == {"カイエン": "Kaien"})
+        expect("...and the line asked again is given the page's own spelling of it",
+               asked[-1]["name_list"].get("カイエン") == "Kaien")
         e = page([{"1": "Kaien's magic", "2": "Fine.", "names": {"カイエン": "Kaien"}}])
         expect("a page fix_cjk didn't touch keeps its names as before",
                e.get("names") == {"カイエン": "Kaien"} and not translate.failed(e))
+        e = page([{"1": "The 魔法 of Cayenne", "2": "Fine.", "names": {}},
+                  {"1": "Cayenne's magic", "names": {"カイエン": "Cayenne"}}])
+        expect("the names the line asked again lists are kept (not thrown away)", e.get("names") == {"カイエン": "Cayenne"})
+        e = page([{"1": "Kaien 魔法", "2": "Fine.", "names": {"カイエン": "Kaien"}}, {"1": "Cayenne's magic"}], "p2")
+        expect("English put back as it was (\"KAIEN'S SHOP\") doesn't keep a lost name alive",
+               "names" not in e and any(b.get("passthrough") for b in e["blocks"]))
 
         # Hy-MT2 (offline): the page's JSON doesn't parse, block by block one answer is blank
         translate.BACKEND["name"] = "hymt"
         answers = iter(["not json", "", "Fine."])
-        translate.chat = lambda prompt, *a, **k: next(answers)
+        translate.chat = lambda prompt, *a, **k: next(answers, "")
         with contextlib.redirect_stdout(io.StringIO()):
             e = translate.translate_page("p1", {}, "", [], {})
         translate.BACKEND["name"] = "deepseek"

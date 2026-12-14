@@ -40,20 +40,27 @@ ERASE = OUT_ROOT / "erase"
 URL = os.environ.get("MT_URL", "http://127.0.0.1:8083")
 PARAMS = {"temperature": 0.7, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05, "seed": 0}  # model card values
 BACKEND = {"name": "hymt"}
-CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+# the source scripts, which the comic fonts have no glyphs for: kana, CJK ideographs, Hangul syllables, and also Hangul
+# jamo (ㅋㅋㅋ), CJK punctuation (「」。〜), half-width kana and Hangul
+CJK = re.compile(r"[\u1100-\u11ff\u3000-\u303f\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af"
+                 r"\uf900-\ufaff\uff65-\uffdc]")
 
 
 def fix_cjk(stem, blocks, glossary, about, previous, names=None):
     """A translation that still holds Chinese, Japanese or Korean characters (Hy-MT2 once wrote "born with this体质")
     would be lettered as missing-glyph boxes: the block is translated again on its own, and if characters remain
-    they are removed and the block is flagged."""
+    they are removed and the block is flagged. -> the names the blocks asked again listed (DeepSeek)."""
+    found = {}
     for i, b in enumerate(blocks):
         t = b.get("text")
         if not t or b.get("passthrough") or not CJK.search(t):
             continue
         try:
             if BACKEND["name"] == "deepseek":
-                new = ds_translate(stem, blocks, {"1": i}, glossary, about, previous, names)[0].get("1", t)
+                out, more = ds_translate(stem, blocks, {"1": i}, glossary, about, previous, names)
+                new = out.get("1", t)
+                for k, v in more.items():
+                    found.setdefault(k, v)
             else:
                 new = chat(terminology(glossary, b["src"]) + "Translate the following text into English. Note that you "
                            "should only output the translated result without any additional explanation:\n\n" + b["src"])
@@ -64,6 +71,7 @@ def fix_cjk(stem, blocks, glossary, about, previous, names=None):
             b["cjk_removed"] = True
         print(f"{stem}: CJK characters in the English of {b['files']}: {t!r} -> {new!r}", flush=True)
         b["text"] = new
+    return found
 USAGE = {"requests": 0, "prompt": 0, "cache_hit": 0, "completion": 0, "seconds": 0.0}
 
 
@@ -475,13 +483,16 @@ def translate_page(stem, glossary, about, previous, names=None):
             if k in out:
                 blocks[i]["text"] = out[k]
         print(f"{stem:<20} {len(todo):>2} blocks translated ({mode}) in {time.time() - t:.1f}s", flush=True)
-    fix_cjk(stem, blocks, glossary, about, previous, names)
-    for b in blocks:  # English that came out empty (source characters stripped by fix_cjk, a blank reply from
-        if "text" in b and not b["text"].strip():  # Hy-MT2) would be lettered as nothing over erased text: a failure
+    # a block asked again gets this page's names too, so it spells them as the page does
+    for k, v in fix_cjk(stem, blocks, glossary, about, previous, {**(names or {}), **found}).items():
+        found.setdefault(k, v)
+    for b in blocks:  # English with no word left (source characters stripped by fix_cjk, "魔法！" to "！", or a blank
+        t = b.get("text")  # Hy-MT2 reply) would be lettered as nothing, or a stray mark, over erased text: a failure
+        if t is not None and (not t.strip() or (b.get("cjk_removed") and not re.search(r"\w", t))):
             del b["text"]
             b["skip"] = "translation failed: no English was left"
             print(f"{stem}: no English left for {b['files']}", flush=True)
-    said = " ".join(b["text"] for b in blocks if "text" in b)
+    said = " ".join(b["text"] for b in blocks if "text" in b and not b.get("passthrough"))  # (as used_names)
     found = {k: v for k, v in found.items() if says(said, v)}  # (a line fix_cjk rewrote may have lost its name)
     name = (os.environ.get("MODEL", "deepseek-flash") + (" thinking" if os.environ.get("DS_THINK") else "")
             if BACKEND["name"] == "deepseek" else "Hy-MT2-7B")

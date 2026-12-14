@@ -2876,9 +2876,27 @@ fixed:
   and with the series glossary it would have been learned. Now the page's names are checked again against the
   final English.
 
+**The code review of these fixes** (before merging) found more in the same code; each was checked and fixed:
+- **A stray mark could still be lettered.** The source-character class (`translate.CJK`) left out CJK punctuation,
+  so "魔法！" was stripped to "！", which isn't empty. A line `fix_cjk` stripped is now a failure when no word is
+  left in it.
+- **Characters missed.** The class now also takes Hangul jamo ("ㅋㅋㅋ"), CJK punctuation (「」。〜), and half-width
+  kana and Hangul, none of which the comic fonts have glyphs for.
+- **Spellings within the page.** The line asked again was given only the chapter's names, not the ones this page's
+  reply had just listed, so it could spell a name another way. It now gets both, and the names it lists itself are
+  kept instead of thrown away.
+- **English put back unchanged** (erased English text) no longer counts when checking whether a name is still on
+  the page, as in `used_names`.
+- **Resume:** the second reading counts only for DeepSeek jobs (Hy-MT2's requests never had it), and a damaged
+  `translation.json` makes the chapter translate again instead of crashing.
+- **Left as it is, for the owner to decide:** with Hy-MT2 (offline, a fixed seed), a balloon that always comes out
+  empty now fails its page on every run, where before the page kept one blank balloon that Edit text could fill.
+  Keeping that balloon's original text and lettering the rest would need a change in `letter.py`.
+
 **Tests:**
-- `tests/translate_guards_test.py`, 6 checks: the four for these bugs fail on the code before.
-- `tests/series_names_test.py`: a resume where only the second reading holds the added name.
+- `tests/translate_guards_test.py`, 11 checks: the nine for these bugs fail on the code before.
+- `tests/series_names_test.py`: resumes where only the second reading holds the added name (DeepSeek: translated
+  again; Hy-MT2: not), and one with a damaged `translation.json`.
 
 **Its two improvement candidates** wait for a decision and for credit:
 - **Review new names with the lines they came from:** 48 of the carried names' occurrences in three runs repeated
