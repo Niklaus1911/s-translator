@@ -11,6 +11,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 NOTO = ROOT / "models" / "fonts_noto"  # fetched by setup.sh (models.json, group "fonts")
+SHAPED = ("arabic", "hebrew", "indic", "tibetan")  # scripts set only with Pillow's raqm layout (right to left, shaping)
+_RAQM = {}
+
+
+def raqm():
+    """Whether Pillow lays text out with raqm. Pillow's wheel has raqm and HarfBuzz, but loads FriBiDi from the
+    system (libfribidi.so.0, the distro's fribidi package) when it is there: without it, the scripts in SHAPED can't
+    be lettered (the others can)."""
+    if "ok" not in _RAQM:
+        try:
+            from PIL import features
+            _RAQM["ok"] = bool(features.check("raqm"))
+        except Exception:
+            _RAQM["ok"] = False
+    return _RAQM["ok"]
 SHANTELL = ROOT / "fonts" / "ShantellSans-Variable.ttf"
 
 
@@ -20,13 +35,13 @@ class Lang:
     English's own); rtl: written right to left; spaced: words separated by spaces (else lines break between
     characters, or Tibetan's syllables); cased: upper case exists (balloons are lettered in capitals); hyphen: a
     pyphen dictionary, or None; leading: line height / size; cap: a character of the script's full height, to
-    measure it; width: a Noto font's width axis, for a script of long words (100: normal); sample: a line of the
-    language (the tests letter it)."""
+    measure it; width: a Noto font's width axis, for a script of long words (100: normal); offline: Hy-MT2 writes
+    it in the script the letterer sets (False: DeepSeek only); sample: a line of the language (the tests letter it)."""
     def __init__(self, code, name, native, script, font, rtl=False, spaced=True, hyphen=None, leading=1.12,
-                 cap="H", width=None, sample=""):
+                 cap="H", width=None, offline=True, sample=""):
         self.code, self.name, self.native, self.script, self.font = code, name, native, script, font
         self.rtl, self.spaced, self.hyphen, self.width = rtl, spaced, hyphen, width
-        self.leading, self.cap, self.sample = leading, cap, sample
+        self.leading, self.cap, self.sample, self.offline = leading, cap, sample, offline
         self.cased = script in ("latin", "cyrillic")
 
     def upper(self, text):
@@ -38,6 +53,18 @@ class Lang:
 
     def fonts_present(self):
         return self.font is None or Path(self.font).exists()
+
+    def problem(self, offline=False):
+        """Why this language can't be lettered on this system (offline: or translated by Hy-MT2), or None."""
+        if offline and not self.offline:
+            return (f"Hy-MT2 (offline) doesn't write {self.name} in the {self.script.capitalize()} alphabet the "
+                    "letterer sets: choose DeepSeek for it")
+        if not self.fonts_present():
+            return f"the font for {self.name} isn't installed: ./setup.sh --models=fonts"
+        if self.script in SHAPED and not raqm():
+            return (f"lettering {self.name} needs FriBiDi, a system library (libfribidi.so.0: the fribidi package), "
+                    "which this system lacks")
+        return None
 
 
 def _l(*a, **k):
@@ -63,8 +90,11 @@ LANGS = {x.code: x for x in (
     _l("tl", "Filipino", "Filipino", sample="Sandali, saan ka pupunta? Salamat po!", **_LATIN),
     _l("ru", "Russian", "Русский", hyphen="ru_RU", sample="Подожди, куда ты идёшь? Съешь же ещё!", **_CYR),
     _l("uk", "Ukrainian", "Українська", hyphen="uk_UA", sample="Зачекай, куди ти йдеш? Їжак, ґанок, є!", **_CYR),
-    _l("kk", "Kazakh", "Қазақ тілі", sample="Тоқта, қайда барасың? Әке, ұл, қыз!", **_CYR),
-    _l("mn", "Mongolian", "Монгол", hyphen="mn_MN", sample="Хүлээ, чи хаашаа явж байна? Өдөр!", **_CYR),
+    # (DeepSeek only: Hy-MT2 wrote Kazakh mostly in the Arabic script, Mongolian in its traditional one, even when
+    # asked for Cyrillic: FINDINGS, "Other languages than English")
+    _l("kk", "Kazakh", "Қазақ тілі", offline=False, sample="Тоқта, қайда барасың? Әке, ұл, қыз!", **_CYR),
+    _l("mn", "Mongolian", "Монгол", hyphen="mn_MN", offline=False, sample="Хүлээ, чи хаашаа явж байна? Өдөр!",
+       **_CYR),
     _l("zh", "Chinese", "简体中文", "cjk", str(NOTO / "NotoSansSC.ttf"), spaced=False, leading=1.18, cap="国",
        sample="等等，你要去哪里？「我马上回来！」"),
     _l("zh-Hant", "Traditional Chinese", "繁體中文", "cjk", str(NOTO / "NotoSansTC.ttf"), spaced=False, leading=1.18,

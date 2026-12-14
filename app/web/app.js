@@ -305,7 +305,7 @@ function build() {
     h("p", {class: "muted", text: "CBZ or ZIP files, or page images: images added together are one chapter."}),
     button("btn filled big", "plus", "Add chapters", openAdd),
     h("div", {class: "steps"}, ["Add one chapter or many", "Pick Fast or Quality in the settings",
-      "Translate: read each one here, or download its name.en.cbz"].map((t, i) =>
+      "Translate: read each one here, or download its name.en.cbz (.fr.cbz, …)"].map((t, i) =>
       h("div", null, h("b", {text: String(i + 1)}), h("span", {text: t})))));
   ui.settings = buildSettings();
   ui.side = h("aside", {class: "side"}, ui.settings.el);
@@ -449,6 +449,11 @@ function actions(id, cls) {
   a.el = h("div", {class: cls}, a.read, a.resume, a.stop, a.log, a.names, a.download);
   a.update = c => {
     const st = c.state, done = st === "done" || st === "exists";
+    const dl = `Download the ${c.into || "English"} CBZ`;
+    if (a.download.title !== dl) {
+      a.download.title = dl;
+      a.download.setAttribute("aria-label", dl);
+    }
     show(a.read, done && c.there);
     show(a.download, done && c.there);
     show(a.names, done && c.learned > 0);
@@ -613,7 +618,7 @@ function buildSettings() {
     if (st.langsKey !== langsKey) {
       st.langsKey = langsKey;
       target.replaceChildren(...langs.map(([value, text, ok]) =>
-        h("option", {value, text: ok ? text : `${text} (font missing)`, disabled: !ok})));
+        h("option", {value, text: ok ? text : `${text} (not set up on the PC)`, disabled: !ok})));
     }
     if (document.activeElement !== target) target.value = o.target || "en";
     const into = (o.target || "en") !== "en";

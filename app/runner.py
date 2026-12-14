@@ -148,6 +148,8 @@ def settings(root, cbz):
                 raise ValueError(f"{f.name} is not valid JSON ({e})")
     if s["to"] not in languages.LANGS:  # (it goes into a file name and a command)
         raise ValueError(f'"to": {s["to"]!r} is not a language offered (languages.py)')
+    if s["translator"] == "hymt" and not languages.LANGS[s["to"]].offline:
+        raise ValueError(languages.LANGS[s["to"]].problem(offline=True))
     return s
 
 
@@ -217,10 +219,10 @@ def run_job(root, cbz):
     attempts = (int(att_f.read_text() or 0) if att_f.exists() else 0) + 1
     write_whole(att_f, str(attempts))
     out_f = work / "output_name"  # chosen once, so a resumed job writes the same file
-    if out_f.exists():
+    end = languages.suffix(s["to"]) + ".cbz"
+    if out_f.exists() and out_f.read_text().endswith(end):  # (another "to" since: the job starts over, named anew)
         out = root / "outbox" / out_f.read_text()
     else:
-        end = languages.suffix(s["to"]) + ".cbz"
         out, k = root / "outbox" / f"{cbz.stem}{end}", 2
         while out.exists():  # an earlier job's output of the same name stays
             out, k = root / "outbox" / f"{cbz.stem} ({k}){end}", k + 1

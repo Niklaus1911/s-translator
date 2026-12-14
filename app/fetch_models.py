@@ -269,7 +269,7 @@ def listing():
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog="groups: " + "; ".join(f"{k}: {v}" for k, v in GROUPS.items()))
-    ap.add_argument("groups", nargs="*", help="base, quality, offline, osor, bench or all (default: base quality offline)")
+    ap.add_argument("groups", nargs="*", help="base, quality, offline, fonts, osor, bench or all (default: base quality offline fonts)")
     ap.add_argument("--check", action="store_true", help="only check, download nothing")
     ap.add_argument("--verify", action="store_true", help="also re-hash the files that are there")
     ap.add_argument("--list", action="store_true", help="what each folder is for, its size, source and licence")

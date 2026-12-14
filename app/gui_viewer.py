@@ -113,10 +113,13 @@ class Editor(QtWidgets.QFrame):
         for w in (self.go, self.undo, self.prev_b, self.next_b):
             w.setVisible(b is not None)
         self.note.setVisible(False)
-        if b is None:
-            return
         ch = self.viewer.ch  # (the language its chapter is translated into names the fields)
         lang = into(ch.opts) if ch is not None else "English"
+        self.hint.setText(f"Click a balloon on the page to change its {lang}; change as many as you like, then "
+                          f"Letter again letters them all. Your {lang} is kept as a fix: resuming and Translate "
+                          "again keep it.")
+        if b is None:
+            return
         for blk in b["blocks"]:
             box = QtWidgets.QFrame()
             box.setObjectName("src")

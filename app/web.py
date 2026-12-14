@@ -354,8 +354,8 @@ class Library:
         lg = languages.LANGS.get(o.get("target") or "en")
         if lg is None:
             return None, "That language isn't offered."
-        if not lg.fonts_present():
-            return None, f"The font for {lg.name} isn't installed on the PC: ./setup.sh --models=fonts."
+        if lg.code != "en" and (why := lg.problem(o["offline"])):
+            return None, f"On the PC, {why}."
         return o, None
 
     def out_dir_for(self, folder, paths):
@@ -1013,8 +1013,8 @@ class Library:
         _, wrong = self.chapter_opts()
         return {"chapters": rows, "options": o, "wrong": wrong, "key": self.has_key(), "provider": self.key[2],
                 "glossaries": self.glossaries(), "browse": bool(self.roots), "active": self.active,
-                "languages": [[c, x.native if x.native == x.name else f"{x.native} · {x.name}", x.fonts_present()]
-                              for c, x in languages.LANGS.items()],
+                "languages": [[c, x.native if x.native == x.name else f"{x.native} · {x.name}",
+                               c == "en" or x.problem() is None] for c, x in languages.LANGS.items()],
                 "current": self.current.id if self.current is not None else None, "notice": self.notice,
                 "waiting": n[QUEUED], "finished": n[DONE] + n[EXISTS] + n[REFUSED],
                 "summary": " · ".join(f"{k} {w}" for k, w in (

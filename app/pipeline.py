@@ -889,8 +889,8 @@ def main(argv):
         target = languages.lang(a.to)
     except ValueError as e:
         ap.error(str(e))
-    if not target.fonts_present():  # (before any GPU work: the letterer would fail every page)
-        print(f"FAILED: the font for {target.name} is not installed: ./setup.sh --models=fonts", file=sys.stderr)
+    if (why := target.problem(a.translator == "hymt")):  # (before any GPU work: the letterer would fail every page)
+        print(f"FAILED: {why}", file=sys.stderr)
         sys.exit(2)
     names_unused = bool(a.names) and target.code != "en"  # (its names are English: not for another language yet,
     if names_unused:                                       # nor learned into)

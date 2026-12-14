@@ -180,10 +180,11 @@ file is the rules and the working habits that aren't obvious from the code.
   non-commercial licences).
 - Other languages than English (2026-12-14; FINDINGS, "Other languages than English"): `languages.py` (standard
   library only) lists the 35 targets (`LANGS`, `Lang`: name, script, font, right to left, spaced, pyphen dictionary,
-  leading, a capital to measure, a Noto width for long words (Tamil), a sample line). Every one is written by both
-  DeepSeek and Hy-MT2; Thai, Khmer,
-  Burmese (unspaced: no word splitter) and traditional Mongolian script are not offered. English must stay byte for
-  byte what it was (its prompts, lettering, `.en.cbz` and job names): `ds_system()` is `DS_SYSTEM` for English and
+  leading, a capital to measure, a Noto width for long words (Tamil), a sample line). DeepSeek writes every one,
+  Hy-MT2 all but Kazakh and Mongolian (`Lang.offline`: it wrote them in the Arabic and the traditional script, even
+  when asked for Cyrillic; refused offline). Thai, Khmer, Burmese (unspaced: no word splitter) and traditional
+  Mongolian script are not offered. English must stay byte for byte what it was (its prompts, lettering, `.en.cbz`
+  and job names): `ds_system()` is `DS_SYSTEM` for English and
   `DS_OTHER` for the others; the letterer's English fonts and rules are untouched. `translate.TARGET["code"]` is the
   job's target (the entry's `lang`); `leak_re` is what `fix_cjk` asks again for (Japanese may keep kana and Han,
   Chinese Han, Korean Hangul); `says` finds a name in an unspaced language inside a word, and an inflected one by its
@@ -196,7 +197,12 @@ file is the rules and the working habits that aren't obvious from the code.
   the one after) and Tibetan after its syllable marks. The names glossary is English only: for another language
   `pipeline.py` leaves it out (a `say` line) and learns nothing; English text on the page (skipped as English) stays
   English. A missing font: `pipeline.py` prints FAILED and exits 2 before any GPU work, and both apps refuse the
-  setting. Outputs are `<name>.CODE.cbz`; `languages.output_code` takes such an input for an earlier output (the
+  setting. Arabic, Hebrew, the Indic scripts and Tibetan (`languages.SHAPED`) need Pillow's raqm layout, and the
+  venv's Pillow loads FriBiDi from the system (`libfribidi.so.0`): the one distro library this needs, flagged to the
+  owner (2026-12-14). Without it `languages.raqm()` is False, `Lang.problem()` refuses those 12 (the pipeline exits 2,
+  the apps say why), the other 23 letter without raqm's options, and `setup.sh --check` prints a note. The shortening
+  step never takes a shorter line that copied in source characters (it did, into Polish). Outputs are
+  `<name>.CODE.cbz`; `languages.output_code` takes such an input for an earlier output (the
   command skips it), except for the languages the app reads from (`READ_FROM`: a raw is often named `ch.ko.cbz`).
   The runner takes `"to"`. Test: `tests/languages_test.py` (no GPU, no network, ~2 s: all 35 lettered on a test page, the prompts per
   target, the leaks, names, job and file names).

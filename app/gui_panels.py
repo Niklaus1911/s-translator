@@ -424,7 +424,8 @@ class Options(QtWidgets.QWidget):
         self.provider_b.setVisible(self.deepseek.isChecked())
         self.offline_hint.setVisible(self.offline.isChecked())
         lg = languages.LANGS[self.target.currentData() or "en"]
-        note = ([] if lg.fonts_present() else ["Its font isn't installed: ./setup.sh --models=fonts"]) + (
+        why = lg.problem(self.offline.isChecked()) if lg.code != "en" else None
+        note = ([why[0].upper() + why[1:] + "."] if why else []) + (
             ["The names glossary is used only for English."] if lg.code != "en" and self.names.text().strip() else [])
         self.target_note.setText(" ".join(note))
         self.target_note.setVisible(bool(note))
@@ -487,8 +488,8 @@ class Options(QtWidgets.QWidget):
         o = self.raw()
         o["think"] = o["think"] and not o["offline"]
         o["flux_steps"] = o["flux_steps"] if o["mode"] == "quality" else 4
-        if not languages.LANGS[o["target"]].fonts_present():
-            return None, f"The font for {languages.LANGS[o['target']].name} isn't installed: ./setup.sh --models=fonts."
+        if o["target"] != "en" and (why := languages.LANGS[o["target"]].problem(o["offline"])):
+            return None, why[0].upper() + why[1:] + "."
         if o["names"]:
             bad = glossary_problem(o["names"])
             if bad:
@@ -504,7 +505,8 @@ class Options(QtWidgets.QWidget):
 class Empty(QtWidgets.QWidget):
     """The list before anything is in it: a drop area saying what can be dropped, the same buttons as the toolbar
     (Add files filled), and the three steps from a chapter to its English CBZ."""
-    STEPS = ("Add one chapter or many", "Pick Fast or Quality on the left", "Translate: each becomes name.en.cbz")
+    STEPS = ("Add one chapter or many", "Pick Fast or Quality on the left",
+             "Translate: each becomes name.en.cbz (.fr.cbz, …)")
 
     def __init__(self, add_files, add_folder):
         super().__init__()

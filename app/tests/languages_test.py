@@ -1,7 +1,8 @@
 """Other languages than English (languages.py): every language offered is lettered on a synthetic page in its own
 font, direction and line breaking, with no character left out and nothing put back as the source; English is
 lettered as before. Also: what the translators are asked, file names and job folders per language. No GPU, no
-network (DeepSeek and Hy-MT2 are stand-ins). Needs the fonts (./setup.sh --models=fonts). Run from app/:
+network (DeepSeek and Hy-MT2 are stand-ins). A language whose font isn't installed (./setup.sh --models=fonts), or
+that needs FriBiDi on a system without it, is skipped from the lettering, and the test says so. Run from app/:
   .venv/bin/python -I tests/languages_test.py [SHEET.png]   (with SHEET.png: every language's balloon, to look at)
 """
 import contextlib
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import cli  # noqa: E402
 import group  # noqa: E402
+import pipeline  # noqa: E402
 import languages  # noqa: E402
 import letter  # noqa: E402
 import translate  # noqa: E402
@@ -62,8 +64,9 @@ def lettering(tmp):
     erased = page(tmp, "p1")
     tiles = []
     for code, lg in languages.LANGS.items():
-        if not lg.fonts_present():
-            expect(f"{code}: its font is installed (./setup.sh --models=fonts)", False)
+        if (why := lg.problem()):
+            print(f"  skip {code}: {why}")
+            skipped.append(code)
             continue
         script = {"lang": code, "skipped": [], "blocks": [{"files": ["00.png"], "src": "字" * 12, "text": lg.sample}]}
         said = io.StringIO()
@@ -77,23 +80,152 @@ def lettering(tmp):
         if not ok:
             print("     ", said.getvalue().strip()[-300:], [e["kind"] for e in layout])
         tiles.append((code, out[BOX[1] - 30:BOX[3] + 30, BOX[0] - 30:BOX[2] + 30]))
-    lg = languages.lang("ja")
-    letter.set_lang("ja")
+    # (the rules alone, not the fonts: set without set_lang, which would refuse a language this system can't letter)
+    lg = letter.LANG = languages.lang("ja")
     u = letter.units("「待って」と言った。OK、行こう！")
     expect("Japanese breaks between characters; closing marks and small kana stay with the one before, opening marks "
            "with the one after, a Latin word whole",
            [x[0] for x in u][:3] == ["「待っ", "て」", "と"] and ("OK、", "n", "c") in u
            and u[-1][0] == "う！" and lg.spaced is False)
-    letter.set_lang("bo")
+    letter.LANG = languages.lang("bo")
     expect("Tibetan breaks between syllables", [x[0] for x in letter.units("བོད་ཡིག་ ཡིན།")] == ["བོད་", "ཡིག་", "ཡིན།"])
-    letter.set_lang("tr")
+    letter.LANG = languages.lang("tr")
     expect("Turkish capitals keep the dotted İ", letter.parse_words("istanbul ılık")[0][0] == "İSTANBUL"
            and letter.parse_words("istanbul ılık")[1][0] == "ILIK")
-    letter.set_lang("ar")
+    letter.LANG = languages.lang("ar")
     expect("right to left: no emphasis style (one run per line)",
            all(s == "n" for _, s in letter.parse_words("*مرحبا* يا")))
     letter.set_lang("en")
     return tiles
+
+
+skipped = []
+
+
+def without_raqm():
+    """A system without FriBiDi (Pillow then has no raqm): the scripts that need shaping are refused, with why;
+    the others are lettered without raqm's options."""
+    keep = dict(languages._RAQM)
+    languages._RAQM["ok"] = False
+    try:
+        expect("without FriBiDi: Arabic, Hebrew, Hindi and Tibetan can't be lettered, and the reason says FriBiDi",
+               all("FriBiDi" in (languages.lang(c).problem() or "") for c in ("ar", "he", "hi", "bo")))
+        letter.set_lang("fr")
+        expect("...French, Russian and Japanese can, without raqm's options",
+               all(languages.lang(c).problem() is None for c in ("fr", "ru", "ja")) and letter.kw() == {})
+        try:
+            letter.set_lang("ar")
+            refused = False
+        except ValueError:
+            refused = True
+        expect("...and the letterer refuses Arabic rather than set it unshaped", refused)
+    finally:
+        languages._RAQM.clear()
+        languages._RAQM.update(keep)
+        letter.set_lang("en")
+
+
+def shortening(tmp):
+    """The shortening step never takes a shorter line that copied in source characters the longer one hadn't (the
+    font can't draw them: they would be dropped from the balloon)."""
+    translate.CROPS = tmp / "crops"
+    d = tmp / "crops" / "s"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "boxes.json").write_text(json.dumps([{"file": "0.png", "box": [0, 0, 100, 50]}]))
+    lay = [{"box": [0, 0, 100, 50], "tight": True, "size": 20, "page_size": 40}]
+    answers = []
+    translate.ds_chat = lambda *a, **k: {"text": answers.pop(0)}
+    for code, longer, bad, good in (("pl", "Naprawdę tu przyszli i wywiesili listy gończe.",
+                                     "Listy gończe z 이삼삼고곡!", "Wywiesili listy gończe."),
+                                    ("en", "They really put up wanted posters all the way out here.",
+                                     "Wanted posters of 이삼!", "Wanted posters, even here.")):
+        translate.TARGET["code"] = code
+        entry = {"translator": "deepseek-flash", "blocks": [{"files": ["0.png"], "src": "이걸 진짜 이삼삼고곡 붙여왔구나.",
+                                                             "text": longer}]}
+        answers[:] = [bad]
+        with contextlib.redirect_stdout(io.StringIO()):
+            n_bad = translate.shorten_page("s", entry, lay)
+        kept = entry["blocks"][0]["text"] == longer
+        answers[:] = [good]
+        with contextlib.redirect_stdout(io.StringIO()):
+            n_good = translate.shorten_page("s", entry, lay)
+        expect(f"{code}: a shorter line with source characters is not taken; one without is",
+               n_bad == 0 and kept and n_good == 1 and entry["blocks"][0]["text"] == good)
+    translate.TARGET["code"] = "en"
+
+
+def exit_of(fn, *args):
+    try:
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            fn(*args)
+    except SystemExit as e:
+        return e.code
+    return None
+
+
+class Reached(Exception):
+    """The pipeline got past the options check (it would now load the models)."""
+
+
+def resuming(tmp):
+    """A job holds one language: resumed only into the language it was made for (else exit 3, as for the eraser);
+    a job from before --to is English. A language that can't be lettered here stops the pipeline before any GPU
+    work (exit 2)."""
+    from PIL import Image
+    clock = pipeline.Clock
+
+    def stop():
+        raise Reached
+    pipeline.Clock = stop
+    pages = tmp / "ch"
+    pages.mkdir()
+    Image.new("RGB", (64, 64), "white").save(pages / "001.png")
+    sha = pipeline.sha256_of([str(pages)])
+
+    def job(name, options):
+        j = tmp / name
+        (j / "progress").mkdir(parents=True)
+        (j / ".pipeline-job").touch()
+        base = {"art": "lama", "flux_steps": None, "translator": "deepseek", "think": False, "about": "",
+                "format": "same", "private": False, "names": None, "script": None}
+        page = {"stem": "001", "name": "001.png", "ext": ".png", "file": "001.png"}
+        (j / "job.json").write_text(json.dumps({"sha256": sha, "options": base | options, "revs": pipeline.STEP_REVS,
+                                                "pages": [page]}))
+        return ["--job", str(j), "--resume", str(pages)]
+
+    def run(*a):
+        try:
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                pipeline.main(list(a))
+        except SystemExit as e:
+            return e.code
+        except Reached:
+            return "reached"
+        finally:
+            translate.TARGET["code"] = "en"
+    try:
+        old = job("old", {})
+        expect("a job from before --to resumes as English", run(*old) == "reached")
+        expect("...and isn't resumed into French (exit 3)", run(*old, "--to", "fr") == 3)
+        fr = job("fr", {"target": "fr"})
+        expect("a French job resumes into French", run(*fr, "--to", "fr") == "reached")
+        expect("...and isn't resumed into English (exit 3)", run(*fr) == 3)
+        expect("Kazakh and Mongolian are DeepSeek's only: Hy-MT2 is refused by the pipeline (exit 2) and the command",
+               run(str(pages), "--job", str(tmp / "kk"), "--to", "kk", "--translator", "hymt") == 2
+               and run(str(pages), "--job", str(tmp / "mn"), "--to", "mn", "--translator", "hymt") == 2
+               and "DeepSeek" in languages.lang("kk").problem(offline=True) and languages.lang("kk").problem() is None
+               and exit_of(cli.parse, ["--offline", "--to", "kk", "ch.cbz"]) == 2
+               and cli.parse(["--to", "kk", "ch.cbz"]).to == "kk")
+        keep = dict(languages._RAQM)
+        languages._RAQM["ok"] = False
+        try:
+            expect("a language that can't be lettered here stops the pipeline before any GPU work (exit 2)",
+                   run(str(pages), "--job", str(tmp / "ar"), "--to", "ar") == 2)
+        finally:
+            languages._RAQM.clear()
+            languages._RAQM.update(keep)
+    finally:
+        pipeline.Clock = clock
 
 
 def asking():
@@ -145,15 +277,21 @@ def naming():
            and cli.job_mode("quality", 3, "zh-Hant") == "quality3-zh-Hant")
     expect("NAME.CODE.cbz looks like one of our translations, but not in a language the app reads (a raw ch.ko.cbz)",
            languages.output_code("A.EN.cbz") == "en" and languages.output_code("a.fr.cbz") == "fr"
-           and not any(map(languages.is_output, ("chapter.cbz", "ch.ja.cbz", "ch.ko.cbz", "ch.zh.cbz", "ch.zh-hant.cbz"))))
+           and not any(map(languages.is_output,
+                           ("chapter.cbz", "ch.ja.cbz", "ch.ko.cbz", "ch.zh.cbz", "ch.zh-hant.cbz"))))
 
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tiles = lettering(Path(tmp))
+    without_raqm()
     asking()
     leaks()
     naming()
+    with tempfile.TemporaryDirectory() as tmp:
+        shortening(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        resuming(Path(tmp))
     if len(sys.argv) > 1 and tiles:
         w, h = tiles[0][1].shape[1], tiles[0][1].shape[0]
         cols = 5
@@ -162,6 +300,8 @@ def main():
             sheet.paste(Image.fromarray(t), ((i % cols) * w, (i // cols) * h))
         sheet.save(sys.argv[1])
         print("sheet:", sys.argv[1], [c for c, _ in tiles])
+    if skipped:
+        print(f"lettering skipped for {len(skipped)} languages that can't be lettered on this system: {skipped}")
     print("languages test:", "FAILED: " + "; ".join(fails) if fails else "all passed")
     return 1 if fails else 0
 

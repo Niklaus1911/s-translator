@@ -129,6 +129,12 @@ if [ -x "$PY" ] && v=$("$PY" -I -c 'import sys; print(sys.version.split()[0])' 2
     bad "PyTorch doesn't see the GPU"
   fi
   if "$PY" -I -c 'import PyQt6.QtWidgets' 2>/dev/null; then ok "PyQt6 (the desktop app)"; else bad "PyQt6 in the venv"; fi
+  # (Pillow's wheel loads FriBiDi from the system: without it, only the scripts that need no shaping can be lettered)
+  if "$PY" -I -c 'from PIL import features; assert features.check("raqm")' 2>/dev/null; then
+    ok "FriBiDi (lettering Arabic, Hebrew, the Indian scripts and Tibetan)"
+  else
+    echo "  note     no FriBiDi (libfribidi.so.0, the fribidi package): Arabic, Persian, Urdu, Uyghur, Hebrew, the Indian scripts and Tibetan can't be lettered; English and the others can"
+  fi
   for p in "${OCR_PACKAGES[@]}"; do
     d=${p%%:*} n=${p#*:}
     if [ -d "$APP/$d" ] && "$PY" -I -c "import importlib.metadata as m; m.version('$n')" 2>/dev/null; then

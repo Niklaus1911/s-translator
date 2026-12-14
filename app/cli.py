@@ -106,6 +106,8 @@ def parse(argv):
         ap.error("use -o or --out-dir, not both")
     if args.think and args.offline:
         ap.error("--think is DeepSeek's thinking mode; it doesn't apply to --offline")
+    if args.offline and not languages.LANGS[args.to].offline:
+        ap.error(languages.LANGS[args.to].problem(offline=True))
     if args.flux_steps != 4 and not args.quality:
         ap.error("--flux-steps is quality mode's setting; use it with -q")
     return args
@@ -128,8 +130,8 @@ def scan(inputs, force, private=False):
                 out.append((p.name, [p], p.name, p.parent))
         elif p.suffix.lower() in (".cbz", ".zip"):
             if (code := languages.output_code(p.name)) and not force:
-                skipped.append(f"skipped {x if private else p.name}: it looks like a translation (*.{code}.cbz; --force "
-                               "translates it anyway)")
+                skipped.append(f"skipped {x if private else p.name}: it looks like a translation (*.{code}.cbz; "
+                               "--force translates it anyway)")
                 continue
             if not zipfile.is_zipfile(p):
                 problems.append(f"{x}: not a readable CBZ/ZIP")

@@ -3315,7 +3315,8 @@ Scripts and data, git-ignored: `app/out/offline/` (the runs' scripts and logs, `
 Hy-MT2, and offer it in the apps. This reverses the settled "Target language: always English".
 
 **Which languages.** Hy-MT2-7B's model card lists 38: 33 languages, plus Tibetan, Kazakh, Mongolian, Uyghur and
-Cantonese. DeepSeek writes all of them. Offered: English and 34 others (`languages.py`, `--to CODE`).
+Cantonese. DeepSeek writes all of them. Offered: English and 34 others (`languages.py`, `--to CODE`), 32 of them
+with either translator and Kazakh and Mongolian with DeepSeek only (below).
 - **Not offered:** Thai, Khmer and Burmese. They have no spaces between words, so a line can only break inside a
   word without a word splitter, and there isn't one. Nor Mongolian in its traditional (vertical) script: `mn` is
   Cyrillic.
@@ -3426,18 +3427,64 @@ Cantonese. DeepSeek writes all of them. Offered: English and 34 others (`languag
   It comes out Poivre (French), フッチュ (Japanese) and Хучу (Russian), where the editions say Pepper. In English,
   `--names` fixes that; for the other languages there is no glossary yet.
 
+**Hy-MT2 into every language** (`eval_bench.py` with `TO=CODE`, 1 chapter × 2 pages of each source edition, 22
+lines per language), checked for the script each language came back in and for every glyph against its font:
+- **32 languages** came back in their own script, with every glyph in their font and no empty line. Chinese is
+  Simplified (22 characters with a Simplified-only form, none Traditional); Traditional Chinese and Cantonese are
+  Traditional (21 and 11, none Simplified).
+- **Kazakh:** mostly in the Arabic script (465 letters to 312 Cyrillic), as Kazakh is written in China. Shantell Sans
+  has no Arabic, so those letters would be dropped.
+- **Mongolian:** in the traditional vertical script (892 letters to 32 Cyrillic), plus a few Kannada letters.
+- **Naming the script doesn't fix it.** "Kazakh (Cyrillic script)" and "Kazakh in the Cyrillic alphabet" still came
+  back 40% and 35% Arabic; "Mongolian (Cyrillic script)" and "Khalkha Mongolian in Cyrillic" 63% and 37%
+  traditional.
+- **So Kazakh and Mongolian are DeepSeek's only,** which wrote them in Cyrillic with every glyph drawn. Offline they
+  are refused, with the reason, by the command, the pipeline, the runner and both apps (`Lang.offline`).
+- **Tibetan:** a few stray Kannada letters (dropped; the letterer never draws a missing glyph) and full-width marks
+  (drawn as their plain forms).
+- **Through the pipeline** (the 4 Korean pages into French and into Arabic, Hy-MT2 on its own server as in
+  production): 25 s each, nothing failed, the shortening step ran, nothing put back as the source.
+
+**A system library: FriBiDi.** The venv's Pillow wheel has raqm and HarfBuzz, but loads FriBiDi from the system
+(`/usr/lib/libfribidi.so.0`, the distro's `fribidi` package). Without it Pillow has no raqm.
+- **Tested with FriBiDi hidden** (a private mount namespace):
+  - Arabic, Persian, Urdu, Uyghur, Hebrew, the 6 Indian languages and Tibetan are refused, with the reason
+    (`Lang.problem`): the pipeline exits 2 before any GPU work, and the apps say why.
+  - The other 23 letter without raqm's options, and `languages_test` passes, skipping those 12 and saying so.
+- **The one distro library this needs;** most desktop distros have it. `./setup.sh --check` says whether it is
+  there.
+
+**Checks of the outputs:**
+- **Every glyph** of every page's text (all 30 DeepSeek page runs, after capitals) was checked against its font.
+  - One Polish line held Hangul: the shortening step's shorter line had copied the source word in (`…LISTY GOŃCZE
+    Z 이삼삼고곡!`). The letterer dropped the word, so the balloon read "wanted posters from!".
+  - The shortening step now never takes a shorter line with source characters the longer one hadn't. This holds
+    for English too, which had the same gap.
+- **The fonts:** all twelve Noto fonts carry Latin letters, digits and the usual punctuation, so a Latin word or a
+  number in an Arabic, Hebrew, Indian or Tibetan balloon is drawn.
+- **English asks what it asked before:** the three OCR'd Pepper&Carrot jobs through `translate_page` (with the
+  source-character retry) and `shorten_page`, both backends stubbed. That is 611 requests, and the prompts and
+  scripts are identical to the code before this change.
+- **Edit text** (`reletter.py`) in an Arabic and a Japanese job: the fix is lettered in the job's font and
+  direction, into the page and the CBZ.
+- **The fonts download** into an empty folder (13 files, 56 MB, 7 s), checksums verified.
+
 **Not done:**
 - The names glossary for other languages. It is English, so it needs a glossary per language.
 - English text on the page (skipped as English) stays English.
 - Thai, Khmer and Burmese.
 
-**Tests:** `tests/languages_test.py`, no GPU and no network, about 2 s:
+**Tests:** `tests/languages_test.py`, no GPU and no network, about 3 s:
 - all 35 languages lettered on a test page, in their fonts, with nothing left out;
 - the line-breaking units, Tibetan, Turkish and right to left;
 - the prompts per target, English word for word;
 - the source-character checks per target;
 - names by stem and inside words;
-- job and file names, and which inputs look like earlier outputs.
+- job and file names, and which inputs look like earlier outputs;
+- the shortening guard, in Polish and English;
+- resume: a job only in its own language (exit 3), a job from before `--to` as English, a language that can't be
+  lettered here (exit 2), and Kazakh and Mongolian refused offline;
+- a system without FriBiDi (stubbed).
 
 `tests/web_ui_test.py` picks a language in the web app. The whole suite passes.
 

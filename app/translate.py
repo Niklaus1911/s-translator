@@ -812,6 +812,9 @@ def shorten_page(stem, entry, layout, keep=()):
         except RuntimeError as e:  # keep the longer line rather than lose the run
             print(f"{stem}: shortening failed ({e})")
             continue
+        if leak_re().search(new) and not leak_re().search(old):  # (a source word copied in: the font can't draw it)
+            print(f"{stem}: the shorter line has source characters: {old!r} stays, not {new!r}")
+            continue
         if len(new) < len(old):
             b.setdefault("longer", old)
             b["text"] = new

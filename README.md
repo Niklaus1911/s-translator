@@ -37,7 +37,7 @@
 ## What it does
 
 - **Reads** Japanese, Korean and Chinese, detected balloon by balloon, and **writes** English, or any of
-  [34 other languages](#other-languages), with either translator.
+  [34 other languages](#other-languages) (32 of them offline too).
 - **Erases** the original text (flat fills and gradients where the background allows, inpainting over artwork) and
   **letters** the English in a comic font, sized for the chapter and coloured like the original. Sound effects stay
   as drawn.
@@ -296,7 +296,7 @@ out smeared, so 4 steps stay the default.
 ## Other languages
 
 English is the default. Both translators, DeepSeek and the offline Hy-MT2, also write these 34 (`--to CODE`, or
-"Translate into" in the settings of either app):
+"Translate into" in the settings of either app), except Kazakh and Mongolian, which only DeepSeek writes in Cyrillic:
 
 | Script | Languages |
 |---|---|
@@ -309,7 +309,9 @@ English is the default. Both translators, DeepSeek and the offline Hy-MT2, also 
 
 Latin and Cyrillic are lettered in capitals in Shantell Sans, a hand-lettered font with every accent; the other
 scripts in Noto fonts (`./setup.sh --models=fonts`, 56 MB), right to left where they are written so, with each
-script's own line breaking. Each language is a job of its own: translating a chapter into French doesn't replace its
+script's own line breaking. Arabic, Persian, Urdu, Uyghur, Hebrew, the Indian scripts and Tibetan also need FriBiDi,
+a system library most desktop distros have (the `fribidi` package; `./setup.sh --check` says whether it is there);
+without it they are refused with that reason, and the other languages work. Each language is a job of its own: translating a chapter into French doesn't replace its
 English. A balloon already in Japanese or Korean, translated into that language, is lettered as it was read.
 
 Not yet: the names glossary is English only (it is left out, and says so, for other languages); English text already

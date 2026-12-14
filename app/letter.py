@@ -236,15 +236,15 @@ def set_lang(code):
     font isn't installed."""
     global LANG
     x = languages.lang(code)
-    if not x.fonts_present():
-        raise ValueError(f"the font for {x.name} is not installed: ./setup.sh --models=fonts")
+    if (why := x.problem()):
+        raise ValueError(why)
     LANG = x
 
 
 def kw():
     """The language's text-layout options for Pillow (raqm): right to left, and the language for its shaping.
     None for English, which is laid out as it always was."""
-    if LANG.code == "en":
+    if LANG.code == "en" or not languages.raqm():  # (without raqm: only the scripts that need no shaping, set_lang)
         return {}
     return {"direction": "rtl", "language": LANG.code} if LANG.rtl else {"language": LANG.code}
 
