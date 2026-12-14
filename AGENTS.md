@@ -124,6 +124,17 @@ file is the rules and the working habits that aren't obvious from the code.
   unrelated names. `shorten_page` keeps a line's names (a shorter line that lost one is not taken; a line that is
   nothing but a name is not asked). Hy-MT2 returns no names. Test: `tests/names_test.py` (no GPU, no network, ~1 s;
   FINDINGS, "Names within a chapter").
+- Context within a chapter: a DeepSeek page request carries `earlier_pages`, `translate.earlier` of the chapter's
+  script entries before it: the last `EARLIER_PAGES` (8) pages, at most `EARLIER_LINES` (120) balloons, each
+  balloon's source and English. The translation lane and `translate.py` run on its own build it the same way, from
+  the script, so a resume gets the same context and nothing more is stored: a page whose translation failed, whole
+  or in part, is left out; a page without text is an empty list; a line the shortening step shortened gives its
+  `longer` English. Hy-MT2 gets the previous page's English
+  (`last_english`). It cut the blind judge's errors by a quarter on 11 Japanese Pepper&Carrot episodes; what no
+  page shows (a character's gender) still needs `--about`. A reply whose balloons' object closes before `"names"`
+  is read as it is (`translate.reply_object`); a balloon it lacks is still asked again. Tests:
+  `tests/chapter_context_test.py`, `tests/translation_reply_types_test.py` (no GPU, no network, under a second).
+  Bench: `benchmarks/context_bench.py` with `benchmarks/context_judge.md` (FINDINGS, "Context from earlier pages").
 - Text boxes: `make_crops.merged_boxes` gives the boxes to read (`crop_page`) and, with `union=True`, to erase
   (`erase_page`): Koharu's text boxes, and ogkalu's where no box covers them. With the page's glyph mask, a covered
   ogkalu box of which a part is in no box (`unread_line`: a line of which Koharu boxed one end) is the box, in

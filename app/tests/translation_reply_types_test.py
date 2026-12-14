@@ -50,6 +50,48 @@ with patch.object(translate, "load_env", lambda: None), patch.dict(translate.os.
             assert translate.ds_chat([]) == {} and request.call_count == 2
     check("malformed response envelopes retry instead of crashing", envelope)
 
+    def raw(text):  # a reply whose content is this text as the model wrote it
+        return io.BytesIO(json.dumps({"choices": [{"message": {"content": text}}]}).encode())
+
+    def closed_early():
+        # the slips JSON mode let through in the chapter-context bench (FINDINGS, "Context from earlier pages")
+        for text in ('{"1": "Hi, Carrot.", "2": "Splash"}, "names": {"キャロット": "Carrot"}}',
+                     '{"1": "Hi, Carrot.", "2": "Splash"], "names": {"キャロット": "Carrot"}}',
+                     '{"1": "Hi, Carrot.", "2": "Splash"}  names: {"キャロット": "Carrot"}',
+                     '{"1": "Hi, Carrot.", "2": "Splash"}\n{"names": {"キャロット": "Carrot"}}'):
+            with patch.object(translate.urllib.request, "urlopen", side_effect=[raw(text)]) as request:
+                out, names = translate.ds_translate("p", [{"src": "キャロット、やあ"}, {"src": "パシャッ"}],
+                                                    {"1": 0, "2": 1}, {}, "", [])
+                assert out == {"1": "Hi, Carrot.", "2": "Splash"} and request.call_count == 1, (text, out)
+                assert names == {"キャロット": "Carrot"}, (text, names)
+    check("a reply whose balloons close before \"names\" is read as it is, names too, without asking again",
+          closed_early)
+
+    def closed_too_early():
+        # read, but it lacks balloon 2: ds_translate asks again (a second ds_chat, not a retry inside the first)
+        calls, real = [], translate.ds_chat
+
+        def counted(*a, **k):
+            calls.append(1)
+            return real(*a, **k)
+        with patch.object(translate, "ds_chat", counted), patch.object(
+                translate.urllib.request, "urlopen",
+                side_effect=[raw('{"1": "Hi."}, "names": {}}'), response({"1": "Hi.", "2": "Splash", "names": {}})]):
+            out, _ = translate.ds_translate("p", [{"src": "やあ"}, {"src": "パシャッ"}], {"1": 0, "2": 1}, {}, "", [])
+            assert out == {"1": "Hi.", "2": "Splash"} and len(calls) == 2, (out, calls)
+    check("a reply read after the slip but missing a balloon is asked again by the page", closed_too_early)
+
+    def not_that_slip():
+        for text in ('{"1": "Tap!"", "names": {}}',  # a doubled quote
+                     '{"1": "Hi, Carrot."}, "names": {"キャロット": "Carrot"',  # the names cut off
+                     '{"1": "Wrong"}{"1": "Right", "names": {}}',  # a second answer
+                     '{"1": "Wrong"}, "names": {} and more',  # something after the names
+                     '{"1": "Wrong", "names": {}}, "names": {}}'):  # names twice
+            with patch.object(translate.urllib.request, "urlopen",
+                              side_effect=[raw(text), response({"1": "Right"})]) as request:
+                assert translate.ds_chat([]) == {"1": "Right"} and request.call_count == 2, text
+    check("any other reply that doesn't parse is retried, not read in part", not_that_slip)
+
 with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
     crops = Path(directory)
     (crops / "p").mkdir()
