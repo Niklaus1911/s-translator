@@ -2907,6 +2907,9 @@ fixed:
 - **Send a learned name only to a page that holds it:** 96% of the learned entries sent had no match on their page,
   about 240 prompt tokens a page. A DeepSeek A/B has to show it doesn't hurt.
 
+(Both tried the same day: "Glossary names only on the pages that have them", measured and dropped, and "Review
+names".)
+
 Its script: `app/out/astra_review/audit.py` (git-ignored).
 
 ## A balloon with no English keeps its original text (2026-12-14)
@@ -3015,6 +3018,179 @@ HTTP 403 "No accounts available". It served the same request with another User-A
   made new, readable only by its owner, and ignored by git.
 - **The tests** never set the environment against the file. They now do, with empty and blank values, a mid-run
   change, and an unreadable or non-text `.env`: 30 checks.
+
+## Glossary names only on the pages that have them (2026-12-14)
+
+**Dropped** (the owner, 2026-12-14): the glossary still goes whole into every request. It saved a tenth of the
+prompt and showed no gain in quality, and it would also have filtered the owner's own entries.
+
+**The question** (from the review above): a names glossary went whole into every page's request, and one that
+learns a series' names grows with every chapter. Most of it is about other pages.
+
+**What was tried:** a page gets the glossary's names that are on it, as it already got the names of the chapter's
+earlier pages (`translate.name_list`, with a match `on_page`).
+- **On the page** means in the text of either OCR reading. A glossary name of 3 characters or more also counts with
+  one character read wrong.
+- The earlier pages' names still count only as they are: one wrong character would hand a page a sibling's name
+  (李明华 for 李明军), and those names were never sent whole.
+- This applies to the owner's own entries too: the file doesn't say which entries were learned.
+- Hy-MT2 is unchanged: its `terminology` already took only the names in its text, as they are.
+
+**Would OCR hide a name from its page?** Checked offline first, against the pages' real text.
+- **Japanese,** ep35 as the pipeline read it: the 71 names any bench run listed are on its pages 14 times, and
+  the OCR (both readings) has all 14 as they are.
+- **Korean,** ep31 as the pipeline read it: the 14 names the runs listed are on its pages 5 times, all 5 as they are
+  in the OCR.
+- **Chinese,** the demo pages' crops, with what PaddleOCR-VL 1.6 and Hayai read (`benchmarks/results/pages_*.json`):
+
+  | Han strings in the true text | as they are, in either reading | with one character read wrong |
+  |---|---:|---:|
+  | 2 characters (87) | 94.3% | (not used) |
+  | 3 characters (77) | 87.0% | 100% |
+  | 4 characters (67) | 80.6% | 92.5% |
+
+  Matched exactly only, a 3-character Chinese name would miss 1 page in 8 where it is. Hence the one wrong
+  character.
+- **The price of the one wrong character:** on the episodes' own text, it matched a name that isn't there on 26 of
+  111 pages (8 of 11 episodes; ザター, ゾンビア, コモナの街 against other words). On a page that only sends a name too
+  many, as the whole list did.
+- **Two OCR'd episodes with a glossary:**
+  - ep35 (Japanese) with the 21 names a series run had learned before it;
+  - ep34 (Chinese) with `app/glossaries/pepper_carrot.zh.json`.
+
+  All 23 glossary names on their pages reached the request, and the entries sent went from 383 to 25.
+
+**Measured with DeepSeek,** `deepseek-flash` through another provider (the account at api.deepseek.com was out of
+credit), so these runs are compared only with each other.
+- **Setup:** 3 pairs, made side by side (`context_bench.py run`, `SERIES=glossary`: 11 Japanese episodes in order,
+  111 pages, each episode with the names the ones before it used as its glossary). Arm A: the whole glossary.
+  Arm B: the names on the page. (Arm B's code also gave the earlier pages' names with one wrong character, which
+  the change doesn't. Replayed on arm B's runs, the change's lists differ on 5 of the 333 page requests, by one
+  name that arm B sent and the change doesn't.)
+
+| | whole glossary | names on the page |
+|---|---:|---:|
+| prompt tokens a page | 1,920 | 1,724 (−10%) |
+| the glossary's English used where the page has the name | 240 of 242 | 244 of 247 |
+| recurring names spelled 2 or more ways between episodes | 0 of 28 | 0 of 29 |
+| names right against the official English | 62 of 104 (59.6%) | 72 of 111 (64.9%) |
+| empty balloons, failed requests | 0, 0 | 0, 0 |
+
+- The rightness gap is that of the early guesses each run learns ("Names from chapter to chapter": 60.5–64.1% in
+  runs of one code). It is no gain to claim.
+- **The OCR'd episodes, one pair** (`context_ocr.py run` with `GLOSSARY_DIR`): the glossary's English used for all
+  23 names in both arms. Prompt tokens a request went from 1,635 to 1,504.
+- **Judged blind,** all 3 pairs (pairs 10–12, GPT-6.3 Astra on Codex):
+
+  | pair | errors: whole glossary | errors: names on the page | chapters preferred: whole / on the page / tie |
+  |---|---:|---:|---|
+  | 10 | 67 | 67 | 7 / 4 / 0 |
+  | 11 | 90 | 65 | 8 / 3 / 0 |
+  | 12 | 92 | 88 | 3 / 6 / 2 |
+  | all | 249 | 220 | 18 / 13 / 2 |
+
+  - The two measures disagree. The names on the page made fewer errors (pair 11's whole-glossary run lost 29 on
+    ep36 alone), but the judge preferred the whole glossary's chapter more often.
+  - The same code judged against itself (pair 5) gave 77 against 80 errors, and chapters preferred 6 to 4 with 1
+    tie. 18 to 13 over three pairs is within that.
+  - So no harm shows in the errors, and the preferences lean the other way within the noise. The change is made
+    for the prompt size, not for quality.
+
+**For resume** ("an added name is in a page already translated", Names from chapter to chapter) the one wrong
+character would have been no use: a learned name would hit some page of almost every chapter (the 26 of 111 pages
+above), and nearly every resume after a glossary gained names would translate the chapter again.
+
+Scripts and data, git-ignored: `app/out/names_filter/` (`ocr_miss.py`, `svg_score.py`, `ocr_score.py`, the frozen
+`translate_*.py` of each arm, `run_svg.sh`); `context_ocr.py run` takes a glossary per episode (`GLOSSARY_DIR`).
+
+## Review names (2026-12-14)
+
+**Why:** a learned name keeps its first spelling for the whole series ("Names from chapter to chapter"). Three
+runs carrying names had 48 uses repeat an early wrong spelling, 46 of them from four names: Chaosah 25, Cayenne 9,
+Hereva 8, Qualicity 4. The chapter's note said how many names were added and "check them there", but the desktop
+app has no glossary editor, and the web app's listed the names without where they came from.
+
+**What it is:** a finished chapter that added names to its glossary gets **Review names**, in both apps.
+- It lists each name the chapter added, with the English the glossary has for it now, how many balloons have it,
+  and the first two of those balloons (page number, source text, English). The English can be changed there.
+- **Save:** the corrections go into the glossary, so the chapters translated from then on use them. This chapter
+  keeps its English until it is translated again. **Save and translate again** does that too (reusing the pages
+  read and erased).
+- An empty English takes the name out of the glossary; a later chapter that uses it learns it again.
+
+**How it works:**
+- `job.json` gains `names_learned` (`pipeline.record_learned`): the digests of the names the chapter added, under
+  a digest of the glossary's path, so no page text (as for `names_glossary`). `chapters.learned_names` matches them
+  against that glossary and finds the lines in the job's script, in the reading that has the name.
+- `chapters.fix_names` writes only the names changed, after reading the file again. A name whose English changed
+  since it was shown (another chapter, an edit) refuses the save. The glossaries in `app/glossaries` are never
+  written.
+- A correction goes into the glossary that was shown, even if the chapter was given another since. The web app
+  refuses the save then (409), as the page can't tell.
+- The row offers it when the chapter's job has names learned into its glossary (`Chapter.recount_learned`, at a
+  run's end and when the app finds the job), or a run said it added some.
+- **One lock for every glossary write:** `learn`, Review names and the web app's glossary editor take
+  `translate.glossary_lock` (on the file's folder: the file is replaced whole). The review above found a window
+  where a save and a chapter's learning could undo each other.
+- A chapter whose job was deleted when done can't tell its names from the others: it says so.
+
+**Desktop app:** a window of its own (`gui_panels.NamesReview`), opened from the row's button or its menu.
+**Web app:** a sheet (`openNames`). It writes only the chapter's own glossary in the web app's folder, through
+`GET` and `POST /api/chapter/ID/names`.
+
+**The code review** (GPT-6.3 Astra on Codex, before any PR, of the code as it was then) found eight problems. Each
+was checked; the fixes below were made after it and were not reviewed again:
+- **A crash on resume.** The one-wrong-character resume rule (of "Glossary names only on the pages that have
+  them") imported `translate` before the app's folder was on `sys.path`, which a `-I` run doesn't have, and used a
+  variable a missing script left unset. The rule was taken out, and with it the review's sixth finding, a mismatch
+  between the resume's text and the requests'; then the whole filter was dropped.
+- **An `http://` exception** to the https-only rule for the API address: removed.
+- **The wrong glossary.** A review open while the chapter was given another glossary saved into the new one, and
+  the learned names of both were one list. Now they are kept by glossary and saved where they were shown.
+- **The web glossary editor** read the names and their version in two reads, so a chapter learning in between
+  could be overwritten. Both now come from one read.
+- **A stopped run hid the button.** The count was taken only when a run finished, and a resume that had already
+  learned the names reported none. A first fix counted the names line as it came, which doesn't help: `cli.py`
+  says it only when the run finishes. Now the count comes from the job.
+- **A running chapter queued again** from the desktop window's Save and translate again: now only a finished one.
+- **The tests** built `job.json` by hand and searched it for text that JSON escapes. They now use the pipeline's
+  own writer, check every value is a digest, and go over HTTP for the web app. A test of the API address and the
+  User-Agent was added.
+
+**A second code review** (GPT-6.3 Astra, of the PR) found six more, each checked and fixed:
+- **A damaged `job.json` could stop the list.** A `null` or an object where the digests go raised in the count a
+  run's end takes, before the app moves on to the next chapter. The readers now take only what has the right shape
+  (`pipeline.learned_of`), and the count never raises.
+- **A review window could start another chapter.** Its chapter removed from the list, Save and translate again
+  set the list going, and the next waiting chapter started. The window now closes with its chapter, and an action
+  for a chapter no longer in the list does nothing.
+- **Save and translate again on another glossary.** A finished chapter given another glossary since the window
+  opened was translated with that one: it now saves and says why it isn't translated again.
+- **The row's count after a settings change** stayed the old glossary's. It is counted again for the new one.
+- **A stop between the two writes** (the glossary, then `job.json`) left the names without their chapter. The
+  names are now recorded first (`translate.would_learn`), then written. Checked for real: killed right after the
+  glossary was written (`PIPELINE_KILL_AT=learn:after`), Review names still listed the name, and after the resume.
+- **Two stray zeros** in the web sheet with no names to save.
+
+**Tests:** `tests/names_review_test.py`, 52 checks, a few seconds (the ones above, a damaged `job.json` five
+ways, the window's three refusals, the web editor's version with the file changed right after its read):
+- the reader: names, lines and counts, kept by glossary, a job that's gone, a damaged script;
+- the row: a run stopped after learning, and the resume that adds none, still offer it; not without a glossary;
+- the save: a correction, a removal, refused when changed since, never a shipped glossary, the file's mode;
+- the lock: `learn` waits for a save, then adds to what was saved;
+- the web app over HTTP: the row's count, the list, the app's header, a save, the 409s (a name changed, another
+  glossary), bad input, Save and translate again, the editor's version;
+- the desktop window, offscreen: its fields and lines, Save, the refusal, the glossary shown, Save and translate
+  again (not while it runs), a job that's gone.
+
+**Checked for real:**
+- Headless Firefox (a phone's size, dark, and a desktop's, light) and the desktop window offscreen: a correction
+  saved from each.
+- The pipeline on a copy of the edit fixture (Korean, 4 pages, `--private`, a glossary of one name, 6 requests, no
+  GPU):
+  - it added 1 name and said only the count;
+  - `job.json` got one digest under the glossary's;
+  - `learned_names` found the name with its line.
 
 ## Requirement: user-selectable modes
 
