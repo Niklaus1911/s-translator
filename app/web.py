@@ -54,7 +54,8 @@ import edits  # noqa: E402
 import qr  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, fix_names, glossary_problem,
-                      input_pages, into, job_busy, job_pages, learned_names, provider, stamp, tilde)
+                      file_clash, input_pages, into, job_busy, job_pages, learned_names, provider, same_file, stamp,
+                      tilde)
 from pipeline import LIMITS, natural  # noqa: E402
 
 HOME = Path.home() / "s-translator-jobs" / "web"
@@ -521,6 +522,10 @@ class Library:
                 msgs.append(f"{label}: already in the list" if other.paths == ch.paths else
                             f"{label}: would be saved as {ch.out.name}, like {other.label}")
                 continue
+            if (other := file_clash(ch, self.chapters)) is not None:
+                msgs.append(f"{label}: its translation and {other.label} would be the same file: one would be "
+                            "written over")
+                continue
             if ch.out.exists():
                 ch.state = EXISTS
             self.chapters.append(ch)
@@ -681,6 +686,15 @@ class Library:
         ch = next((c for c in self.chapters if c.state == QUEUED), None)
         if ch is None:
             self.active = False
+            return
+        if not ch.log and (wrong := self.chapter_opts()[1]):  # (a chapter not started yet follows the settings: never
+            self.active = False                                 # with the last ones that could be used)
+            self.notice = f"{wrong} Nothing was started: change the settings, then Translate."
+            return
+        if (other := file_clash(ch, self.chapters)) is not None:
+            self.active = False
+            self.notice = (f"{ch.label}: its translation would be written over {other.label}'s file (or the other "
+                           "way round). Nothing was started: remove one of them, or change its output folder.")
             return
         if not ch.opts["offline"] and not deepseek_key():  # (its pages would all be kept untranslated)
             self.active = False
@@ -849,6 +863,8 @@ class Library:
         if re.fullmatch(r"[0-9a-f]{12}", batch):  # (only ever a folder of the app's own uploads, by its own name)
             d = self.uploads / batch
             for p in [*map(Path, ch.paths), ch.out]:
+                if any(same_file(p, q) for c in self.chapters for q in [*c.paths, c.out]):
+                    continue  # (another chapter's file: never deleted with this one)
                 if d in p.parents:
                     shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
             if not any(Path(c.upload).name == batch for c in self.chapters):
@@ -953,7 +969,8 @@ class Library:
         return result
 
     def lettered(self, ch, number):
-        """(job folder, stem, the lettered version) of a page whose text can be changed, or Refused with why not."""
+        """(job folder, stem, the lettered version, the chapter's CBZ) of a page whose text can be changed, or Refused
+        with why not. Taken together under the lock: the job and the CBZ are the same settings' (language, mode)."""
         with self.lock:
             job, why = self.editable(ch)
             if job is None:
@@ -961,14 +978,14 @@ class Library:
             pg, src = self.version(ch, number, "original")
             if pg.stem is None or "translated" not in pg.versions:
                 raise Refused("This page has no lettered version")
-            return job, pg.stem, pg.versions["translated"]
+            return job, pg.stem, pg.versions["translated"], ch.out
 
     def balloons(self, ch, number, pictures):
-        job, stem, src = self.lettered(ch, number)
+        job, stem, src, _ = self.lettered(ch, number)
         if job_busy(job):  # (checked here: a busy job costs no helper process)
             raise Refused("The chapter is being translated (its job is in use): its balloons show once that has "
                           "finished.")
-        return self.helper(["balloons", job, stem]) | {"size": pictures.size(src)}
+        return self.helper(["balloons", job, stem]) | {"size": pictures.size(src), "job": job.name}
 
     def letter(self, ch, number, changes, pictures):
         """Letter a page again with these changes ({"set": {key: {"text", "src"}}, "drop": [key]}): reletter.py
@@ -979,9 +996,12 @@ class Library:
                 and len(v["text"]) <= 2000 and isinstance(v.get("src"), str) for k, v in sets.items()) \
                 or not all(isinstance(k, str) for k in drops):
             raise Refused("Nothing to letter: a balloon's English is missing", 400)
-        job, stem, _ = self.lettered(ch, number)
+        job, stem, _, out = self.lettered(ch, number)
+        if (changes or {}).get("job") != job.name:  # (the balloons were another job's: other settings since, such as
+            raise Refused("The chapter's translation changed since its balloons were shown (other settings): "  # a
+                          "open the page again", 409)                                                    # language)
         send = {"set": {k: {"text": v["text"].strip(), "src": v["src"]} for k, v in sets.items()}, "drop": drops}
-        result = self.helper(["page", job, stem, ch.out], json.dumps(send, ensure_ascii=False).encode())
+        result = self.helper(["page", job, stem, out], json.dumps(send, ensure_ascii=False).encode())
         with self.lock:
             ch.fixes = int(result.get("fixes", ch.fixes))
             if ch.scan is not None:  # the lettered page changed: look again (the last scan bridges the new file's

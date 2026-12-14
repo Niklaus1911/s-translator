@@ -24,7 +24,8 @@ Sets (fetched from where they are published):
       chapter's names for DeepSeek), four chapters at a time -> out/eval/runs/NAME.json. BACKEND=hymt: Hy-MT2 at
       MT_URL (HY='{...}' its settings, SEED its seed), and no API request; else DeepSeek. CHAPTERS=N: N
       chapters of each set (the same ones every run), PAGES=N: a chapter's first N pages. TO=CODE: translate into
-      that language (languages.py) instead of English.
+      that language (languages.py) instead of English; only the sets with references in it are run (ANY_REF=1:
+      any set, for a run that is only looked at, not scored).
   .venv/bin/python -I benchmarks/eval_bench.py chrf NAME...
       chrF (character 6-grams, beta 2) against the references, per set: a screen, not a verdict
   .venv/bin/python -I benchmarks/eval_bench.py pair OLD NEW N [CHAPTERS]
@@ -173,6 +174,7 @@ def fetch_to(code):
     """Sets for measuring another language than English: Pepper&Carrot's dev episodes with its CODE edition as the
     reference (the French is the original), from each source edition but CODE's own."""
     pc = PC_TO[code]
+    (OUT / "sets").mkdir(parents=True, exist_ok=True)
     for name, lang in PC_LANGS.items():
         if lang == pc:
             continue
@@ -213,7 +215,14 @@ def run(module, name, split="dev", only=None):
         tr.HY.update(json.loads(os.environ["HY"]))
     if os.environ.get("TO"):
         tr.TARGET["code"] = os.environ["TO"]
+    to = os.environ.get("TO") or "en"
     sets = load_sets(only)
+    wrong = [n for n, d in sets.items() if d.get("to", "en") != to]
+    if os.environ.get("ANY_REF"):  # (a run only to look at the output, not to score: any set will do)
+        wrong = []
+    if only is not None and wrong:  # (scored against a reference in another language: meaningless)
+        raise SystemExit(f"sets {wrong} have references in another language than {to} (ANY_REF=1: run them anyway)")
+    sets = {n: d for n, d in sets.items() if n not in wrong}
     work = []
     for s, d in sets.items():
         ids = sorted(cid for cid, c in d["chapters"].items() if c["split"] == split)

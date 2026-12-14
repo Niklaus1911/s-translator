@@ -88,7 +88,14 @@ def lettering(tmp):
            [x[0] for x in u][:3] == ["「待っ", "て」", "と"] and ("OK、", "n", "c") in u
            and u[-1][0] == "う！" and lg.spaced is False)
     letter.LANG = languages.lang("bo")
-    expect("Tibetan breaks between syllables", [x[0] for x in letter.units("བོད་ཡིག་ ཡིན།")] == ["བོད་", "ཡིག་", "ཡིན།"])
+    expect("Tibetan breaks between syllables, the last one without its mark too",
+           [x[0] for x in letter.units("བོད་ཡིག་ ཡིན།")] == ["བོད་", "ཡིག་", "ཡིན།"]
+           and [x[0] for x in letter.units("བོད་ཡིག")] == ["བོད་", "ཡིག"])
+    letter.LANG = languages.lang("fa")
+    expect("Persian and Hindi keep their zero-width joiners (they shape the word); English drops them as before",
+           "\u200c" in "".join(t for t, _ in letter.drawable_runs("می\u200cروی", languages.NOTO / "NotoSansArabic.ttf"))
+           and (setattr(letter, "LANG", languages.lang("en")) or
+                "\u200c" not in "".join(t for t, _ in letter.drawable_runs("a\u200cb", letter.FONT))))
     letter.LANG = languages.lang("tr")
     expect("Turkish capitals keep the dotted İ", letter.parse_words("istanbul ılık")[0][0] == "İSTANBUL"
            and letter.parse_words("istanbul ılık")[1][0] == "ILIK")
@@ -107,12 +114,14 @@ def without_raqm():
     the others are lettered without raqm's options."""
     keep = dict(languages._RAQM)
     languages._RAQM["ok"] = False
+    shaped = [c for c in ("ar", "he", "hi", "bo") if languages.lang(c).fonts_present()]  # (a font missing: that
+    plain = [c for c in ("fr", "ru", "ja") if languages.lang(c).fonts_present()]       # reason comes first)
     try:
         expect("without FriBiDi: Arabic, Hebrew, Hindi and Tibetan can't be lettered, and the reason says FriBiDi",
-               all("FriBiDi" in (languages.lang(c).problem() or "") for c in ("ar", "he", "hi", "bo")))
+               all("FriBiDi" in (languages.lang(c).problem() or "") for c in shaped))
         letter.set_lang("fr")
         expect("...French, Russian and Japanese can, without raqm's options",
-               all(languages.lang(c).problem() is None for c in ("fr", "ru", "ja")) and letter.kw() == {})
+               all(languages.lang(c).problem() is None for c in plain) and letter.kw() == {})
         try:
             letter.set_lang("ar")
             refused = False
@@ -152,6 +161,15 @@ def shortening(tmp):
         expect(f"{code}: a shorter line with source characters is not taken; one without is",
                n_bad == 0 and kept and n_good == 1 and entry["blocks"][0]["text"] == good)
     translate.TARGET["code"] = "en"
+    asked = []
+    translate.ds_chat = lambda m, *a, **k: asked.append(m) or {"text": "Court."}
+    entry = {"lang": "fr", "translator": "deepseek-flash", "blocks": [{"files": ["0.png"], "src": "x",
+                                                                       "text": "Une phrase bien trop longue ici."}]}
+    with contextlib.redirect_stdout(io.StringIO()):
+        translate.shorten_page("s", entry, lay)
+    expect("a French page is shortened in French even in a process asked for English (translate.py --shorten)",
+           "French" in asked[0][0]["content"] and "current_text" in asked[0][1]["content"]
+           and entry["blocks"][0]["text"] == "Court.")
 
 
 def exit_of(fn, *args):
@@ -264,8 +282,26 @@ def leaks():
     expect("a name in an unspaced language is found inside a word; elsewhere as a word of its own",
            translate.says("ペッパーは魔女です", "ペッパー", "ja") and translate.says("Hello Pepper!", "Pepper", "en")
            and not translate.says("During", "Rin", "en"))
-    expect("an inflected name is found by its stem (Russian: Перцу for Перец)",
-           translate.says("Отдай это Перцу!", "Перец", "ru"))
+    expect("an inflected name is found by its stem (Russian: Перцу for Перец), but not in another word (первый)",
+           translate.says("Отдай это Перцу!", "Перец", "ru") and not translate.says("Очень первый", "Перец", "ru"))
+    expect("a name isn't found in a word it only starts like (French: Marie, marche); an ending after it is fine",
+           not translate.says("Je marche vite.", "Marie", "fr") and translate.says("Peppers Hut", "Pepper", "de")
+           and translate.says("وبيبر هنا", "بيبر", "ar"))
+    translate.TARGET["code"] = "fr"
+    head = translate.hy_background("", [[{"text": "こんにちは", "en": "Bonjour"}]])
+    translate.TARGET["code"] = "en"
+    expect("Hy-MT2's earlier pages are labelled with the language asked for (French), English's as before",
+           "(original → French)" in head[0] and "(original → English)" in translate.hy_background(
+               "", [[{"text": "こんにちは", "en": "Hello"}]])[0])
+
+
+def runner_jobs(tmp):
+    """The runner: each language a job of its own (attempts, output, report), English's named as before."""
+    import runner
+    f = tmp / "ch.cbz"
+    f.write_bytes(b"x")
+    expect("the runner's job for French is apart from English's, which keeps its name",
+           runner.job_id(f, True, "fr") == runner.job_id(f, True) + "-fr" and runner.job_id(f, True).count("-") == 1)
 
 
 def naming():
@@ -292,6 +328,8 @@ def main():
         shortening(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         resuming(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        runner_jobs(Path(tmp))
     if len(sys.argv) > 1 and tiles:
         w, h = tiles[0][1].shape[1], tiles[0][1].shape[0]
         cols = 5

@@ -1316,11 +1316,12 @@ function viewerScreen(id) {
       if (v.balloonsFor !== n) return;
       v.balloons = r.balloons;
       v.size = r.size;
+      v.job = r.job;  // (the job these balloons are of: a draft and a Letter again belong to it)
       const d = pageDrafts(id, n), now = {};
       for (const b of r.balloons) for (const blk of b.blocks) now[blk.key] = blk;
       let gone = 0;
       for (const [k, x] of Object.entries(d)) {  // a draft whose block is gone, or was read or translated again
-        if (!now[k] || now[k].src !== x.src || now[k].machine !== x.machine) {
+        if (!now[k] || now[k].src !== x.src || now[k].machine !== x.machine || (x.job && x.job !== r.job)) {
           delete d[k];
           gone += 1;
         }
@@ -1413,7 +1414,9 @@ function viewerScreen(id) {
           const area = h("textarea", {rows: 3, value: blk.key in d ? d[blk.key].text : base, enterKeyHint: "enter",
             "aria-label": into, oninput: () => {
               const dd = pageDrafts(id, v.balloonsFor, true);
-              if (area.value.trim() !== base.trim()) dd[blk.key] = {text: area.value, src: blk.src, machine: blk.machine};
+              if (area.value.trim() !== base.trim()) {
+                dd[blk.key] = {text: area.value, src: blk.src, machine: blk.machine, job: v.job};
+              }
               else delete dd[blk.key];
               keepDrafts();
               v.said = "";
@@ -1460,7 +1463,7 @@ function viewerScreen(id) {
     // English; the page's other changes stay drafts)
     const n = v.balloonsFor, b = v.balloons && v.sel !== null ? v.balloons[v.sel] : null;
     if (!v.balloons || v.working || (restore && !b)) return;
-    const d = pageDrafts(id, n, true), send = {set: {}, drop: []};
+    const d = pageDrafts(id, n, true), send = {set: {}, drop: [], job: v.job};
     let sent;
     if (restore) {
       sent = b.blocks.map(x => x.key);

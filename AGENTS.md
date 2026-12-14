@@ -184,7 +184,8 @@ file is the rules and the working habits that aren't obvious from the code.
   Hy-MT2 all but Kazakh and Mongolian (`Lang.offline`: it wrote them in the Arabic and the traditional script, even
   when asked for Cyrillic; refused offline). Thai, Khmer, Burmese (unspaced: no word splitter) and traditional
   Mongolian script are not offered. English must stay byte for byte what it was (its prompts, lettering, `.en.cbz`
-  and job names): `ds_system()` is `DS_SYSTEM` for English and
+  and job names), but for one fix that applies to it too: the shortening step's guard below. `ds_system()` is
+  `DS_SYSTEM` for English and
   `DS_OTHER` for the others; the letterer's English fonts and rules are untouched. `translate.TARGET["code"]` is the
   job's target (the entry's `lang`); `leak_re` is what `fix_cjk` asks again for (Japanese may keep kana and Han,
   Chinese Han, Korean Hangul); `says` finds a name in an unspaced language inside a word, and an inflected one by its

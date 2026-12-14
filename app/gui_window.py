@@ -10,8 +10,8 @@ from pathlib import Path
 import cli
 import edits  # (the owner's fixes to a translation; standard library only)
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STAGES, STATE_TEXT, STOPPED,
-                      STOPPING, Chapter, carry, deepseek_key, first_page, input_pages, job_pages, stamp, tilde,
-                      time_left)
+                      STOPPING, Chapter, carry, deepseek_key, file_clash, first_page, input_pages, job_pages, stamp,
+                      tilde, time_left)
 from gui_look import ICON, icon, label, restyle, tones
 from gui_panels import ACTIONS, Card, Empty, NamesReview, Options, PagesView, shown
 from gui_qt import Qt, QtCore, QtDBus, QtGui, QtNetwork, QtWidgets
@@ -552,6 +552,10 @@ class Main(QtWidgets.QMainWindow):
                             f"{label_}: would be saved as {tilde(ch.out)}, like {other.label} (choose another output "
                             "folder)")
                 continue
+            if (other := file_clash(ch, self.chapters)) is not None:
+                msgs.append(f"{label_}: its translation and {other.label} would be the same file: one would be "
+                            "written over (choose another output folder)")
+                continue
             if ch.out.exists():
                 ch.state = EXISTS
             self.chapters.append(ch)
@@ -657,11 +661,19 @@ class Main(QtWidgets.QMainWindow):
             self.active = False
             self.refresh()
             return
-        if not ch.opts["offline"] and not deepseek_key():  # (its pages would all be kept untranslated)
+        why = None
+        if not ch.log and (wrong := self.options.get()[1]):  # (a chapter not started yet follows the settings: never
+            why = f"{wrong} Nothing was started: change the settings, then Translate."  # with the last usable ones)
+        elif (other := file_clash(ch, self.chapters)) is not None:
+            why = (f"{ch.label}: its translation would be written over {other.label}'s file (or the other way round). "
+                   "Nothing was started: remove one of them, or choose another output folder.")
+        elif not ch.opts["offline"] and not deepseek_key():  # (its pages would all be kept untranslated)
+            why = ("DeepSeek has no key, so its translations would fail. Add DEEPSEEK_API_KEY=… to the .env file "
+                   "in the repository, or give the chapters Hy-MT2 (offline).")
+        if why:
             self.active = False
             self.refresh()
-            self.tell("DeepSeek has no key, so its translations would fail. Add DEEPSEEK_API_KEY=… to the .env file "
-                      "in the repository, or give the chapters Hy-MT2 (offline).")
+            self.tell(why)
             return
         self.launch(ch)
 

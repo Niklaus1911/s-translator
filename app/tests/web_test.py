@@ -340,6 +340,15 @@ def main(argv):
     assert b.post("/api/notice")["state"]["notice"] == ""
     web.deepseek_key = lambda: True
     lib.key = (0.0, False)
+    # settings that can't be used (Kazakh is DeepSeek's only): the chapters waiting keep their last settings, and
+    # Translate starts none of them with those (they would go online after offline was chosen)
+    st = b.post("/api/options", {"target": "kk", "offline": True})["state"]
+    assert "DeepSeek" in st["wrong"] and all(not c["chips"][1].startswith("Hy-MT2") for c in st["chapters"]), st["wrong"]
+    st = b.post("/api/start")["state"]
+    assert "Nothing was started" in st["notice"] and not st["active"] and st["current"] is None, st["notice"]
+    b.post("/api/notice")
+    st = b.post("/api/options", {"target": "en", "offline": False})["state"]
+    assert not st["wrong"] and all("Into Kazakh" not in c["chips"] for c in st["chapters"]), st["wrong"]
 
     # --- pages before a job exists: the input's own
     pv = b.get(f"/api/chapter/{one['id']}/pages")
@@ -477,7 +486,11 @@ def main(argv):
                     {"drop": [1]}):
             assert b.ask("POST", f"/api/chapter/{full['id']}/letter/1", bad)[0] == 400, bad
         assert b.ask("GET", f"/api/chapter/{full['id']}/balloons/99")[0] == 404
-        got = b.post(f"/api/chapter/{full['id']}/letter/1", {"set": {blk["key"]: {"text": "A fix of mine!", "src": blk["src"]}}})
+        jid = got["job"]  # (a change is for the job its balloons were shown from: another one is refused)
+        assert b.ask("POST", f"/api/chapter/{full['id']}/letter/1",
+                     {"set": {blk["key"]: {"text": "A fix of mine!", "src": blk["src"]}}, "job": jid + "-fr"})[0] == 409
+        got = b.post(f"/api/chapter/{full['id']}/letter/1",
+                     {"set": {blk["key"]: {"text": "A fix of mine!", "src": blk["src"]}}, "job": jid})
         assert got["fixes"] == 1 and got["balloons"][0]["blocks"][0]["fix"] == "A fix of mine!", got["fixes"]
         fixed = (job / "final" / "p001.jpg").read_bytes()
         assert fixed != before and out.read_bytes() != cbz_before
@@ -485,7 +498,7 @@ def main(argv):
             assert z.read(z.namelist()[0]) == fixed and len(z.namelist()) == N, z.namelist()
         assert edits.load(job)["p001"][blk["key"]]["text"] == "A fix of mine!"
         assert b.chapter(full["id"])["detail"] == "Its translation is already there · 1 fix of yours"
-        got = b.post(f"/api/chapter/{full['id']}/letter/1", {"drop": [blk["key"]]})
+        got = b.post(f"/api/chapter/{full['id']}/letter/1", {"drop": [blk["key"]], "job": jid})
         assert got["fixes"] == 0 and got["balloons"][0]["blocks"][0]["fix"] is None
         assert (job / "final" / "p001.jpg").read_bytes() != fixed and not (job / edits.FILE).exists()
         assert others == [(job / "final" / f).read_bytes() for f in sorted(os.listdir(job / "final")) if not f.startswith("p001")]

@@ -442,10 +442,16 @@ def main(argv):
     todo = chapters(args.inputs, args.force, args.private)
     if args.out and len(todo) > 1:
         sys.exit("s-translator: -o names one output file; with several chapters use --out-dir")
-    plan, outs, clash = [], {}, []
+    plan, outs, clash, over = [], {}, [], []
+    given = {Path(p).resolve(): k for k, (_, paths, _, _) in enumerate(todo, 1) for p in paths}
     for k, (label, paths, stem, folder) in enumerate(todo, 1):
         name = f"chapter {k}" if args.private else label
         out = output_path(stem, folder, args.out, args.out_dir, args.to)
+        if out.resolve() in given:  # (a raw named ch.ja.cbz beside ch.cbz going into Japanese: never written over)
+            over.append(f"{name}'s translation would be written over " + (
+                f"chapter {given[out.resolve()]}'s input" if args.private else str(out))
+                        + " (--out-dir puts it in another folder, -o names it)")
+            continue
         if out in outs:
             if outs[out][1] == paths:
                 continue  # the same chapter given twice
@@ -458,9 +464,9 @@ def main(argv):
                   + " (--force translates it again, reusing the pages already read and erased)")
             continue
         plan.append((label, paths, out))
-    if clash:
-        sys.exit("s-translator: nothing was started:\n  " + "\n  ".join(clash)
-                 + "\n  (translate them in separate runs, or with --out-dir to different folders)")
+    if clash or over:
+        sys.exit("s-translator: nothing was started:\n  " + "\n  ".join(over + clash)
+                 + ("\n  (translate them in separate runs, or with --out-dir to different folders)" if clash else ""))
     if not plan:
         return 0
 

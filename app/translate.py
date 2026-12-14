@@ -366,18 +366,29 @@ def name_list(names, glossary, text):
     return {**{k: v for k, v in (names or {}).items() if k in text}, **glossary}
 
 
+INFLECTED = ("ru", "uk", "pl", "cs")  # languages whose names change their ending (Перец, Перцу)
+
+
 def says(line, name, code=None):
     """Whether a translated line holds a name: in English as a word of its own ("Rin", not the middle of "During");
-    in a language written without spaces anywhere; in another language by its stem (a Russian or Polish name
-    changes its ending: Перец, Перцу), as a word's start."""
+    in a language written without spaces, or right to left (Arabic and Hebrew join a word like "and" to it),
+    anywhere; in another language at a word's start, an ending after it allowed (Peppers, Пепперге); in a Slavic
+    language also by its stem of at least 4 letters, in a word at most two letters longer than the name (Перцу for
+    Перец, not первый)."""
     code = code or TARGET["code"]
     if code != "en":
         import languages
         lg = languages.LANGS.get(code)
-        if lg is not None and not lg.spaced:
+        if lg is not None and (not lg.spaced or lg.rtl):
             return name.lower() in line.lower()
-        stem = name if len(name) < 5 else name[:max(3, len(name) - 2)]
-        return re.search(rf"(?<!\w){re.escape(stem)}", line, re.I) is not None
+        if re.search(rf"(?<!\w){re.escape(name)}", line, re.I):
+            return True
+        if code in INFLECTED:  # (the last two letters off, or the vowel before the last one: Перец, Перц-у)
+            for stem in {x for x in (name[:-2], name[:-2] + name[-1:]) if len(x) >= 4}:
+                if any(len(m.group(0)) <= len(name) + 2
+                       for m in re.finditer(rf"(?<!\w){re.escape(stem)}\w*", line, re.I)):
+                    return True
+        return False
     return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", line, re.I) is not None
 
 
@@ -503,7 +514,7 @@ def hy_background(about, previous):
         while lines and sum(len(x) + 1 for x in lines) > HY["chars"]:  # (dense pages: the request must fit the
             lines.pop(0)  # server's context, -c 8192; a CJK character is about a token, so the newest lines stay)
         if lines:
-            out.append("Earlier in this chapter (original → English):\n" + "\n".join(lines))
+            out.append(f"Earlier in this chapter (original → {target().name}):\n" + "\n".join(lines))
     elif last_english(previous):
         out.append("Previous page:\n" + "\n".join(last_english(previous)))
     return out
@@ -764,6 +775,8 @@ def shorten_page(stem, entry, layout, keep=()):
     (edits.key) of blocks the owner fixed by hand, left as they are. The page's names (entry["names"]) stay: a
     shorter line that lost one is not taken (a spell's name once became "Gravitatio... something!")."""
     from edits import key as edit_key
+    import languages
+    lg = languages.lang(entry.get("lang") or TARGET["code"])  # (the page's own language: translate.py --shorten too)
     n = 0
     boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text())}
     for lay in layout:
@@ -780,10 +793,10 @@ def shorten_page(stem, entry, layout, keep=()):
         old = b["text"]
         if keep and edit_key(b) in keep:
             continue  # the owner's own words (edits.py)
-        if b.get("passthrough") or (len(old.split()) <= 2 if target().spaced else len(old) <= 6):
+        if b.get("passthrough") or (len(old.split()) <= 2 if lg.spaced else len(old) <= 6):
             continue  # a word or two ("...Huh?", "Domo...") cannot get shorter, only worse
         cap = max(8, int(len(old) * (lay["size"] / (0.85 * lay["page_size"])) ** 2))
-        named = [v for v in dict.fromkeys((entry.get("names") or {}).values()) if says(old, v)]
+        named = [v for v in dict.fromkeys((entry.get("names") or {}).values()) if says(old, v, lg.code)]
         rest = old
         for v in named:
             rest = re.sub(re.escape(v), " ", rest, flags=re.I)
@@ -791,28 +804,30 @@ def shorten_page(stem, entry, layout, keep=()):
             continue  # nothing but the name ("Gravitatio Onus Scutum!"): there is nothing to take away
         try:
             if entry.get("translator", "Hy-MT2-7B") == "Hy-MT2-7B":
-                lname = target().name
+                lname = lg.name
                 new = chat(f"Please translate the following text into {lname}. Note that the translation style "
                            f"must strictly conform to [short, natural spoken {lname} for a comic speech balloon, "
                            f"at most {cap} characters]:\n\n{b['src']}")
             else:  # an LLM can rephrase its own English directly
-                ask = {"source": b["src"], "current_english": old, "max_characters": cap}
+                ask = {"source": b["src"], "current_english" if lg.code == "en" else "current_text": old,
+                       "max_characters": cap}
                 if named:
                     ask["names"] = named
-                new = ds_chat([{"role": "system", "content": f"You shorten {target().name} text for a comic speech balloon "
+                new = ds_chat([{"role": "system", "content": f"You shorten {lg.name} text for a comic speech balloon "
                                 "that is too small for it. Keep the meaning, the speaker's tone and any *emphasis*. "
                                 "Keep every name in \"names\" whole, spelled as it is. "
                                 "Answer with JSON only: {\"text\": \"...\"}."},
                                {"role": "user", "content": json.dumps(ask, ensure_ascii=False)}]
                               ).get("text", old)
                 new = (new.strip() or old) if isinstance(new, str) else old
-                if not all(says(new, v) for v in named):
+                if not all(says(new, v, lg.code) for v in named):
                     print(f"{stem}: the shorter line lost a name: {old!r} stays, not {new!r}")
                     continue
         except RuntimeError as e:  # keep the longer line rather than lose the run
             print(f"{stem}: shortening failed ({e})")
             continue
-        if leak_re().search(new) and not leak_re().search(old):  # (a source word copied in: the font can't draw it)
+        if leak_re(lg.code).search(new) and not leak_re(lg.code).search(old):  # (a source word copied in: the font
+            # can't draw it)
             print(f"{stem}: the shorter line has source characters: {old!r} stays, not {new!r}")
             continue
         if len(new) < len(old):
@@ -843,6 +858,13 @@ def main(argv):
             BACKEND["name"] = next(it)
         else:
             stems.append(a)
+    if TARGET["code"] != "en":  # (as pipeline.py: the glossary's names are English; Kazakh and Mongolian online)
+        import languages
+        if BACKEND["name"] == "hymt" and (why := languages.lang(TARGET["code"]).problem(offline=True)):
+            sys.exit(why)
+        if glossary_path:
+            print(f"the names glossary is for English: not used for {target().name}")
+            glossary, glossary_path = {}, None
     script, names = {}, {}
     out.parent.mkdir(parents=True, exist_ok=True)
     for stem in stems:

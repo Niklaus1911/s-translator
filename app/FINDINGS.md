@@ -3427,8 +3427,8 @@ with either translator and Kazakh and Mongolian with DeepSeek only (below).
   It comes out Poivre (French), フッチュ (Japanese) and Хучу (Russian), where the editions say Pepper. In English,
   `--names` fixes that; for the other languages there is no glossary yet.
 
-**Hy-MT2 into every language** (`eval_bench.py` with `TO=CODE`, 1 chapter × 2 pages of each source edition, 22
-lines per language), checked for the script each language came back in and for every glyph against its font:
+**Hy-MT2 into every language** (`eval_bench.py` with `TO=CODE` and `ANY_REF=1`, 1 chapter × 2 pages of each
+source edition, 22 lines per language), checked for the script each language came back in and for every glyph against its font:
 - **32 languages** came back in their own script, with every glyph in their font and no empty line. Chinese is
   Simplified (22 characters with a Simplified-only form, none Traditional); Traditional Chinese and Cantonese are
   Traditional (21 and 11, none Simplified).
@@ -3469,6 +3469,47 @@ lines per language), checked for the script each language came back in and for e
   direction, into the page and the CBZ.
 - **The fonts download** into an empty folder (13 files, 56 MB, 7 s), checksums verified.
 
+**The code review** (GPT-6.3 Astra, of the PR) found 14 problems. Each was checked and fixed:
+- **A translation could write over another chapter's original.** A raw named `ch.ja.cbz` (taken as a chapter: the
+  app reads Japanese) is the Japanese translation's name for `ch.cbz` beside it. Translating `ch.cbz` would have
+  written over it, and the web app's Remove would have deleted it with the upload.
+  - The command, and both apps when adding and before starting, now refuse a translation that is another chapter's
+    input, or the reverse (`chapters.file_clash`).
+  - The web app never deletes another chapter's file.
+- **Offline chosen, DeepSeek used.** Hy-MT2 chosen for Kazakh made the settings unusable, so the chapters not started
+  yet kept their last settings, DeepSeek's, and Translate started them. In both apps such a chapter now never starts
+  while the settings can't be used.
+- **The runner retried settings it can't use forever.** A bad language, or bad JSON (which looped the same way
+  before), kept the first file in the inbox and everything behind it. Now:
+  - the file goes to `failed/`, with a report in `outbox/`;
+  - a `runner.json` that can't be used stops the runner.
+- **`translate.py` run on its own** used the glossary for another language and learned the French names into it, and
+  took Kazakh offline. It now follows the pipeline's rules.
+- **`translate.py --shorten`** asked for English on a French script. The shortening step now follows the page's own
+  language.
+- **Web Edit text across languages:**
+  - A draft typed in one language's job could be lettered into another's.
+  - The job and the CBZ were read apart, so a settings change in between could pair them wrongly.
+  - Now the balloons carry their job, drafts and Letter again carry it too, and the server refuses another job's.
+    The job and the CBZ are taken together.
+- **Zero-width joiners** were dropped from Persian (می‌روی) and Indian text, changing the words' shapes. The shaped
+  scripts keep them now; English drops them as before.
+- **The shortening guard changes English** in the case it guards against (a shorter line that copied the source
+  word in). It is kept as a fix, and AGENTS.md says so.
+- **The runner's language jobs:** one work folder and one report for every language of a file, so French replaced
+  English's report and the languages shared the 5 starts. Each language now has its own, and English's names are
+  unchanged.
+- **Hy-MT2's earlier pages** were labelled "original → English" when it was asked for French.
+- **Names matched too loosely.** "Marie" was found in "marche", so a shorter line that lost her passed. Now:
+  - a name counts at the start of a word in spaced languages (an ending allowed: Peppers);
+  - anywhere in right-to-left and unspaced ones;
+  - in Slavic languages also by a stem of at least 4 letters, in a word at most 2 letters longer (Перцу for Перец,
+    not первый).
+- **The bench could score French against English references.** It now runs only the sets with references in the
+  target language (`ANY_REF=1` for a run that is only looked at), and `fetch_to` makes its folder.
+- **`languages_test` failed without the Noto fonts.** It skips them now; tested with the fonts hidden.
+- **Tibetan's last syllable,** without its mark, was split into letters, so a line could break inside it.
+
 **Not done:**
 - The names glossary for other languages. It is English, so it needs a glossary per language.
 - English text on the page (skipped as English) stays English.
@@ -3484,9 +3525,12 @@ lines per language), checked for the script each language came back in and for e
 - the shortening guard, in Polish and English;
 - resume: a job only in its own language (exit 3), a job from before `--to` as English, a language that can't be
   lettered here (exit 2), and Kazakh and Mongolian refused offline;
-- a system without FriBiDi (stubbed).
+- a system without FriBiDi (stubbed);
+- from the review: stricter name matching, Hy-MT2's labels, shortening in the page's own language, the runner's job
+  per language, Tibetan's last syllable, the joiners.
 
-`tests/web_ui_test.py` picks a language in the web app. The whole suite passes.
+`tests/web_ui_test.py` picks a language in the web app. `tests/web_test.py` refuses a fix sent for another job. The
+whole suite passes.
 
 Scripts and data, git-ignored: `app/out/langs/` (the runs, the English lettering comparison, the sheets) and
 `app/out/eval/` (the sets and runs).

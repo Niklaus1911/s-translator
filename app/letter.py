@@ -359,8 +359,9 @@ def units(text):
     """An unspaced language's text -> [(unit, "n", break)]: the pieces a line may break between, break True after a
     space, "c" otherwise. Chinese and Japanese: a character each, a Latin word or number whole; closing punctuation
     and small kana stay with the character before them, opening punctuation with the one after (no line starts with
-    "」" or "。"). Tibetan: a syllable each (after its ་ or །)."""
-    pieces = re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|[^་།\s]*[་།]+|.", text) if LANG.script == "tibetan" \
+    "」" or "。"). Tibetan: a syllable each, with the ་ or ། after it (the last one may have none)."""
+    pieces = re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|[\u0F00-\u0F0A\u0F0C\u0F0E-\u0FFF]+[་།]*|[་།]+|.", text) \
+        if LANG.script == "tibetan" \
         else re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|.", text)
     out, space, carry = [], False, ""
     for q in pieces:
@@ -404,6 +405,7 @@ def parse_words(text: str):
 
 _CHARS = {}
 INVISIBLE = {0x200B, 0x200C, 0x200D, 0x2060, 0xFE0E, 0xFE0F, 0xFEFF}  # zero-width marks and emoji selectors
+JOINERS = {0x200C, 0x200D}  # (zero-width non-joiner and joiner: kept in the shaped scripts, Persian می‌روی, Hindi क्‌ष)
 
 
 def font_chars(path):
@@ -426,7 +428,7 @@ def drawable_runs(text, path):
     sym = font_chars(FONT_SYMBOLS) if os.path.exists(FONT_SYMBOLS) else frozenset()
     runs, dropped = [], []
     for ch in text:
-        if ord(ch) in INVISIBLE:
+        if ord(ch) in INVISIBLE and not (ord(ch) in JOINERS and LANG.script in languages.SHAPED):
             continue
         if ord(ch) in main:
             kind, c = "m", ch

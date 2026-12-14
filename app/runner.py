@@ -1,7 +1,8 @@
 """Job runner: translates every CBZ dropped in an inbox folder, one job at a time, with nobody watching.
 
   <root>/inbox/     drop a .cbz or .zip here; optional settings for one job in <name>.json beside it
-  <root>/outbox/    <name>.en.cbz (.fr.cbz, ... with "to") and <name>.report.txt when its job finishes
+  <root>/outbox/    <name>.en.cbz and <name>.report.txt when its job finishes (<name>.fr.cbz and
+                    <name>.fr.report.txt with "to": "fr")
   <root>/done/      the original (and its .json), moved here once its job finished
   <root>/failed/    the original, when its job couldn't finish after MAX_ATTEMPTS starts (see the report)
   <root>/work/      one folder per job (pipeline.py --job), kept so a stopped job can resume
@@ -17,6 +18,8 @@ Settings (runner.json, then <name>.json; every key optional):
    "about": "one line about the series", "names": "/path/to/glossary.json", "private": true, "workers": 6, "vram": 10,
    "to": "en"}
 to: the language to translate into (languages.py; default English). The names glossary is used only for English.
+Settings that can't be used (bad JSON, a language not offered, Kazakh or Mongolian with hymt) never get better by
+trying again: the chapter goes to failed/ with a report in outbox/; a runner.json that can't be used stops the runner.
 flux_steps (quality mode only): 3 is about a sixth quicker; a small drawing beside the text can smear (pipeline.py).
 private (default true): page names and text stay out of the console and the report (see pipeline.py).
 
@@ -138,10 +141,12 @@ class GpuLock:
         self.f.close()
 
 
-def settings(root, cbz):
+def settings(root, cbz=None):
+    """runner.json's settings, then the chapter's own <name>.json (cbz None: runner.json's alone); ValueError for
+    settings that can't be used."""
     s = dict(DEFAULTS)
-    for f in (root / "runner.json", cbz.with_suffix(".json")):
-        if f.exists():
+    for f in (root / "runner.json", cbz.with_suffix(".json") if cbz is not None else None):
+        if f is not None and f.exists():
             try:
                 s.update(json.loads(f.read_text()))
             except ValueError as e:
@@ -153,17 +158,19 @@ def settings(root, cbz):
     return s
 
 
-def job_id(cbz, private):
-    """The job's folder name: the file's checksum (and, unless private, its name), so a re-added file resumes."""
+def job_id(cbz, private, to="en"):
+    """The job's folder name: the file's checksum (and, unless private, its name), so a re-added file resumes; and
+    the language for another than English (each its own job: its attempts, its output, its report)."""
     import hashlib
     h = hashlib.sha256()
     with open(cbz, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
+    lang = "" if to == "en" else f"-{to}"
     if private:
-        return f"job-{h.hexdigest()[:12]}"
+        return f"job-{h.hexdigest()[:12]}{lang}"
     stem = "".join(c if c.isalnum() or c in "-_" else "_" for c in cbz.stem)[:40]
-    return f"{stem}-{h.hexdigest()[:10]}"
+    return f"{stem}-{h.hexdigest()[:10]}{lang}"
 
 
 def move_aside(src, folder):
@@ -191,7 +198,8 @@ def move_aside(src, folder):
 def report(root, cbz, work, out, code, s, attempts):
     """A plain-text report next to the output: what happened, per page by number, no page content."""
     mode = s["mode"] + (", FLUX in 3 steps" if s["mode"] == "quality" and s["flux_steps"] == 3 else "")
-    lines = [f"{cbz.name}", f"settings: mode {mode}, translator {s['translator']}, private {s['private']}"]
+    lines = [f"{cbz.name}", f"settings: mode {mode}, translator {s['translator']}, private {s['private']}"
+                            + (f", into {languages.lang(s['to']).name}" if s["to"] != "en" else "")]
     t = work / "timing.json"
     if t.exists():
         sm = json.loads(t.read_text())["summary"]
@@ -205,14 +213,14 @@ def report(root, cbz, work, out, code, s, attempts):
             why = ": ".join(why.split(": ")[:2]) if s["private"] else why
             lines.append(f"  page {num.get(stem, '?')}: kept untranslated ({why})")
     lines.append(f"output: {out.name}" if out.exists() else f"no output (pipeline exit {code})")
-    rep = out.with_name(out.name[:-len(languages.suffix(s["to"]) + ".cbz")] + ".report.txt")
+    rep = out.with_name((out.name[:-len(".en.cbz")] if s["to"] == "en" else out.name[:-len(".cbz")]) + ".report.txt")
     write_whole(rep, "\n".join(lines) + "\n")
     return rep
 
 
 def run_job(root, cbz):
     s = settings(root, cbz)
-    jid = job_id(cbz, s["private"])
+    jid = job_id(cbz, s["private"], s["to"])
     work = root / "work" / jid
     work.mkdir(parents=True, exist_ok=True)
     att_f = work / "runner_attempts"
@@ -335,6 +343,22 @@ def main(argv):
             ok = False
         if not ok:
             log(root, "an inbox file is not a readable CBZ/ZIP; moved to failed/")
+            move_aside(cbz, root / "failed")
+            continue
+        try:  # (settings that can't be used never get better by trying again: not a job's attempt)
+            settings(root)
+        except ValueError as e:
+            log(root, f"runner.json can't be used ({e}); the runner stops: fix it, then start it again")
+            break
+        try:
+            settings(root, cbz)
+        except ValueError as e:
+            rep, k = root / "outbox" / f"{cbz.stem}.report.txt", 2
+            while rep.exists():
+                rep, k = root / "outbox" / f"{cbz.stem} ({k}).report.txt", k + 1
+            (root / "outbox").mkdir(exist_ok=True)
+            write_whole(rep, f"{cbz.name}\nnot translated: its settings can't be used: {e}\n")
+            log(root, "an inbox file's settings can't be used; moved to failed/ (see its report in outbox/)")
             move_aside(cbz, root / "failed")
             continue
         try:

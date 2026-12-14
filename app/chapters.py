@@ -43,6 +43,21 @@ ZIP_ERRORS = (OSError, EOFError, KeyError, ValueError, RuntimeError, NotImplemen
 KEEP_LOG = 300  # lines of the command's messages kept per chapter
 
 
+def same_file(a, b):
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def file_clash(ch, chapters):
+    """Another chapter in the list whose input is ch's translation file, or whose translation is ch's input (a raw
+    named ch.ja.cbz beside ch.cbz going into Japanese): translating one would write over the other's original, and
+    removing an upload would delete it. None when there is none."""
+    return next((c for c in chapters if c is not ch and (any(same_file(p, ch.out) for p in c.paths)
+                                                          or any(same_file(p, c.out) for p in ch.paths))), None)
+
+
 def into(o):
     """The name of the language a chapter's settings translate into ("English", "French"), for Edit text's labels."""
     target = languages.LANGS.get(o.get("target") or "en")
