@@ -3,6 +3,7 @@ were given (translate.earlier), not only the previous page's English. Hy-MT2 sti
 No GPU, no network: DeepSeek, Hy-MT2 and the grouping are stand-ins. Run from app/:
   .venv/bin/python -I tests/chapter_context_test.py
 """
+import io
 import json
 import sys
 import tempfile
@@ -12,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import group  # noqa: E402
 import translate  # noqa: E402
+
+real_chat = translate.chat
 
 fails = []
 
@@ -104,16 +107,74 @@ def main():
                    and asked[-1]["earlier_pages"] == [[{"text": "追ってくるわ！", "en": "They're after us!"}]])
         fail_p2 = False
 
-        # Hy-MT2 (offline): the previous page's English in its background, as before
+        # Hy-MT2 (offline): the last 3 pages' source and English in its background (HY), greedy
         prompts = []
         translate.chat = lambda prompt, *a, **k: prompts.append(prompt) or json.dumps(
             {"1": "It'll run out of magic soon.", "2": "Then we attack."})
         translate.BACKEND["name"] = "hymt"
         ctx = translate.earlier([page(1, 3), {"blocks": [{"src": "あきらめないのね", "text": "She won't give up."}]}])
         e = translate.translate_page("p3", {}, "", ctx)
-        expect("Hy-MT2 gets the previous page's English, not the earlier pages' source",
-               "Previous page:\nShe won't give up.\n" in prompts[0] and "s1.0" not in prompts[0]
-               and "e1.0" not in prompts[0] and e["blocks"][1]["text"] == "Then we attack.")
+        expect("Hy-MT2 gets the earlier pages' source and English, oldest first",
+               "Earlier in this chapter (original → English):\ns1.0 → e1.0\ns1.1 → e1.1\ns1.2 → e1.2\n"
+               "あきらめないのね → She won't give up.\n" in prompts[0] and e["blocks"][1]["text"] == "Then we attack.")
+        prompts.clear()
+        translate.translate_page("p3", {}, "", translate.earlier([page(n, 30) for n in range(1, 6)]))
+        bg = prompts[0].split("[Background Information]\n")[1].split("\n\n")[0]
+        expect("...the last 3 pages, at most 40 balloons (the oldest lines go first)",
+               bg.count("\n") == 40 and "s4.20 → e4.20" in bg and "s4.19" not in bg and "s3." not in bg
+               and "s5.29 → e5.29" in bg)
+        prompts.clear()
+        translate.translate_page("p3", {}, "", translate.earlier([page(n, 5) for n in range(1, 5)]))
+        bg = prompts[0].split("[Background Information]\n")[1].split("\n\n")[0]
+        expect("...from short pages, exactly the last 3 (the 3-page limit, not the 40 balloons)",
+               bg.count("\n") == 15 and "s2.0 → e2.0" in bg and "s1." not in bg)
+        long = [{"blocks": [{"src": "長" * 300 + str(i), "text": f"Line {i}."} for i in range(10)]}]
+        prompts.clear()
+        translate.translate_page("p3", {}, "", translate.earlier(long))
+        bg = prompts[0].split("[Background Information]\n")[1].split("\n\n")[0]
+        expect(f"...and at most {translate.HY['chars']} characters of them, the newest kept (a request must fit the "
+               "server's context)", len(bg) <= translate.HY["chars"] + 60 and "Line 9." in bg and "Line 0." not in bg)
+        refused = []
+
+        def refuse(prompt, *a, **k):
+            refused.append(prompt)
+            if len(refused) == 1:
+                raise RuntimeError("translation request rejected (HTTP 400): the request exceeds the context size")
+            return "One block."
+        translate.chat = refuse
+        e = translate.translate_page("p3", {}, "", ctx)
+        expect("a page request the server refuses: its blocks go one at a time without the chapter's history",
+               len(refused) == 3 and all("Earlier in this chapter" not in q for q in refused[1:])
+               and e["blocks"][0]["text"] == "One block.")
+        translate.chat = lambda prompt, *a, **k: prompts.append(prompt) or json.dumps(
+            {"1": "It'll run out of magic soon.", "2": "Then we attack."})
+        translate.HY["earlier"] = 0
+        prompts.clear()
+        translate.translate_page("p3", {}, "", ctx)
+        expect("...and with HY earlier 0 the previous page's English, as before",
+               "Previous page:\nShe won't give up.\n" in prompts[0] and "s1.0" not in prompts[0])
+        translate.HY["earlier"] = 3
+        sent = []
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        real = translate.urllib.request.urlopen
+        translate.urllib.request.urlopen = lambda req, timeout=None: sent.append(json.loads(req.data)) or Answer(
+            json.dumps({"choices": [{"message": {"content": "Hi"}}]}).encode())
+        translate.chat = real_chat
+        try:
+            translate.chat("x")
+            translate.HY["greedy"] = False
+            translate.chat("x")
+        finally:
+            translate.HY["greedy"], translate.urllib.request.urlopen = True, real
+        expect("Hy-MT2 answers greedily (temperature 0, top_k 1); off, the model card's sampling",
+               (sent[0]["temperature"], sent[0]["top_k"]) == (0.0, 1) and (sent[1]["temperature"], sent[1]["top_k"])
+               == (0.7, 20))
         translate.BACKEND["name"] = "deepseek"
     print("chapter context test:", "FAILED: " + "; ".join(fails) if fails else "all passed")
     return 1 if fails else 0

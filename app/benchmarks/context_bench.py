@@ -12,7 +12,9 @@ to out/context_bench/ (git-ignored).
       -> runs/NAME.json; a translate.py without earlier() gets the previous page's English, 12 lines, as before;
       ABOUT=TEXT gives every page that series line (the pipeline's --about); SERIES=1 runs the episodes one after
       another, in order, each starting with the names the ones before it used (what a series' memory would do);
-      SERIES=glossary hands those names on as the glossary instead (sent whole, as a names glossary is)
+      SERIES=glossary hands those names on as the glossary instead (sent whole, as a names glossary is);
+      BACKEND=hymt translates with Hy-MT2 (the offline translator; a llama-server at MT_URL, SEED=N its seed)
+      and makes no API request
   .venv/bin/python -I benchmarks/context_bench.py pair OLD NEW N
       judge/pairN.md: the two runs as X and Y, in a random order per episode; the key goes to keys/pairN.json
   .venv/bin/python -I benchmarks/context_bench.py unblind N...
@@ -135,6 +137,19 @@ def fetch():
     (OUT / "chapters_ja.json").write_text(json.dumps(chapters, ensure_ascii=False, indent=1))
 
 
+def offline_guard(tr):
+    """BACKEND: hymt (Hy-MT2; the translator's DeepSeek request then refuses, so nothing reaches the paid API even from
+    another revision's code) or deepseek; anything else stops the run."""
+    name = os.environ.get("BACKEND", "deepseek")
+    if name not in ("hymt", "deepseek"):
+        raise SystemExit(f"BACKEND={name}: hymt or deepseek")
+    if name == "hymt":
+        def no_api(*a, **k):
+            raise SystemExit("an offline run asked the API")
+        tr.ds_chat = no_api
+    return name
+
+
 def run(module, name):
     import importlib.util
     sys.path.insert(0, str(ROOT))
@@ -142,7 +157,10 @@ def run(module, name):
     tr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tr)
     tr.ROOT = ROOT  # the repo's .env, wherever the file is
-    tr.BACKEND["name"] = "deepseek"
+    tr.BACKEND["name"] = offline_guard(tr)
+    offline = tr.BACKEND["name"] == "hymt"
+    if os.environ.get("SEED"):
+        tr.PARAMS["seed"] = int(os.environ["SEED"])
     chapters = json.loads((OUT / "chapters_ja.json").read_text())
     about = os.environ.get("ABOUT", "")
     series = {} if os.environ.get("SERIES") else None  # the names of the episodes before, with SERIES=1
@@ -155,8 +173,11 @@ def run(module, name):
             blocks = [{"src": b["src"]} for b in p["blocks"]]
             todo = {str(i + 1): i for i in range(len(blocks))}
             t = time.time()
-            eng, found = tr.ds_translate(p["stem"], blocks, todo, glossary, about,
-                                         tr.earlier(done) if hasattr(tr, "earlier") else previous, names)
+            ctx = tr.earlier(done) if hasattr(tr, "earlier") else previous
+            if offline:  # (Hy-MT2 lists no names; how the page was asked is kept)
+                (eng, mode), found = tr.hy_translate(p["stem"], blocks, todo, glossary, about, ctx), {}
+            else:
+                (eng, found), mode = tr.ds_translate(p["stem"], blocks, todo, glossary, about, ctx, names), "page"
             dt = time.time() - t
             for k, i in todo.items():
                 blocks[i]["text"] = eng.get(k, "")
@@ -164,7 +185,7 @@ def run(module, name):
             done.append(entry)
             previous = [b["text"] for b in entry["blocks"]][-12:]
             tr.remember(names, entry)
-            pages.append({"stem": p["stem"], "seconds": round(dt, 2), "names": found,
+            pages.append({"stem": p["stem"], "seconds": round(dt, 2), "names": found, "mode": mode,
                           "blocks": [{**b, "en": blocks[i]["text"]} for i, b in enumerate(p["blocks"])]})
         if series is not None:
             for k, v in names.items():
@@ -173,6 +194,8 @@ def run(module, name):
     t0 = time.time()
     with ThreadPoolExecutor(1 if series is not None else 4) as ex:  # four episodes at a time, or in order
         res = dict(ex.map(chapter, chapters))
+    if offline and tr.USAGE["requests"]:  # (.env may point at a paid provider: an offline run must not use it)
+        raise SystemExit(f"an offline run made {tr.USAGE['requests']} API requests")
     (OUT / "runs").mkdir(parents=True, exist_ok=True)
     (OUT / "runs" / f"{name}.json").write_text(json.dumps(
         {"module": str(module), "about": about, "seconds": round(time.time() - t0, 1), "usage": tr.USAGE,
