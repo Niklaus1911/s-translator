@@ -2934,15 +2934,34 @@ page is lettered.
   like any other.
 - A balloon DeepSeek leaves out, or one whose request fails, still fails its page: resume asks again.
 
+**The code review** (before merging) found three more things; each was checked and fixed:
+- **`reletter.py` answered with more than JSON.** The letterer prints a line for a balloon without English, and
+  `reletter.py` (Edit text's Letter again, in both apps) printed its JSON answer to the same stdout. The apps then
+  found no JSON and said "That didn't work", although the page had been lettered again. Now `reletter.py` sends
+  everything but its answer to stderr.
+- **A failed retry became "no English" for good.** `fix_cjk`'s retry could fail (the request failing, or the
+  balloon left out), and the line was then stripped and kept as "no English", which resume never asks again. Now
+  that is a failed balloon, so resume asks again. "No English" is kept for a translator that answered with no word.
+- **Grouped with English, a balloon without lost its text.** When the letterer's group held two script blocks (the
+  script grouped otherwise, as after a change to `group.py`), the empty one's text vanished under the other's
+  English. It is now a block of its own, and gets its original text back. A group with English only, or none, is
+  built as before.
+- The apps' "Machine translation:" line for a balloon fixed by hand now says "none (the translator gave no
+  English)" instead of nothing.
+
 **Tests:**
-- `tests/keep_source_test.py`, 6 checks, on a synthetic page:
+- `tests/keep_source_test.py`, 8 checks, on a synthetic page:
+  - the measuring pass still finds the page's size;
   - the balloon with no English gets its original pixels back, with the reason;
   - the other balloon is lettered in English;
   - once given English, it is lettered too;
-  - a page with no English at all is its original, and has no size of its own.
+  - a page with no English at all is its original, and has no size of its own;
+  - grouped with a balloon in English, it still gets its text back;
+  - `reletter.py` run as the apps run it answers with JSON alone, listing the balloon and its reason.
 
-  The checks for the reason fail with `main`'s `letter.py`.
-- `tests/translate_guards_test.py`: no English is marked, and the page isn't failed.
+  The checks for the reason fail with `main`'s `letter.py`, and the last three with this change's first version.
+- `tests/translate_guards_test.py`: no English is marked and the page isn't failed; a retry with no answer, or one
+  whose request fails, is a failed balloon.
 
 ## Requirement: user-selectable modes
 

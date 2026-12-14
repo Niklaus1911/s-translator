@@ -136,7 +136,8 @@ class Editor(QtWidgets.QFrame):
             ed.textChanged.connect(lambda: self.undo.setEnabled(self.go.isEnabled() and self.can_undo()))
             self.form.addWidget(ed)
             if blk["fix"] is not None:
-                self.form.addWidget(label(f"Machine translation: {blk['machine']}", size=0.9, muted=True, wrap=True))
+                machine = blk["machine"] or "none (the translator gave no English)"
+                self.form.addWidget(label(f"Machine translation: {machine}", size=0.9, muted=True, wrap=True))
             self.fields.append((blk, ed))
         self.undo.setEnabled(self.can_undo())
         if b.get("kind") == "source-kept" and b.get("why") == "no English":

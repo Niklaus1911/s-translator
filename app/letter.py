@@ -515,12 +515,23 @@ def load_blocks(stem, script):
             if any(f in f2b for f in g["files"]):
                 print(f"  ! {stem}: group {g['files']} has no text of its own (its script block went to another group)")
             continue  # no text for this block (not in the script: e.g. the other half of a spread)
-        files = [f for f in g["files"] if f not in kept] or g["files"]
-        bs = [boxes[f] for f in files]
-        x0, y0 = min(b[0] for b in bs), min(b[1] for b in bs)
-        x1, y1 = max(b[2] for b in bs), max(b[3] for b in bs)
-        blocks.append({"box": [max(0, int(x0)), max(0, int(y0)), int(math.ceil(x1)), int(math.ceil(y1))],
-                       "text": " ".join(script["blocks"][k]["text"] for k in ks), "files": files})
+        # a script block with no English (translate.py's no_english) beside ones with English: a block of its own,
+        # so its original text is put back instead of vanishing under the others' English
+        empty = [k for k in ks if not script["blocks"][k]["text"].strip()]
+        parts = [ks] if len(empty) in (0, len(ks)) else [[k for k in ks if k not in empty]] + [[k] for k in empty]
+        for part in parts:
+            if len(parts) == 1:  # (as it always was)
+                files = [f for f in g["files"] if f not in kept] or g["files"]
+            elif part is parts[0]:  # the English: every crop of the group but those of the blocks without
+                files = [f for f in g["files"] if f not in kept and f2b.get(f) not in empty] or \
+                    [f for f in g["files"] if f2b.get(f) not in empty]
+            else:
+                files = [f for f in g["files"] if f2b.get(f) in part]
+            bs = [boxes[f] for f in files]
+            x0, y0 = min(b[0] for b in bs), min(b[1] for b in bs)
+            x1, y1 = max(b[2] for b in bs), max(b[3] for b in bs)
+            blocks.append({"box": [max(0, int(x0)), max(0, int(y0)), int(math.ceil(x1)), int(math.ceil(y1))],
+                           "text": " ".join(script["blocks"][k]["text"] for k in part), "files": files})
     return blocks
 
 

@@ -145,7 +145,10 @@ file is the rules and the working habits that aren't obvious from the code.
   gag came back `""` and failed its page 7 times in 8 (FINDINGS, "Context, a second look"). English that still comes
   out with no word in it (`fix_cjk` stripped a line of source characters, "魔法！" to "！", a blank Hy-MT2 answer) stays
   in the script with empty text, marked `no_english`: the page doesn't fail, `letter.py` puts that balloon's original
-  text back (layout `"why": "no English"`), and Edit text can give it English (`tests/keep_source_test.py`).
+  text back (layout `"why": "no English"`; a block of its own even when grouped with English), and Edit text can
+  give it English (`tests/keep_source_test.py`). A `fix_cjk` retry that got no answer is a failed balloon instead,
+  so resume asks again. `reletter.py` writes only its JSON answer to stdout (the apps parse it); the letterer's
+  lines go to stderr.
   `translate.CJK` is every script the comic fonts lack (kana, ideographs, Hangul with its jamo, CJK punctuation,
   half-width forms). A line `fix_cjk` asks again gets the page's own names, its own listed names are kept, and a
   page's names are checked again against its final English (`tests/translate_guards_test.py`). Hy-MT2 gets the

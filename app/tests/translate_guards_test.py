@@ -71,6 +71,21 @@ def main():
         expect("...and the page isn't failed: the rest of it is lettered", not translate.failed(e))
         e = page([{"1": "魔法！", "2": "Fine.", "names": {}}, {"1": "「魔法」！"}])
         expect("...also when only a mark is left (\"魔法！\" to \"！\"): no word, no English", no_english(e))
+        e = page([{"1": "魔法", "2": "Fine.", "names": {}}])  # asked again: the stand-in has no answer left ({})
+        expect("asked again and no answer came (the balloon left out): a failed balloon, so resume asks again",
+               [b["text"] for b in e["blocks"]] == ["Fine."] and translate.failed(e))
+        it = iter([{"1": "魔法", "2": "Fine.", "names": {}}])
+
+        def failing(messages, *a, **k):
+            try:
+                return next(it)
+            except StopIteration:
+                raise RuntimeError("DeepSeek request failed 4 times: test") from None
+        translate.ds_chat = failing
+        with contextlib.redirect_stdout(io.StringIO()):
+            e = translate.translate_page("p1", {}, "", [], {})
+        expect("...the same when the request asking again failed (no credit, no network)", translate.failed(e)
+               and not any(b.get("no_english") for b in e["blocks"]))
         e = page([{"1": "Haha ㅋㅋㅋ", "2": "Fine.", "names": {}}, {"1": "Haha ㅋㅋㅋ"}])
         expect("Hangul jamo (ㅋㅋㅋ) count as source characters: asked again, then stripped",
                [b["text"] for b in e["blocks"]] == ["Haha", "Fine."] and len(asked) == 2)

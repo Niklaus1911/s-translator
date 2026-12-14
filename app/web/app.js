@@ -1357,7 +1357,8 @@ function viewerScreen(id) {
           kids.push(h("div", {class: "src"}, h("h3", {text: "Original · as read"}), h("p", {text: blk.src || "(no text read)"}),
             blk.alt && blk.alt !== blk.src && h("div", {class: "hint", text: `Other reading: ${blk.alt}`})),
             h("h3", {text: "English"}), area,
-            blk.fix != null && h("div", {class: "hint", text: `Machine translation: ${blk.machine}`}));
+            blk.fix != null && h("div", {class: "hint", text: `Machine translation: ${blk.machine
+              || "none (the translator gave no English)"}`}));
         }
         if (b.kind === "source-kept" && b.why === "no English") {
           kids.push(h("div", {class: "box warn", text: "The translator gave no English for this balloon, so its "

@@ -5,8 +5,10 @@ model. Run from app/:
   .venv/bin/python -I tests/keep_source_test.py
 """
 import json
+import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +89,37 @@ def main():
         expect("a page with no English at all: its original text everywhere, no size of its own",
                size is None and [e.get("why") for e in layout] == ["no English", "no English"]
                and np.array_equal(np.asarray(canvas.convert("RGB")), orig))
+        # a group that holds both script blocks (the script grouped otherwise, e.g. before a change to group.py):
+        # the one without English is a block of its own, and gets its original text back
+        real = group.group_blocks
+        group.group_blocks = lambda stem: [{"files": ["00.png", "01.png"]}]
+        script["blocks"][0]["text"], script["blocks"][1]["text"] = "Hello there, my friend.", ""
+        canvas, layout = letter.letter_page("p1", script)
+        group.group_blocks = real
+        x0, y0, x1, y1 = BOXES[1]
+        expect("grouped with a balloon in English, the one without still gets its original text back",
+               [e.get("why") for e in layout].count("no English") == 1
+               and np.array_equal(np.asarray(canvas.convert("RGB"))[y0:y1, x0:x1], orig[y0:y1, x0:x1]))
+
+        # reletter.py (Edit text's Letter again, in both apps): its answer is JSON alone on stdout, though the
+        # letterer prints a line for the balloon without English
+        (tmp / "job.json").write_text(json.dumps({"pages": [{"stem": "p1", "name": "p1.png", "ext": ".png",
+                                                             "file": "p1.png"}], "options": {"format": "same"}}))
+        script["blocks"][0]["text"], script["blocks"][1]["text"] = "Hello there, my friend.", ""
+        (tmp / "translation.json").write_text(json.dumps({"p1": script}, ensure_ascii=False))
+        with zipfile.ZipFile(tmp / "ch.en.cbz", "w") as z:
+            z.write(tmp / "pages" / "p1.png", "p1.png")
+        r = subprocess.run([sys.executable, "-I", str(ROOT / "reletter.py"), "page", str(tmp), "p1",
+                            str(tmp / "ch.en.cbz")], input=b"", capture_output=True, cwd=ROOT, timeout=300)
+        try:
+            answer = json.loads(r.stdout)
+        except ValueError:
+            answer = None
+        expect("reletter.py answers with JSON alone (the letterer's lines go to stderr)",
+               r.returncode == 0 and isinstance(answer, dict) and b"no English" in r.stderr)
+        expect("...and lists the balloon without English, its reason and its empty English, for Edit text",
+               isinstance(answer, dict) and any(b.get("why") == "no English" and [x["machine"] for x in b["blocks"]]
+                                                == [""] for b in answer["balloons"]))
     print("keep source test:", "FAILED: " + "; ".join(fails) if fails else "all passed")
     return 1 if fails else 0
 

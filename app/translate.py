@@ -55,20 +55,29 @@ def fix_cjk(stem, blocks, glossary, about, previous, names=None):
         t = b.get("text")
         if not t or b.get("passthrough") or not CJK.search(t):
             continue
+        answered = False
         try:
             if BACKEND["name"] == "deepseek":
                 out, more = ds_translate(stem, blocks, {"1": i}, glossary, about, previous, names)
-                new = out.get("1", t)
+                new, answered = out.get("1", t), "1" in out
                 for k, v in more.items():
                     found.setdefault(k, v)
             else:
                 new = chat(terminology(glossary, b["src"]) + "Translate the following text into English. Note that you "
                            "should only output the translated result without any additional explanation:\n\n" + b["src"])
+                answered = True
         except RuntimeError:
             new = t
         if CJK.search(new):
             new = re.sub(r"\s{2,}", " ", CJK.sub("", new)).strip()
             b["cjk_removed"] = True
+            if not answered and not re.search(r"\w", new):
+                # asked again, no answer came (the request failed, or the balloon was left out): a failed balloon,
+                # which resume asks again, not "no English" kept for good
+                print(f"{stem}: asked again for {b['files']}, no answer", flush=True)
+                del b["text"]
+                b["skip"] = "translation failed: asked again for English, no answer"
+                continue
         print(f"{stem}: CJK characters in the English of {b['files']}: {t!r} -> {new!r}", flush=True)
         b["text"] = new
     return found
