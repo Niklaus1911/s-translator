@@ -12,6 +12,7 @@ chapter's .en.cbz rewritten with the new page. CPU only: no GPU, no translator. 
 Prints {"balloons": [...], "fixes": how many of the job's fixes apply} as JSON (the source and English text go to
 the app that asked, never to a log). Holds the job's lock (<job>.lock, as pipeline.py does while it runs), so it
 never letters a page while the pipeline works on the same job: then it exits 4 and changes nothing."""
+import contextlib
 import fcntl
 import json
 import os
@@ -60,7 +61,7 @@ def balloons(job, stem):
     for n, b in enumerate(letter.load_blocks(stem, shown)):  # the letterer's own blocks, in the layout's order
         lay = layout[n] if n < len(layout) and layout[n]["box"] == b["box"] else {}
         ks = sorted({by_file[f] for f in b["files"] if f in by_file})
-        out.append({"box": b["box"], "text_box": lay.get("text_box"), "kind": lay.get("kind"),
+        out.append({"box": b["box"], "text_box": lay.get("text_box"), "kind": lay.get("kind"), "why": lay.get("why"),
                     "tight": bool(lay.get("tight")),
                     "size": lay.get("size"), "page_size": lay.get("page_size"),
                     "blocks": [{"key": edits.key(entry["blocks"][k]), "src": entry["blocks"][k].get("src", ""),
@@ -172,17 +173,20 @@ def main(argv):
         return 2
     job = Path(argv[1]).resolve()
     setup(job)
-    try:
-        if argv[0] == "balloons":
-            held = lock(job)  # noqa: F841  (the pipeline rewrites what this reads)
-            bs = balloons(job, argv[2])
-        else:
-            data = sys.stdin.read() if not sys.stdin.isatty() else ""
-            bs = page(job, argv[2], Path(argv[3]).resolve(), json.loads(data) if data.strip() else None)
+    out = sys.stdout  # its JSON only: what the letterer prints along the way ("! no English ...") goes to stderr,
+    try:  # else the app reading the answer finds no JSON
+        with contextlib.redirect_stdout(sys.stderr):
+            if argv[0] == "balloons":
+                held = lock(job)  # noqa: F841  (the pipeline rewrites what this reads)
+                bs = balloons(job, argv[2])
+            else:
+                data = sys.stdin.read() if not sys.stdin.isatty() else ""
+                bs = page(job, argv[2], Path(argv[3]).resolve(), json.loads(data) if data.strip() else None)
+            answer = json.dumps(result(job, bs), ensure_ascii=False)
     except Busy as e:
         print(f"Busy: {e}", file=sys.stderr)
         return 4
-    print(json.dumps(result(job, bs), ensure_ascii=False))
+    print(answer, file=out)
     return 0
 
 
