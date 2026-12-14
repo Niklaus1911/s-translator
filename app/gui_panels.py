@@ -298,7 +298,8 @@ class Options(QtWidgets.QWidget):
         self.names = QtWidgets.QLineEdit()
         self.names.setPlaceholderText("A JSON file")
         self.names.setToolTip('A JSON glossary {"source name": "English name"} so names stay the same in every '
-                              "chapter (example: app/glossaries/)")
+                              "chapter. Each chapter adds the names it used that the glossary lacks (not to the "
+                              "examples in app/glossaries/)")
         self.names.setClearButtonEnabled(True)
         self.bad_names = warning()
         about, names = label("About the series", size=0.95), label("Names glossary", size=0.95)

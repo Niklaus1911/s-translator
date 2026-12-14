@@ -201,7 +201,9 @@ remembered. What the desktop app does is there, laid out for a small screen:
 - **Its own list** (`~/s-translator-jobs/web/web.json`), but the same jobs and the same GPU as the desktop app, the
   command and the runner: they take turns, and a chapter translated in one is reused by the others.
 - **Names glossaries** are made in the browser (Settings, the pencil beside Names glossary) and kept in
-  `~/s-translator-jobs/web/glossaries`.
+  `~/s-translator-jobs/web/glossaries`. Each chapter translated with one adds the names it used to it, and its line
+  says how many; they are at the end of the glossary's list, to check. Correct a wrong one there: a name removed
+  comes back with the next chapter that uses it.
 
 | Option | Does |
 |---|---|
@@ -236,7 +238,7 @@ cleanly; the same command again continues where it stopped, also after a crash o
 | `--offline` | Translate with the local Hy-MT2-7B: no internet, slower, weaker on damaged text |
 | `--think` | DeepSeek's thinking mode: repairs more damaged OCR text, about 5× slower to translate |
 | `--about "…"` | One line about the series for the translator (genre, who is who, what the pages don't say, such as a character's gender) |
-| `--names FILE` | A JSON glossary `{"source name": "English name"}`, so names stay the same in every chapter (within a chapter a name keeps the English it got first; this list overrides it) |
+| `--names FILE` | A JSON glossary `{"source name": "English name"}`, so names stay the same in every chapter (within a chapter a name keeps the English it got first; this list overrides it). Each chapter adds the names it used that the glossary lacks (the job's console log lists them, except with `--private`), so the next chapter spells them the same; fix a spelling in the file (the app's own examples in `app/glossaries/` are never changed) |
 | `-o FILE`, `--out-dir DIR` | Where the translation goes (one chapter / all of them) |
 | `--force` | Translate again even if the output exists |
 | `--private` | Page numbers and counts only on the screen; the stages' own output goes to the job's `private.log` |

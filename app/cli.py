@@ -77,7 +77,8 @@ def parse(argv):
                    help="one line about the series for the translator (genre, who is who)")
     g.add_argument("--names", metavar="FILE",
                    help='a JSON glossary {"source name": "English name"} so names stay the same in every '
-                        "chapter (example: app/glossaries/)")
+                        "chapter; each chapter adds the names it used that the glossary lacks (not to the examples "
+                        "in app/glossaries/)")
     o = ap.add_argument_group("output")
     o.add_argument("-o", "--out", metavar="FILE", help="the output file (only with one chapter)")
     o.add_argument("--out-dir", metavar="DIR", help="save the translations in DIR instead of next to the inputs")
@@ -259,6 +260,12 @@ class ProgressLine:
             print()
 
 
+def names_line(n):
+    """What a chapter says when it added names to its glossary (a count: the names are page text; chapters.py reads
+    it for the desktop and web apps)."""
+    return f"{n} new name{'s' if n > 1 else ''} added to the names glossary"
+
+
 def summary(job):
     try:
         sm = json.loads((job / "timing.json").read_text())["summary"]
@@ -350,6 +357,8 @@ def run_chapter(i, total, label, paths, out, args, say):
         say(f"  done: {where}{details}")
         for f in fails:
             say(f"    {f}")
+        if sm and sm.get("names_added"):
+            say(f"    {names_line(sm['names_added'])}")
         if args.discard_job:
             discard(job)
         return 1 if kept or code == 1 else 0

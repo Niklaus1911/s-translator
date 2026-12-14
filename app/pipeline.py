@@ -29,7 +29,8 @@ Usage: .venv/bin/python -I pipeline.py IN [IN ...] [-o OUT.cbz] [--mode fast|qua
   --flux-steps  FLUX's steps per region: 4 (default), or 3: a fifth less time per region, but a small drawing right
                 beside the text can come out smeared (FINDINGS, "Quality mode: can FLUX cost less?")
   --translator  deepseek (default, the API) | hymt (Hy-MT2-7B, local, offline)
-  --about       one line about the series for the translator; --names: a name list (glossary JSON)
+  --about       one line about the series for the translator; --names: a name list (glossary JSON), to which the
+                chapter adds the names it used that the list lacks (not to the examples in app/glossaries)
   --script      letter this translation (a translate.py output keyed by page stem) instead of translating
   --job         work folder (default out/jobs/<input name>); the stage files stay there for inspection
   --vram        GB of VRAM PyTorch may hold (default 10; less while FLUX's server is up)
@@ -121,6 +122,16 @@ def checkpoint(name):
     """Test hook for the resume tests: PIPELINE_KILL_AT=<name> kills the job right here, as a crash would."""
     if os.environ.get("PIPELINE_KILL_AT") == name:
         os.kill(os.getpid(), signal.SIGKILL)
+
+
+def digest(text):
+    return hashlib.sha256(str(text).encode()).hexdigest()[:16]
+
+
+def name_digests(names):
+    """A glossary as job.json keeps it: {digest of the source name: digest of its English}. Enough to tell on resume
+    what was added or changed, without page text in job.json (with --private it has none)."""
+    return {digest(k): digest(v) for k, v in names.items()}
 
 
 def sha256_of(paths):
@@ -827,7 +838,8 @@ def main(argv):
     ap.add_argument("--translator", choices=["deepseek", "hymt"], default="deepseek",
                     help="deepseek (the API, default) or hymt (Hy-MT2-7B, local and offline)")
     ap.add_argument("--about", default="", help="one line about the series, for the translator")
-    ap.add_argument("--names", help='a JSON glossary {"source name": "English name"}')
+    ap.add_argument("--names", help='a JSON glossary {"source name": "English name"}; the names the chapter used '
+                    "that it lacks are added to it")
     ap.add_argument("--workers", type=int, default=None, help="lettering processes (default: from free RAM)")
     ap.add_argument("--sequential", action="store_true", help="no overlap between GPU, translation and lettering")
     ap.add_argument("--private", action="store_true",
@@ -874,6 +886,11 @@ def main(argv):
             "private": a.private, "names": sha256_of([a.names]) if a.names else None,
             "script": sha256_of([a.script]) if a.script else None}
     sha = sha256_of(a.inputs)
+    try:  # the glossary as it is now: the job records it, and on resume a glossary that only gained names since
+        names_now = json.loads(Path(a.names).read_text()) if a.names else None  # (learned) is no other setting
+    except (OSError, ValueError):
+        names_now = None
+    names_digest = name_digests(names_now) if isinstance(names_now, dict) else None
     meta, retranslate, reletter = None, None, False
     if a.resume and (job / "job.json").exists():
         try:
@@ -887,6 +904,20 @@ def main(argv):
             print(f"{job} holds a job for another input, eraser, --flux-steps or --private setting; run without "
                   "--resume to start over", file=sys.stderr)
             sys.exit(3)
+        was = meta.get("names_glossary") if meta else None
+        if old.get("names") != opts["names"] and isinstance(was, dict) and isinstance(names_now, dict):
+            now = name_digests(names_now)
+            added = [k for k in names_now if digest(k) not in was]
+            try:  # the source text of the pages already translated
+                done = json.loads((job / ("translation_final.json" if (job / "translation_final.json").exists()
+                                          else "translation.json")).read_text())
+                src = " ".join(b.get("src", "") for e in done.values() for b in e.get("blocks", []))
+            except (OSError, ValueError, AttributeError):
+                src = None
+            if all(now.get(k) == v for k, v in was.items()) and src is not None and not any(k in src for k in added):
+                # names were only added (by another chapter of the series, or by hand), none that the pages
+                # translated so far hold: they would have been spelled another way there, so then it translates again
+                old["names"] = opts["names"]
         if meta is not None:
             changed = sorted(k for k in opts if old.get(k) != opts[k])
             text = [k for k in changed if k not in LETTER_OPTS]
@@ -936,7 +967,7 @@ def main(argv):
         for pg in meta["pages"]:
             prog.redo(pg["stem"], stale[0])
         forget_translation(job, prog)
-        meta["revs"], meta["options"] = dict(STEP_REVS), opts
+        meta["revs"], meta["options"], meta["names_glossary"] = dict(STEP_REVS), opts, names_digest
         durable_write(job / "job.json", json.dumps(meta, indent=1))
         say(f"the {'reader' if stale[0] == 'read' else 'eraser'} changed since this job ran: "
             + ("reading" if stale[0] == "read" else "erasing (the pages read are kept)") + " and translating again")
@@ -948,7 +979,7 @@ def main(argv):
         forget_lettering(job, prog)
         say("another output format: the translations are kept; lettering again")
     if retranslate or reletter:
-        meta["options"] = opts
+        meta["options"], meta["names_glossary"] = opts, names_digest
         durable_write(job / "job.json", json.dumps(meta, indent=1))
     if meta is None:
         try:
@@ -957,8 +988,8 @@ def main(argv):
             print(f"INPUT REFUSED: {e}", flush=True)
             sys.exit(5)
         os.sync()  # the pages are on disk before job.json says they are there
-        durable_write(job / "job.json", json.dumps({"sha256": sha, "options": opts, "revs": STEP_REVS, "pages": pages},
-                                                   indent=1))
+        durable_write(job / "job.json", json.dumps({"sha256": sha, "options": opts, "revs": STEP_REVS, "pages": pages,
+                                                    "names_glossary": names_digest}, indent=1))
         resumed = False
     else:
         pages, resumed = meta["pages"], True
@@ -1024,11 +1055,12 @@ def main(argv):
 
     ready = queue.Queue()
     progress = {"translated": 0}
+    chapter_names = {}  # the chapter's names, each with the English it got first (learned into --names at the end)
 
     def translation_lane():  # pages arrive in reading order; each is lettered (measuring pass) once translated
         # done: the chapter's translated pages so far (the next page's context, translate.earlier); names: the
-        # chapter's names so far, each with the English it got first
-        done, names = [], {}
+        # chapter's names so far
+        done, names = [], chapter_names
         for _ in stems:
             stem = ready.get()
             if stem in failed:
@@ -1214,6 +1246,21 @@ def main(argv):
     finally:
         if gpu is not None:
             gpu.close()
+    added = {}
+    if a.names and given is None:  # a series' memory: the names the chapter used go into its glossary
+        try:
+            added = translate.learn(a.names, chapter_names)
+        except OSError as e:  # (a glossary that can't be written: the chapter goes on without)
+            added = {}
+            say(f"  ! the new names were not added to the names glossary ({type(e).__name__})")
+        if added:
+            say(f"  {len(added)} new name{'s' * (len(added) > 1)} added to the names glossary"
+                + ("" if a.private else ": " + ", ".join(f"{k} = {v}" for k, v in added.items())))
+            # the job's glossary now holds them too (only added: a resume compares the file with this)
+            meta_now = json.loads((job / "job.json").read_text())
+            meta_now["names_glossary"] = {**(meta_now.get("names_glossary") or name_digests(glossary)),
+                                          **name_digests(added)}
+            durable_write(job / "job.json", json.dumps(meta_now, indent=1))
 
     # chapter size from the measuring pass, then the final pass
     rss = []
@@ -1328,7 +1375,8 @@ def main(argv):
                "workers": 0 if a.sequential else a.workers, "total_s": round(total, 1),
                "after_last_gpu_page_s": round(time.time() - t_gpu_done, 1),
                "busy_s": {ln: {k: round(v, 1) for k, v in st.items()} for ln, st in busy.items()},
-               "usage": dict(translate.USAGE), "output": str(out_cbz)}
+               "usage": dict(translate.USAGE), "output": str(out_cbz),
+               "names_added": len(added)}  # (this run's, a count: the names are page text)
     durable_write(job / "timing.json", json.dumps({"summary": summary, "spans": clock.spans}, indent=1))
     durable_write(job / "progress" / "_complete", str(out_cbz))
     status.close()

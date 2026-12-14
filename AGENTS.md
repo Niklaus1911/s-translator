@@ -77,7 +77,8 @@ file is the rules and the working habits that aren't obvious from the code.
   the session.
 - **The owner's media:** run it with `--private` (pipeline) or `"private": true` (runner) and read only the
   console, `timing.json` and the runner's report, never `private.log`, `translation*.json`, the crops or the
-  pages.
+  pages, nor a names glossary their chapters ran with (`~/s-translator-jobs/web/glossaries`, any `--names` file of
+  theirs): chapters add the names on their pages to it.
 
 ## Code map
 
@@ -124,6 +125,16 @@ file is the rules and the working habits that aren't obvious from the code.
   unrelated names. `shorten_page` keeps a line's names (a shorter line that lost one is not taken; a line that is
   nothing but a name is not asked). Hy-MT2 returns no names. Test: `tests/names_test.py` (no GPU, no network, ~1 s;
   FINDINGS, "Names within a chapter").
+- Names from chapter to chapter (the owner's choice, 2026-12-14): when the translation lane ends, `translate.learn`
+  adds the chapter's names that its `--names` glossary lacks to that file (`translate.py --glossary` does the same).
+  An entry already there never changes; a name with an honorific (`HONORIFICS`) is not learned; the glossaries in
+  `app/glossaries` and a file that isn't a JSON object of strings are left alone; a file that can't be written gets
+  one line and the chapter goes on. `job.json` records the glossary a job was translated with, as digests
+  (`names_glossary`, `pipeline.name_digests`, with what it added); on resume a glossary that only gained names counts
+  as unchanged, unless an added name is in a page already translated; a changed or removed name translates again.
+  How many were added goes to `timing.json` (`names_added`), `cli.names_line` under "done", and the chapter's note
+  (`chapters.py`). Test: `tests/series_names_test.py` (no GPU, no network, a few seconds); bench:
+  `context_bench.py run` with `SERIES=1` or `SERIES=glossary` (FINDINGS, "Names from chapter to chapter").
 - Context within a chapter: a DeepSeek page request carries `earlier_pages`, `translate.earlier` of the chapter's
   script entries before it: the last `EARLIER_PAGES` (8) pages, at most `EARLIER_LINES` (120) balloons, each
   balloon's source and English. The translation lane and `translate.py` run on its own build it the same way, from
@@ -205,8 +216,10 @@ file is the rules and the working habits that aren't obvious from the code.
   `access.json`, mode 600, the browsers' tokens as SHA-256, the wait after `FREE` wrong codes); every POST and
   DELETE needs the `X-S-Translator` header and, where the browser sends one, a same-origin `Origin`; a file is only
   ever reached through a chapter's own scan (`Library.version`), an upload's `safe_name`, a glossary's name or a
-  path under a `--browse` folder (`inside`); only an upload's own files are deleted (`remove`); `.env` is only
-  looked at for whether the key is there (`deepseek_key`), and no page offers to set it; no request is logged or put on the terminal
+  path under a `--browse` folder (`inside`); only an upload's own files are deleted (`remove`); a glossary saved
+  under the name it was opened with is refused if the file changed since (`file_version`: a chapter learned names);
+  `.env` is only looked at for whether the key is there (`deepseek_key`), and no page offers to set it; no request is
+  logged or put on the terminal
   (`Server.handle_error`: a browser that went away is no error), and `web-errors.log` (tracebacks: it can hold file
   names) is like `private.log` for the owner's media. The page is
   `app/web/` (`index.html`, `app.css`, `app.js`): no build step, nothing loaded from another site, and never HTML

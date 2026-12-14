@@ -209,10 +209,50 @@ def used_names(found, text, english):
     return out
 
 
+def failed(entry):
+    """Whether a page's translation failed, whole (an "error") or in part (a balloon left untranslated): the pipeline
+    fails such a page, and it is neither context nor a source of names for the chapter."""
+    return "error" in entry or any(str(b.get("skip", "")).startswith("translation failed")
+                                   for b in entry.get("skipped", []))
+
+
 def remember(names, entry):
     """Adds a translated page's names to the chapter's list (in place): a name keeps the English it got first."""
     for k, v in (entry.get("names") or {}).items():
         names.setdefault(k, v)
+
+
+HONORIFICS = ("様", "さま", "さん", "ちゃん", "くん", "先生", "先輩", "님", "씨")  # (not 君, 殿, 氏: they end names too)
+
+
+def learn(path, names):
+    """A series' memory: the names a chapter used that its names glossary doesn't hold yet are added to it, so the
+    next chapter with that glossary spells them the same (the owner's choice, 2026-12-14; FINDINGS, "Names from
+    chapter to chapter"). What the glossary holds is never changed: a spelling is fixed in the file. A name with an
+    honorific ("ワサビ様": "Lord Wasabi") is not learned: its English carries a guess (Lord or Lady) the whole series
+    would keep (ワサビ様 was "Wasabi", "Wasabi-sama", "Master Wasabi" or "Lord Wasabi" from run to run). The
+    glossaries that ship with the app (app/glossaries) are left alone, and so is a file that isn't a glossary (a
+    JSON object of strings).
+    -> the names added {source: English}; OSError if the file can't be written (it is then as it was)"""
+    p = Path(path).expanduser().resolve()
+    if p.parent == (ROOT / "glossaries").resolve():
+        return {}
+    try:
+        have = json.loads(p.read_text())  # read again: it may have been edited while the chapter ran
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(have, dict) or not all(isinstance(v, str) for v in have.values()):
+        return {}  # (some other JSON file chosen by mistake, a list or a settings file: only read, never written)
+    new = {k: v for k, v in names.items() if k not in have and not k.endswith(HONORIFICS)}
+    if new:
+        tmp = p.with_name(p.name + ".tmp")
+        try:
+            tmp.write_text(json.dumps({**have, **new}, ensure_ascii=False, indent=1))
+            os.chmod(tmp, p.stat().st_mode & 0o777)
+            os.replace(tmp, p)  # whole or not at all
+        finally:
+            tmp.unlink(missing_ok=True)
+    return new
 
 
 EARLIER_PAGES, EARLIER_LINES = 8, 120  # a page's context: at most this many earlier pages, and balloons in them
@@ -524,13 +564,14 @@ def shorten_page(stem, entry, layout, keep=()):
 def main(argv):
     if argv and argv[0] == "--shorten":
         return shorten(argv[1], argv[2])
-    out, glossary, about, stems = None, {}, "", []
+    out, glossary, about, stems, glossary_path = None, {}, "", [], None
     it = iter(argv)
     for a in it:
         if a == "--out":
             out = Path(next(it))
         elif a == "--glossary":
-            glossary = json.loads(Path(next(it)).read_text())
+            glossary_path = next(it)
+            glossary = json.loads(Path(glossary_path).read_text())
         elif a == "--about":
             about = next(it)
         elif a == "--backend":
@@ -542,15 +583,20 @@ def main(argv):
     for stem in stems:
         try:
             # the pages before, as the pipeline's lane has them: not one whose translation failed, whole or in part
-            done = [e for e in script.values() if "error" not in e and not any(
-                str(b.get("skip", "")).startswith("translation failed") for b in e.get("skipped", []))]
-            script[stem] = translate_page(stem, glossary, about, earlier(done), names)
-            remember(names, script[stem])
+            script[stem] = translate_page(stem, glossary, about, earlier([e for e in script.values() if not failed(e)]),
+                                          names)
+            if not failed(script[stem]):  # (the pipeline fails such a page: its names are neither kept nor learned)
+                remember(names, script[stem])
         except Exception as e:  # one bad page must not cost the others: record it and go on
             print(f"{stem}: translation FAILED ({type(e).__name__}: {e})", flush=True)
             script[stem] = {"lang": "en", "error": f"{type(e).__name__}: {e}", "blocks": [], "skipped": []}
         out.write_text(json.dumps(script, ensure_ascii=False, indent=1))  # after every page: nothing is lost
     print("wrote", out)
+    if glossary_path:  # as pipeline.py: the names the pages used go into the glossary
+        try:
+            print(len(learn(glossary_path, names)), "new names added to the glossary")
+        except OSError as e:
+            print(f"new names not added to the glossary ({type(e).__name__})")
     if USAGE["requests"]:
         print(f"DeepSeek: {USAGE['requests']} requests, {USAGE['prompt']} prompt tokens ({USAGE['cache_hit']} cached), "
               f"{USAGE['completion']} completion tokens, {USAGE['seconds']:.1f} s in requests")

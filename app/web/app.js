@@ -660,7 +660,9 @@ async function openGlossary(id) {
       else if (a || b) throw new Error("Every name needs both its source and its English (or remove the row)");
     }
     if (!Object.keys(names).length) throw new Error("The glossary is empty");
-    await api("POST", "/api/glossary", {name: name.value, names, use: true});
+    // saved under the name it was opened with: only if the file is still as it was (a chapter may have added names)
+    const same = g.own && g.name && name.value.trim() === g.name;
+    await api("POST", "/api/glossary", {name: name.value, names, use: true, version: same ? g.version : null});
     await closeSheet(mine);
     toast("Saved; new chapters and the ones not started yet use it");
   }));
@@ -670,7 +672,8 @@ async function openGlossary(id) {
   }));
   mine = openSheet(sheet(g.name ? `Names: ${g.name}` : "A new names glossary", [
     h("p", {class: "hint", text: "Names as they are written in the chapter and the English they get, so they stay the "
-      + "same in every chapter."}),
+      + "same in every chapter. Each chapter translated with it adds the names it used, at the end; correct any "
+      + "of them here (a name removed comes back with the next chapter that uses it)."}),
     h("label", {class: "field"}, h("span", {class: "small", text: "Name"}), name), h("div", {class: "hint", text: " "}),
     rows, h("div", {class: "row wrap"}, button("link", "plus", "Add a name", () => row("", "").focus()),
       button("link", "upload", "Load a JSON file", () => file.click()), file),
