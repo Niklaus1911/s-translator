@@ -1,6 +1,7 @@
-"""Guards at the end of translate_page (translate.py). English that came out empty (fix_cjk stripped every
-character of a line that kept only source characters, or Hy-MT2 answered a balloon with nothing) is a failed
-balloon, not a blank one lettered over erased text: the page then fails as a whole, as for a balloon left out. And
+"""Guards at the end of translate_page (translate.py). English that came out with no word in it (fix_cjk stripped
+a line that kept only source characters, or Hy-MT2 answered a balloon with nothing) is not lettered as a blank over
+erased text: the balloon stays in the script with no English ("no_english"), letter.py puts its original text back
+and letters the rest of the page, and Edit text can still give it English. And
 a name whose English is no longer on the page after fix_cjk rewrote its line is not kept (it would be learned into
 the series' glossary); the line asked again gets the page's own spellings, and the names it lists are kept.
 Jamo, CJK punctuation and half-width kana count as source characters. No GPU, no network: DeepSeek, Hy-MT2 and
@@ -60,15 +61,16 @@ def main():
             with contextlib.redirect_stdout(io.StringIO()):
                 return translate.translate_page(stem, {}, "", [], {})
 
+        def no_english(e):
+            return [(b["text"], bool(b.get("no_english"))) for b in e["blocks"]] == [("", True), ("Fine.", False)]
+
         # DeepSeek keeps source characters, twice: fix_cjk strips them all, nothing is left
         e = page([{"1": "魔法", "2": "Fine.", "names": {}}, {"1": "魔法"}])
-        expect("a line left with no English is a failed balloon, not a blank one",
-               [b["text"] for b in e["blocks"]] == ["Fine."]
-               and any(b["skip"].startswith("translation failed") for b in e["skipped"]))
-        expect("...so the page counts as failed (the pipeline keeps it untranslated)", translate.failed(e))
+        expect("a line left with no English stays in the script with no English, marked (its original text is kept)",
+               no_english(e) and not e["skipped"])
+        expect("...and the page isn't failed: the rest of it is lettered", not translate.failed(e))
         e = page([{"1": "魔法！", "2": "Fine.", "names": {}}, {"1": "「魔法」！"}])
-        expect("...also when only a mark is left (\"魔法！\" to \"！\"): no word, a failed balloon",
-               [b["text"] for b in e["blocks"]] == ["Fine."] and translate.failed(e))
+        expect("...also when only a mark is left (\"魔法！\" to \"！\"): no word, no English", no_english(e))
         e = page([{"1": "Haha ㅋㅋㅋ", "2": "Fine.", "names": {}}, {"1": "Haha ㅋㅋㅋ"}])
         expect("Hangul jamo (ㅋㅋㅋ) count as source characters: asked again, then stripped",
                [b["text"] for b in e["blocks"]] == ["Haha", "Fine."] and len(asked) == 2)
@@ -98,8 +100,8 @@ def main():
         with contextlib.redirect_stdout(io.StringIO()):
             e = translate.translate_page("p1", {}, "", [], {})
         translate.BACKEND["name"] = "deepseek"
-        expect("Hy-MT2 answering a balloon with nothing: a failed balloon, and a failed page",
-               [b["text"] for b in e["blocks"]] == ["Fine."] and translate.failed(e))
+        expect("Hy-MT2 answering a balloon with nothing: the same, its original text kept, the page lettered",
+               no_english(e) and not translate.failed(e))
     print("translate guards test:", "FAILED: " + "; ".join(fails) if fails else "all passed")
     return 1 if fails else 0
 

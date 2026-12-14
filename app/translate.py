@@ -487,11 +487,10 @@ def translate_page(stem, glossary, about, previous, names=None):
     for k, v in fix_cjk(stem, blocks, glossary, about, previous, {**(names or {}), **found}).items():
         found.setdefault(k, v)
     for b in blocks:  # English with no word left (source characters stripped by fix_cjk, "魔法！" to "！", or a blank
-        t = b.get("text")  # Hy-MT2 reply) would be lettered as nothing, or a stray mark, over erased text: a failure
-        if t is not None and (not t.strip() or (b.get("cjk_removed") and not re.search(r"\w", t))):
-            del b["text"]
-            b["skip"] = "translation failed: no English was left"
-            print(f"{stem}: no English left for {b['files']}", flush=True)
+        t = b.get("text")  # Hy-MT2 reply): the balloon keeps its original text (letter.py) and the rest of the page is
+        if t is not None and (not t.strip() or (b.get("cjk_removed") and not re.search(r"\w", t))):  # lettered;
+            b["text"], b["no_english"] = "", True  # Edit text can still give it English (it stays in the script)
+            print(f"{stem}: no English left for {b['files']}; its original text is kept", flush=True)
     said = " ".join(b["text"] for b in blocks if "text" in b and not b.get("passthrough"))  # (as used_names)
     found = {k: v for k, v in found.items() if says(said, v)}  # (a line fix_cjk rewrote may have lost its name)
     name = (os.environ.get("MODEL", "deepseek-flash") + (" thinking" if os.environ.get("DS_THINK") else "")

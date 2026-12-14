@@ -139,7 +139,10 @@ class Editor(QtWidgets.QFrame):
                 self.form.addWidget(label(f"Machine translation: {blk['machine']}", size=0.9, muted=True, wrap=True))
             self.fields.append((blk, ed))
         self.undo.setEnabled(self.can_undo())
-        if b.get("kind") == "source-kept":
+        if b.get("kind") == "source-kept" and b.get("why") == "no English":
+            self.note.setText("The translator gave no English for this balloon, so its original text was put back. "
+                              "Type the English here.")
+        elif b.get("kind") == "source-kept":
             self.note.setText("No English fitted this balloon, so its original text was put back. A shorter line "
                               "may fit.")
         elif b.get("tight") and b.get("size") and b.get("page_size"):

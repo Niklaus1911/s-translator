@@ -60,7 +60,7 @@ def balloons(job, stem):
     for n, b in enumerate(letter.load_blocks(stem, shown)):  # the letterer's own blocks, in the layout's order
         lay = layout[n] if n < len(layout) and layout[n]["box"] == b["box"] else {}
         ks = sorted({by_file[f] for f in b["files"] if f in by_file})
-        out.append({"box": b["box"], "text_box": lay.get("text_box"), "kind": lay.get("kind"),
+        out.append({"box": b["box"], "text_box": lay.get("text_box"), "kind": lay.get("kind"), "why": lay.get("why"),
                     "tight": bool(lay.get("tight")),
                     "size": lay.get("size"), "page_size": lay.get("page_size"),
                     "blocks": [{"key": edits.key(entry["blocks"][k]), "src": entry["blocks"][k].get("src", ""),

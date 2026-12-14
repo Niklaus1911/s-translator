@@ -2864,8 +2864,11 @@ fixed:
     remain it strips them. A line that was nothing but such characters became `""`.
   - Hy-MT2's block-by-block answer could be blank too.
   - Either way the balloon was lettered as nothing over its erased text, and the page didn't count as failed.
+    (Wrong, as found the same day, "A balloon with no English keeps its original text": the letterer found no fit
+    for an empty line and put the original text back, saying "No English fitted". Only a line left with a mark, such
+    as "！", was lettered.)
   - Now English that came out empty is a failed balloon, and the page fails as a whole and is kept untranslated, as
-    for a balloon DeepSeek left out.
+    for a balloon DeepSeek left out. (Undone the same day: see that section.)
   - DeepSeek left no such character in any bench run, so the case is rare there; it is Hy-MT2's (offline) more.
 - **Resume read only the first OCR reading.** Whether a name added to the glossary is in a page already translated
   ("Names from chapter to chapter") was checked against each balloon's `src`. The request also sends `alt`, the
@@ -2905,6 +2908,41 @@ fixed:
   about 240 prompt tokens a page. A DeepSeek A/B has to show it doesn't hurt.
 
 Its script: `app/out/astra_review/audit.py` (git-ignored).
+
+## A balloon with no English keeps its original text (2026-12-14)
+
+**The owner's choice:** a balloon the translator gives no English for keeps its original text, and the rest of the
+page is lettered.
+- **Before, since "Three fixes from a review":** the whole page failed and stayed untranslated. With Hy-MT2
+  (offline, a fixed seed) that happened on every run, and Edit text couldn't reach the page.
+
+**What the code did, looked at again:**
+- Before that review, an empty line stayed in the script and the letterer found no fit for it. So it put the
+  original text back, as for a line too long for its balloon, and the apps said "No English fitted this balloon",
+  which was misleading.
+- The review's "lettered as nothing" held only for a line left with a mark ("魔法！" stripped to "！"), which was
+  lettered as that mark.
+- `main`'s `letter.py` passes this section's test except where the test asks for the reason.
+
+**Now:**
+- `translate.py` keeps a balloon whose English has no word left in the script, with empty text and marked
+  `no_english`. The page doesn't fail.
+- `letter.py` puts that balloon's original text back (`keep_source`) without trying to fit anything, and records why
+  in the layout (`"why": "no English"`, against `"no fit"`).
+- The desktop and web apps say "The translator gave no English for this balloon, so its original text was put back.
+  Type the English here." The balloon is in the script, so Edit text can give it English, and it is then lettered
+  like any other.
+- A balloon DeepSeek leaves out, or one whose request fails, still fails its page: resume asks again.
+
+**Tests:**
+- `tests/keep_source_test.py`, 6 checks, on a synthetic page:
+  - the balloon with no English gets its original pixels back, with the reason;
+  - the other balloon is lettered in English;
+  - once given English, it is lettered too;
+  - a page with no English at all is its original, and has no size of its own.
+
+  The checks for the reason fail with `main`'s `letter.py`.
+- `tests/translate_guards_test.py`: no English is marked, and the page isn't failed.
 
 ## Requirement: user-selectable modes
 

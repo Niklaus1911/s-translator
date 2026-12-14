@@ -935,6 +935,9 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         return max(h, min(0.85 * b["src"], 2.5 * base)) if b.get("big") else h
     for i, b in enumerate(blocks):
         b["words"] = parse_words(b["text"])
+        if not b["words"]:  # no English for it (the translator gave none): its original text is put back below
+            b["max"] = None
+            continue
         key = f"{b['box']}|{b['text']}"
         if measured is not None and key in measured:  # same region and text: the same result as the search
             b["max"] = measured[key]
@@ -959,8 +962,8 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     for b in blocks:
         b["hyph"] = 0
         m0 = b["max"]
-        if m0 is not None and m0 >= 0.85 * page_size:
-            continue  # fits at (near) page size without hyphens: never hyphenate
+        if not b["words"] or (m0 is not None and m0 >= 0.85 * page_size):
+            continue  # no English (its original text is kept), or fits at (near) page size: never hyphenate
         for lv in (1, 2):  # dictionary hyphens first; 3-letter chunks only if still nothing fits
             m = max_size(b, lv, target, (m0 or min_size - 1) + 2)
             if m is not None:
@@ -969,7 +972,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             if m0 is not None:
                 break  # level 2 is only for blocks that do not fit at all
     for i, b in enumerate(blocks):
-        if b["max"] is None and b["kind"] != "free":  # nothing fits in the balloon even with hyphens
+        if b["max"] is None and b["kind"] != "free" and b["words"]:  # nothing fits in the balloon even with hyphens
             b["R"], b["kind"], b["hyph"] = free_region(i, b), "free", 0
             b["R_page"], b["rot"] = b["R"], None  # background and outline are judged on the region actually used
             b["max"] = max_size(b, 0, hi_b(b))
@@ -985,9 +988,9 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     canvas = Image.fromarray(erased.copy())
     draw = ImageDraw.Draw(canvas)
 
-    def keep_source(b):
-        """No English fits this block: put its original text back (the pixels the eraser changed around it)
-        rather than leave an erased, empty balloon."""
+    def keep_source(b, why="no fit"):
+        """No English fits this block, or there is none ("no English"): put its original text back (the pixels the
+        eraser changed around it) rather than leave an erased, empty balloon."""
         x0, y0, x1, y1 = b["box"]
         X0, Y0, X1, Y1 = max(0, x0 - 6), max(0, y0 - 6), min(W, x1 + 6), min(H, y1 + 6)
         o, e = orig[Y0:Y1, X0:X1], erased[Y0:Y1, X0:X1]
@@ -998,8 +1001,12 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         layout.append({"box": b["box"], "kind": "source-kept", "size": 0, "max": None, "base": round(base, 1),
                        "page_size": round(page_size, 1), "lines": [], "outline": None,
                        "crossing": 0, "shout": False, "spikes": 0, "tilt": 0, "tight": False, "color": [],
-                       "src_size": None})
+                       "src_size": None, "why": why})
     for i, b in enumerate(blocks):
+        if not b["words"]:
+            print(f"  ! no English for the block at {b['box']}; original text kept")
+            keep_source(b, "no English")
+            continue
         if b["max"] is None:
             ys_, xs_ = np.nonzero(b["R"])
             dims = (int(np.ptp(xs_)) + 1, int(np.ptp(ys_)) + 1, int(b["R"].sum())) if len(ys_) else (0, 0, 0)

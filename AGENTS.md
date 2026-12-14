@@ -143,12 +143,14 @@ file is the rules and the working habits that aren't obvious from the code.
   or in part, is left out; a page without text is an empty list; a line the shortening step shortened gives its
   `longer` English. The brief asks for English for every balloon, never an empty one: with the context, a file-name
   gag came back `""` and failed its page 7 times in 8 (FINDINGS, "Context, a second look"). English that still comes
-  out with no word in it (`fix_cjk` stripped a line of source characters, "魔法！" to "！", a blank Hy-MT2 answer) is
-  a failed balloon. `translate.CJK` is every script the comic fonts lack (kana, ideographs, Hangul with its jamo, CJK
-  punctuation, half-width forms). A line `fix_cjk` asks again gets the page's own names, its own listed names are
-  kept, and a page's names are checked again against its final English (`tests/translate_guards_test.py`). Hy-MT2 gets the previous
-  page's English
-  (`last_english`). It cut the blind judge's errors by a quarter on 11 Japanese Pepper&Carrot episodes; what no
+  out with no word in it (`fix_cjk` stripped a line of source characters, "魔法！" to "！", a blank Hy-MT2 answer) stays
+  in the script with empty text, marked `no_english`: the page doesn't fail, `letter.py` puts that balloon's original
+  text back (layout `"why": "no English"`), and Edit text can give it English (`tests/keep_source_test.py`).
+  `translate.CJK` is every script the comic fonts lack (kana, ideographs, Hangul with its jamo, CJK punctuation,
+  half-width forms). A line `fix_cjk` asks again gets the page's own names, its own listed names are kept, and a
+  page's names are checked again against its final English (`tests/translate_guards_test.py`). Hy-MT2 gets the
+  previous page's English (`last_english`). It cut the blind judge's errors by a quarter on 11 Japanese
+  Pepper&Carrot episodes; what no
   page shows (a character's gender) still needs `--about`. A reply whose balloons' object closes before `"names"`
   is read as it is (`translate.reply_object`); a balloon it lacks is still asked again. Tests:
   `tests/chapter_context_test.py`, `tests/translation_reply_types_test.py` (no GPU, no network, under a second).
@@ -164,7 +166,7 @@ file is the rules and the working habits that aren't obvious from the code.
   "Two sentences in one subtitle strip").
 - Robustness: `pipeline.normalized()` (EXIF rotation, transparency on white, 16-bit to 8-bit at unpack),
   `safer()` (one retry: ≤ 8 MP after a read OOM, LaMa after a FLUX/OSOR failure), `auto_workers()` (lettering
-  processes from free RAM), `letter.keep_source` (original text back where no English fits),
+  processes from free RAM), `letter.keep_source` (original text back where no English fits, or where the translator gave none),
   `detect.lean_mask_postprocess` (RF-DETR masks upsampled in chunks). The awkward-page test CBZ:
   `tests/make_awkward.py` (writes `out/awkward/awkward.cbz`).
 - Input limits for other people's files (`pipeline.LIMITS`, `check_inputs`/`check_archive`/`check_page`): sizes
