@@ -157,6 +157,8 @@ def settings(root, cbz=None):
                 got = json.loads(f.read_text())
             except ValueError as e:
                 raise ValueError(f"{f.name} is not valid JSON ({e})")
+            except OSError as e:  # (unreadable: as bad as wrong, and never better by trying again)
+                raise ValueError(f"{f.name} can't be read ({e.strerror or e})")
             if not isinstance(got, dict):
                 raise ValueError(f"{f.name} is not a JSON object of settings")
             s.update(got)
@@ -190,15 +192,24 @@ def move_aside(src, folder):
     basename is new to the folder for every archive and settings name, so no file there takes another's settings;
     settings that another archive in the inbox still shares are copied, not moved."""
     folder.mkdir(exist_ok=True)
+
+    def there(f, kind=Path.exists):  # (a name too long to exist: not there)
+        try:
+            return kind(f)
+        except OSError:
+            return False
     side = src.with_suffix(".json") if src.suffix.lower() in (".cbz", ".zip") else None
-    paired = side is not None and side.is_file()
+    paired = side is not None and there(side, Path.is_file)
 
     def taken(d):
-        return d.exists() or any(d.with_suffix(x).exists() for x in (".cbz", ".zip", ".CBZ", ".ZIP", ".json"))
+        return len(os.fsencode(d.with_suffix(".json").name)) > 255 or there(d) or any(
+            there(d.with_suffix(x)) for x in (".cbz", ".zip", ".CBZ", ".ZIP", ".json"))
 
     dst, k = folder / src.name, 2
-    while taken(dst):
-        dst, k = folder / f"{src.stem} ({k}){src.suffix}", k + 1
+    while taken(dst):  # (numbered; a name too long for that, or for its settings beside it, gets a short one)
+        dst = folder / (f"{src.stem} ({k}){src.suffix}" if len(os.fsencode(f"{src.stem} ({k}).json")) <= 255 else
+                        f"inbox file ({k}){src.suffix}")
+        k += 1
     shared = paired and any(f.name != src.name and f.stem == src.stem and f.suffix.lower() in (".cbz", ".zip")
                             and f.is_file() for f in src.parent.iterdir())
     shutil.move(str(src), str(dst))
@@ -389,14 +400,21 @@ def main(argv):
             log(root, f"runner.json can't be used ({e}); the runner stops: fix it, then start it again")
             break
         try:
-            settings(root, cbz)
-        except ValueError as e:
-            rep, k = root / "outbox" / f"{cbz.stem}.report.txt", 2
-            while rep.exists():
-                rep, k = root / "outbox" / f"{cbz.stem} ({k}).report.txt", k + 1
-            (root / "outbox").mkdir(exist_ok=True)
-            write_whole(rep, f"{cbz.name}\nnot translated: its settings can't be used: {e}\n")
-            log(root, "an inbox file's settings can't be used; moved to failed/ (see its report in outbox/)")
+            to = settings(root, cbz)["to"]
+            # (the longest name it may need, a numbered report's temp file, must fit the file system's 255 bytes)
+            if len(os.fsencode(f"{cbz.stem} (99){languages.suffix(to)}.report.txt.tmp")) > 255:
+                raise ValueError("its name is too long for its translation's name")
+        except (ValueError, OSError) as e:  # (OSError: a name too long for even its settings file's)
+            try:
+                rep, k = root / "outbox" / f"{cbz.stem}.report.txt", 2
+                while rep.exists():
+                    rep, k = root / "outbox" / f"{cbz.stem} ({k}).report.txt", k + 1
+                (root / "outbox").mkdir(exist_ok=True)
+                write_whole(rep, f"{cbz.name}\nnot translated: its settings can't be used: {e}\n")
+                where = "see its report in outbox/"
+            except OSError:  # (a name too long even for that: the log says it, and the file still moves on)
+                where = "no report: its name is too long"
+            log(root, f"an inbox file's settings can't be used; moved to failed/ ({where})")
             move_aside(cbz, root / "failed")
             continue
         try:

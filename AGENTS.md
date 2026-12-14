@@ -49,7 +49,10 @@ file is the rules and the working habits that aren't obvious from the code.
   Regression suites are dev tools.
 - Independent of the distro (2026-11-11): `setup.sh` provides everything (a pinned uv, uv's Python 3.12, the venv
   exactly as `app/uv.lock`, PyQt6 from PyPI for the desktop app, PyTorch's ROCm for the GPU servers). From the
-  distro only the amdgpu kernel driver and glibc ≥ 2.35. Don't add a dependency on a distro package.
+  distro only the amdgpu kernel driver and glibc ≥ 2.35. Don't add a dependency on a distro package. One exception,
+  the owner's (2026-12-15): FriBiDi (`libfribidi.so.0`), which the venv's Pillow loads from the system, for the 12
+  languages in shaped scripts (Arabic, Hebrew, the Indian scripts, Tibetan); without it those are refused, with the
+  reason, and everything else works.
 - From a fresh clone (2026-11-12): `setup.sh` downloads the models (`fetch_models.py`, pinned and checksummed in
   `models.json`) and installs the GPU servers from the tarball `build_servers.sh` makes in AMD's ROCm 7.2.4
   container (portable: x86-64-v3, no OpenSSL, RUNPATH `$ORIGIN`, RDNA2–4), published as the GitHub release
@@ -199,8 +202,8 @@ file is the rules and the working habits that aren't obvious from the code.
   `pipeline.py` leaves it out (a `say` line) and learns nothing; English text on the page (skipped as English) stays
   English. A missing font: `pipeline.py` prints FAILED and exits 2 before any GPU work, and both apps refuse the
   setting. Arabic, Hebrew, the Indic scripts and Tibetan (`languages.SHAPED`) need Pillow's raqm layout, and the
-  venv's Pillow loads FriBiDi from the system (`libfribidi.so.0`): the one distro library this needs, flagged to the
-  owner (2026-12-14). Without it `languages.raqm()` is False, `Lang.problem()` refuses those 12 (the pipeline exits 2,
+  venv's Pillow loads FriBiDi from the system (`libfribidi.so.0`): the one distro library this needs, kept so by the
+  owner (2026-12-15). Without it `languages.raqm()` is False, `Lang.problem()` refuses those 12 (the pipeline exits 2,
   the apps say why), the other 23 letter without raqm's options, and `setup.sh --check` prints a note. The shortening
   step never takes a shorter line that copied in source characters (it did, into Polish). Outputs are
   `<name>.CODE.cbz`; `languages.output_code` takes such an input for an earlier output (the
@@ -210,13 +213,14 @@ file is the rules and the working habits that aren't obvious from the code.
   (`languages.stranger`) is refused by the pipeline (exit 2), `reletter.py`, the command (skipped, `--force` or not)
   and both apps (`chapters.out_problem`, which also refuses two chapters' translations in one file, and a
   translation that is another chapter's input: when adding, following or applying settings, and for Edit text); and
-  the finished file is put in place by `languages.publish` (Linux's `renameat2`, from a staging name no cleanup
-  deletes: a rename that fails if a file turned up meanwhile, or a swap with the one there, swapped back if it isn't
+  the finished file is put in place by `languages.publish` (Linux's `renameat2`, from a short staging name no cleanup
+  deletes, and nothing found under it afterwards that isn't ours is ever taken back: a rename that fails if a file turned up meanwhile, or a swap with the one there, swapped back if it isn't
   ours; if swapping back fails, that file stays under the staging name and the error says so; a file system without
   these renames gets nothing replaced: refused), written into a temp file made new each time. A chapter not started yet starts only with the current
   settings (both apps' `next()`): not while they can't be used, nor while it couldn't take them (Translate gives them
   again first, `start()`, but the desktop app never at the cost of English typed and not lettered). The runner checks its
-  settings' types; a chapter's that can't be used go to `failed/` with a report, a bad `runner.json` stops it; each
+  settings' types (and a file that can't be read, or a name too long for its translation's); a chapter's that can't
+  be used go to `failed/` with a report, a bad `runner.json` stops it; each
   language of a file is a job of its own (`job_id`, `report_of`; the report's name is taken when the output's is,
   with a `job:` line that a resumed job checks; a refused job, exit 2 or 5, gets its report). The runner takes `"to"`. Test: `tests/languages_test.py` (no GPU, no network, ~2 s: all 35 lettered on a test page, the prompts per
   target, the leaks, names, job and file names).

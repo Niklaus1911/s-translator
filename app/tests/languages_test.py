@@ -7,6 +7,7 @@ that needs FriBiDi on a system without it, is skipped from the lettering, and th
 """
 import contextlib
 import io
+import os
 import json
 import sys
 import tempfile
@@ -347,22 +348,29 @@ def strangers(tmp):
     translate.TARGET["code"] = "en"
     expect("translate.py into French doesn't open the (English) glossary at all, and says so",
            not opened and "not used for French" in said.getvalue())
+    def ours_zip(path, what):  # (a translation of ours: marked)
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("1.png", what)
+            z.comment = languages.MARK + b" ja"
+
+    def what(path):
+        return zipfile.ZipFile(path).read("1.png")
     tmp_cbz, new = tmp / "a.part", tmp / "new.ja.cbz"
-    tmp_cbz.write_bytes(b"ours")
+    ours_zip(tmp_cbz, b"ours")
     languages.publish(tmp_cbz, new, "ja")
-    tmp_cbz.write_bytes(b"ours again")
+    ours_zip(tmp_cbz, b"ours again")
     try:
         languages.publish(tmp_cbz, raw, "ja")
         refused = False
     except FileExistsError:
         refused = True
-    with zipfile.ZipFile(mine, "a") as z:
-        z.comment = languages.MARK + b" ja"
+    kept_aside = tmp_cbz.exists() and what(tmp_cbz) == b"ours again"
     languages.publish(tmp_cbz, mine, "ja")
     expect("a finished translation is put in place where none is, and over one of ours; never over a raw that "
            "turned up meanwhile (left as it was, the translation kept aside); no second name left on it",
-           new.read_bytes() == b"ours" and refused and tmp_cbz.exists() is False and mine.read_bytes() == b"ours again"
-           and zipfile.ZipFile(raw).namelist() == ["1.png"] and new.stat().st_nlink == 1 and mine.stat().st_nlink == 1)
+           what(new) == b"ours" and refused and kept_aside and not tmp_cbz.exists() and what(mine) == b"ours again"
+           and zipfile.ZipFile(raw).namelist() == ["1.png"] and new.stat().st_nlink == 1 and mine.stat().st_nlink == 1
+           and not [f for f in tmp.iterdir() if f.name.endswith(".incoming")])
     import errno
     real, calls = languages._renameat2, []
 
@@ -374,20 +382,48 @@ def strangers(tmp):
     raw2 = tmp / "r2.ja.cbz"
     with zipfile.ZipFile(raw2, "w") as z:
         z.writestr("1.png", b"theirs")
-    tmp_cbz.write_bytes(b"ours")
+    ours_zip(tmp_cbz, b"ours")
     languages._renameat2 = back_fails
     try:
-        languages.publish(tmp_cbz, raw2, "ja")
+        languages.publish(tmp_cbz, raw2, "ja", "the output file")
         said = ""
     except FileExistsError as e:
         said = str(e)
-    staged = [f for f in tmp.iterdir() if f.name.startswith(".r2.ja.cbz.")]
+    finally:
+        languages._renameat2 = real
+    staged = [f for f in tmp.iterdir() if f.name.endswith(".incoming")]
     expect("...if swapping a raw back fails, it is kept under its staging name (the error says it), never deleted",
-           "rename it back" in said and len(staged) == 1 and zipfile.ZipFile(staged[0]).read("1.png") == b"theirs")
+           "rename it back" in said and "r2" not in said and len(staged) == 1 and what(staged[0]) == b"theirs")
+    staged[0].unlink()
+
+    def another_turns_up(x, y, flag):  # (between the two swaps, yet another file replaces ours at the output)
+        if flag == 2 and not calls2:
+            calls2.append(1)
+            real(x, y, flag)
+            with zipfile.ZipFile(tmp / "late.zip", "w") as z:
+                z.writestr("1.png", b"late")
+            os.replace(tmp / "late.zip", y)
+            return
+        return real(x, y, flag)
+    calls2 = []
+    raw3 = tmp / "r3.ja.cbz"
+    with zipfile.ZipFile(raw3, "w") as z:
+        z.writestr("1.png", b"theirs")
+    ours_zip(tmp_cbz, b"ours")
+    languages._renameat2 = another_turns_up
+    try:
+        languages.publish(tmp_cbz, raw3, "ja")
+    except FileExistsError:
+        pass
+    finally:
+        languages._renameat2 = real
+    staged = [f for f in tmp.iterdir() if f.name.endswith(".incoming")]
+    expect("...and a file that turned up between the swaps is kept under the staging name too, not deleted",
+           what(raw3) == b"theirs" and len(staged) == 1 and what(staged[0]) == b"late")
 
     def unsupported(x, y, flag):
         raise OSError(errno.EINVAL, "Invalid argument")
-    tmp_cbz.write_bytes(b"ours")
+    ours_zip(tmp_cbz, b"ours")
     languages._renameat2 = unsupported
     try:
         languages.publish(tmp_cbz, tmp / "fresh.ja.cbz", "ja")
@@ -397,7 +433,10 @@ def strangers(tmp):
     finally:
         languages._renameat2 = real
     expect("...and on a file system without these renames nothing is replaced: refused, ours kept at its temp name",
-           refused and tmp_cbz.read_bytes() == b"ours" and not (tmp / "fresh.ja.cbz").exists())
+           refused and what(tmp_cbz) == b"ours" and not (tmp / "fresh.ja.cbz").exists())
+    long_out = tmp / ("x" * 240 + ".ja.cbz")
+    languages.publish(tmp_cbz, long_out, "ja")
+    expect("...a name near the file system's limit is published too (the staging name is short)", what(long_out) == b"ours")
 
 
 def runner_jobs(tmp):

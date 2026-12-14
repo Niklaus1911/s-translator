@@ -183,19 +183,20 @@ def _renameat2(old, new, flags):
         raise OSError(e, os.strerror(e))
 
 
-def publish(tmp, out, code):
+def publish(tmp, out, code, shown=None):
     """Put a finished CBZ (tmp) in place as out without ever writing over, or deleting, someone's file. It is first
-    renamed to a name of its own that no cleanup removes; then, where no file is, renamed to out by a rename that
-    fails if one turned up meanwhile; where one is, swapped with it, and if the one that was there isn't ours (a raw:
-    stranger), swapped back. If anything fails after the swap, the file that was there stays under that name (the
-    error says which), never deleted. FileExistsError when out isn't ours, or this file system can't do these renames
-    (then nothing is replaced: another output folder will do)."""
+    renamed to a short staging name of its own that no cleanup removes; then, where no file is, renamed to out by a
+    rename that fails if one turned up meanwhile; where one is, swapped with it, and if the one that was there isn't
+    ours (a raw: stranger), swapped back. Whatever ends up under the staging name and isn't ours stays there (the error
+    says so), never deleted. FileExistsError when out isn't ours, or this file system can't do these renames (then
+    nothing is replaced: another output folder will do). shown: the output's name in messages (--private: none)."""
     import errno
     import os
     import secrets
     unsupported = (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP)
-    out = Path(out)
-    stage = out.with_name(f".{out.name}.{secrets.token_hex(4)}.incoming")
+    out, shown = Path(out), shown or Path(out).name
+    stage = out.with_name(f".s-translator-{secrets.token_hex(4)}.incoming")
+    kept = "the translation is kept in its .part file"
     os.rename(tmp, stage)
     try:
         _renameat2(stage, out, 1)  # RENAME_NOREPLACE
@@ -204,16 +205,16 @@ def publish(tmp, out, code):
         if e.errno != errno.EEXIST:
             os.rename(stage, tmp)
             if e.errno in unsupported:
-                raise FileExistsError(f"the output folder can't take {out.name} safely (its file system can't "
-                                      "rename without replacing): choose another output folder") from e
+                raise FileExistsError(f"the output folder can't take {shown} safely (its file system can't rename "
+                                      f"without replacing): choose another output folder; {kept}") from e
             raise
     try:
         _renameat2(stage, out, 2)  # RENAME_EXCHANGE: ours at out, what was there at stage
     except OSError as e:
         os.rename(stage, tmp)
         if e.errno in unsupported:
-            raise FileExistsError(f"{out.name} can't be replaced safely in the output folder (its file system can't "
-                                  "swap files): choose another output folder") from e
+            raise FileExistsError(f"{shown} can't be replaced safely in the output folder (its file system can't "
+                                  f"swap files): choose another output folder; {kept}") from e
         raise
     try:
         theirs = stranger(stage, code)
@@ -225,10 +226,14 @@ def publish(tmp, out, code):
     try:
         _renameat2(stage, out, 2)  # (back: theirs at out, ours at stage)
     except OSError as e:
-        raise FileExistsError(f"{out.name} isn't one of our translations; it couldn't be put back, and is now "
-                              f"{stage.name} in the same folder: rename it back") from e
-    os.rename(stage, tmp)
-    raise FileExistsError(f"{out.name} isn't one of our translations; it was left as it is")
+        raise FileExistsError(f"{shown} isn't one of our translations and couldn't be put back: the translation is "
+                              f"in its place, and the file that was there is now {stage.name} in the same folder: "
+                              "rename it back") from e
+    if ours(stage):  # (what came back is ours, unless yet another file turned up meanwhile: then it stays there)
+        os.rename(stage, tmp)
+        raise FileExistsError(f"{shown} isn't one of our translations; it was left as it is; {kept}")
+    raise FileExistsError(f"{shown} isn't one of our translations; it was left as it is. Another file turned up "
+                          f"meanwhile and is now {stage.name} in the same folder: nothing was deleted")
 
 
 def output_code(name):

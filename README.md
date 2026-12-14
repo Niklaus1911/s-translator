@@ -310,7 +310,8 @@ English is the default. Both translators, DeepSeek and the offline Hy-MT2, also 
 Latin and Cyrillic are lettered in capitals in Shantell Sans, a hand-lettered font with every accent; the other
 scripts in Noto fonts (`./setup.sh --models=fonts`, 56 MB), right to left where they are written so, with each
 script's own line breaking. Arabic, Persian, Urdu, Uyghur, Hebrew, the Indian scripts and Tibetan also need FriBiDi,
-a system library most desktop distros have (the `fribidi` package; `./setup.sh --check` says whether it is there);
+a system library most desktop distros have (the `fribidi` package, the one thing taken from the distro besides the
+GPU driver and glibc; `./setup.sh --check` says whether it is there);
 without it they are refused with that reason, and the other languages work. Each language is a job of its own: translating a chapter into French doesn't replace its
 English. A balloon already in Japanese or Korean, translated into that language, is lettered as it was read.
 

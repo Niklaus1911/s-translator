@@ -613,6 +613,8 @@ class Main(QtWidgets.QMainWindow):
         private), the English typed for the old job in the page viewer goes. True if some did."""
         lost = False
         if any(ch.opts.get(k) != opts.get(k) for k in ("mode", "flux_steps", "private", "target")):
+            if self.viewer is not None:
+                self.viewer.capture()  # (the field on show counts too: it is said to be dropped, never silently)
             lost = self.viewer is not None and self.viewer.forget(ch) > 0  # (typed for the old job's translation)
             ch.job, ch.job_future, ch.scan = None, None, None
         names = ch.opts["names"] != opts["names"]
@@ -665,12 +667,10 @@ class Main(QtWidgets.QMainWindow):
             return
         why = None
         opts, wrong = self.options.get()
+        typed = not ch.log and self.viewer is not None and self.viewer.has_drafts(ch)
         if not ch.log and wrong:  # (a chapter not started yet follows the settings: never with the last usable ones)
             why = f"{wrong} Nothing was started: change the settings, then Translate."
         elif not ch.log and ch.opts != {**DEFAULT_OPTS, **opts}:  # (it couldn't take them: follow_settings)
-            typed = self.viewer is not None and self.viewer.has_drafts(ch)
-            if typed and ch.state == QUEUED and ch.out.exists():  # (Translate again: back to translated, so the
-                ch.state, ch.force = EXISTS, False                  # page viewer can letter or undo what was typed)
             why = (f"{ch.label} keeps its earlier settings: English typed in its page viewer isn't lettered yet. "
                    "Nothing was started: Letter again, or undo it, then Translate again."
                    if typed else
@@ -682,6 +682,8 @@ class Main(QtWidgets.QMainWindow):
             why = ("DeepSeek has no key, so its translations would fail. Add DEEPSEEK_API_KEY=… to the .env file "
                    "in the repository, or give the chapters Hy-MT2 (offline).")
         if why:
+            if typed and ch.state == QUEUED and ch.out.exists():  # (Translate again: back to translated, so the
+                ch.state, ch.force = EXISTS, False                  # page viewer can letter or undo what was typed)
             self.active = False
             self.refresh()
             self.tell(why)

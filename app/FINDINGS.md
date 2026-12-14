@@ -3611,6 +3611,33 @@ fixed:
   - the runner's same-name case and refusal report, with a stand-in pipeline;
   - the Korean forms.
 
+**A sixth look** (before merging): 5 of those fixes were complete, and a last pass over the whole PR found 7
+problems, each fixed:
+- **The web app could still start a chapter online after offline was chosen.** Settings go to the PC 350 ms after a
+  choice, and Translate went at once. Translate, and every action on a chapter, now first sends the settings just
+  chosen. This was older than this PR, but it matters more now.
+- **`pipeline.py` run by hand put every language in one job folder,** so a French run started over and deleted the
+  English job (its CBZ and its fixes). Another language now gets a folder of its own, `out/jobs/NAME-CODE`; English's
+  keeps its name.
+- **A file that turned up between the two swaps** could have been taken for ours and deleted. What comes back from
+  the swap back is now taken only if it is ours; otherwise it stays under the staging name. Tested with a file put
+  there between the swaps.
+- **Long names:**
+  - The staging name is now short (`.s-translator-xxxxxxxx.incoming`).
+  - A runner input whose report name wouldn't fit 255 bytes goes to `failed/`, with a report if one fits and a log
+    line if not, instead of stalling the queue.
+  - So does one whose name is at the limit.
+- **Desktop:** a field being typed is captured before a change of settings drops it, so it is reported as dropped,
+  never lost silently. A chapter refused for unusable settings with English typed goes back to translated too.
+- **The runner:** a chapter settings file that can't be read goes to `failed/` like a bad one.
+- **Messages:**
+  - Publishing's errors now say where each file is, and are right in every case: the translation in its `.part`
+    file, or in place with the other file under the staging name.
+  - With `--private` they name no chapter.
+
+**FriBiDi stays a distro library** (the owner, 2026-12-15): the one exception to "nothing from the distro" besides
+the GPU driver and glibc.
+
 **Not done:**
 - The names glossary for other languages. It is English, so it needs a glossary per language.
 - English text on the page (skipped as English) stays English.

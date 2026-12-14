@@ -287,7 +287,10 @@ function build() {
   const root = document.getElementById("app");
   ui.strip = h("div", {class: "strip only-narrow", hidden: true}, ui.stripName = h("span", {class: "grow ell muted"}),
     ui.stripBar = h("div", {class: "bar"}, h("i")), ui.stripPct = h("b"), ui.stripLeft = h("span", {class: "muted"}));
-  ui.go = button("btn filled big", null, "Translate", doing(() => api("POST", "/api/start")));
+  ui.go = button("btn filled big", null, "Translate", doing(async () => {
+    await ui.settings.flush();
+    return api("POST", "/api/start");
+  }));
   ui.halt = button("btn danger big", "stop", "Stop", doing(() => api("POST", "/api/stop")));
   ui.status = h("div", {class: "status"});
   ui.dock = h("div", {class: "dock"}, ui.status, ui.go, ui.halt);
@@ -400,7 +403,8 @@ function renderList() {
 function chapter(id) {
   return app.state && app.state.chapters.find(c => c.id === id);
 }
-function act(id, key) {
+async function act(id, key) {
+  await ui.settings.flush();  // (the settings just chosen first: a chapter started now runs with them)
   return api("POST", `/api/chapter/${id}/${key}`);
 }
 function badge() {
@@ -547,15 +551,18 @@ async function clearFinished() {
 
 // --- the settings (for new chapters, and every chapter not started yet)
 function buildSettings() {
-  const st = {pending: {}, timer: null};
+  const st = {pending: {}, timer: null, sending: null};
+  st.flush = () => {  // (what was just chosen goes to the PC now: Translate never runs with the settings before it)
+    clearTimeout(st.timer);
+    const p = st.pending;
+    st.pending = {};
+    if (Object.keys(p).length) st.sending = api("POST", "/api/options", p).catch(tell);
+    return st.sending || Promise.resolve();
+  };
   const send = patch => {
     Object.assign(st.pending, patch);
     clearTimeout(st.timer);
-    st.timer = setTimeout(() => {
-      const p = st.pending;
-      st.pending = {};
-      api("POST", "/api/options", p).catch(tell);
-    }, 350);
+    st.timer = setTimeout(st.flush, 350);
   };
   const tile = (mode, name, a, b) => h("button", {type: "button", class: "tile", onclick: () => send({mode})},
     h("b", {text: name}), h("span", {text: a}), h("span", {text: b}));

@@ -909,10 +909,12 @@ def main(argv):
         ap.error("--flux-steps is FLUX's setting; it applies to --mode quality (or --art flux)")
     local = a.translator == "hymt" and not a.script
     name = Path(a.inputs[0]).stem if len(a.inputs) == 1 else "job"
-    job = Path(a.job) if a.job else ROOT / "out" / "jobs" / name
+    # (each language a job of its own: English's keeps its name, another's would start it over)
+    job = Path(a.job) if a.job else ROOT / "out" / "jobs" / (name if target.code == "en" else f"{name}-{target.code}")
     out_cbz = Path(a.out) if a.out else job / f"{name}{languages.suffix(target.code)}.cbz"
+    shown = "the output file" if a.private else out_cbz.name  # (--private: no chapter's name in the console)
     if languages.stranger(out_cbz, target.code):  # (a raw named like the translation: never written over)
-        print(f"FAILED: {out_cbz.name} is there and isn't one of our translations: -o names the output elsewhere",
+        print(f"FAILED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
               file=sys.stderr)
         sys.exit(2)
     # one run at a time on a job folder: reletter.py (the owner's fixes, desktop app) takes the same lock, so a
@@ -1409,9 +1411,9 @@ def main(argv):
         os.fsync(f.fileno())
     if target.code in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
         try:
-            languages.publish(tmp_cbz, out_cbz, target.code)
+            languages.publish(tmp_cbz, out_cbz, target.code, shown)
         except FileExistsError as e:
-            print(f"FAILED: {e}: the translation is in {tmp_cbz.name}", file=sys.stderr)
+            print(f"FAILED: {e}", file=sys.stderr)
             sys.exit(2)
     else:
         os.replace(tmp_cbz, out_cbz)
