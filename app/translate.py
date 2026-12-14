@@ -1,8 +1,10 @@
 """Translate pages into English. Two backends (--backend, default hymt):
   hymt      Hy-MT2-7B (Tencent, translation-only, local) on llama-server (http://127.0.0.1:8083, env MT_URL)
-  deepseek  DeepSeek API (model from MODEL, key from DEEPSEEK_API_KEY; both read from the repo's .env, real
-            environment variables win). An LLM, so it gets a translator brief, both OCR readings of a balloon
-            (to repair OCR errors) and the context as JSON. DS_THINK=1 turns on thinking mode (slower).
+  deepseek  DeepSeek API (model from MODEL, key from DEEPSEEK_API_KEY, the API's address from DEEPSEEK_URL, default
+            https://api.deepseek.com, or another provider's OpenAI-style base such as https://host/v1; all read from
+            the repo's .env, real environment variables win). An LLM, so it gets a translator brief, both OCR
+            readings of a balloon (to repair OCR errors) and the context as JSON. DS_THINK=1 turns on thinking mode
+            (slower).
 
 One request per page: the page's text blocks (automatic grouping, routed OCR) go in as a JSON object
 {"1": ..., "2": ...} in reading order, with background information and an optional name list (Hy-MT2's
@@ -28,6 +30,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -151,6 +154,15 @@ def reply_object(content):
         return {**obj, "names": names}
 
 
+def ds_endpoint():
+    """The chat completions URL: DEEPSEEK_URL (default DeepSeek's own API) + /chat/completions. Only https: the key
+    goes in every request."""
+    url = (os.environ.get("DEEPSEEK_URL") or "https://api.deepseek.com").strip().rstrip("/")
+    if not (url.startswith("https://") and urllib.parse.urlsplit(url).hostname):
+        raise RuntimeError("DEEPSEEK_URL must be an https:// address (the API key is sent to it)")
+    return url if url.endswith("/chat/completions") else url + "/chat/completions"
+
+
 def ds_chat(messages, max_tokens=8192, tries=4):
     """One DeepSeek completion in JSON mode -> parsed object (reply_object). Connection errors, timeouts, 429/5xx,
     blank replies (JSON mode returns blanks when its output was not valid JSON) and replies that don't parse are
@@ -161,12 +173,12 @@ def ds_chat(messages, max_tokens=8192, tries=4):
             "thinking": {"type": "enabled" if os.environ.get("DS_THINK") else "disabled"}}
     if os.environ.get("DS_THINK"):
         body["reasoning_effort"] = os.environ.get("DS_EFFORT", "high")
-    last = None
+    url, last = ds_endpoint(), None
     for k in range(tries):
         t = time.time()
         try:
-            req = urllib.request.Request("https://api.deepseek.com/chat/completions", data=json.dumps(body).encode(),
-                                         headers={"Content-Type": "application/json",
+            req = urllib.request.Request(url, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": "s-translator",
                                                   "Authorization": "Bearer " + os.environ["DEEPSEEK_API_KEY"]})
             with urllib.request.urlopen(req, timeout=600) as r:
                 j = json.load(r)

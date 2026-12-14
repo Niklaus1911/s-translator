@@ -5,8 +5,9 @@ file is the rules and the working habits that aren't obvious from the code.
 
 ## Hard rules
 
-- **Never print, log or commit `.env`.** It holds the DeepSeek API key. The key may only be sent to
-  `api.deepseek.com` (`translate.py` reads it with `load_env()`).
+- **Never print, log or commit `.env`.** It holds the DeepSeek API key. The key may only be sent to the API address
+  in `.env`'s `DEEPSEEK_URL` (default `api.deepseek.com`; https only, `translate.ds_endpoint`), which `translate.py`
+  reads with `load_env()`.
 - **No PyTorch FLUX.** FLUX runs only on stable-diffusion.cpp's `sd-server` (`FluxSdcpp`, `ERASE_ART=flux`). The
   diffusers version hard-hung the PC once and was removed (2026-11-12): don't bring it back.
 - **GPU work runs on ROCm, never on Vulkan.** Vulkan compute (llama-server and sd-server on Mesa RADV) hard-hung this
@@ -181,8 +182,8 @@ file is the rules and the working habits that aren't obvious from the code.
   the app is in its parts, each importing only the ones before it: `gui_qt.py` (PyQt6, else PySide6),
   `gui_look.py` (colours, style sheet, icons, small widgets), `gui_jobs.py` (the pages as QImages; `Chapter`,
   `Page` and the job-folder readers are `chapters.py`'s, shared with the web app and imported here, so `gui.NAME`
-  still finds them), `gui_panels.py` (the chapter rows, the settings, the Pages panel), `gui_viewer.py` (the
-  page viewer and Edit text) and `gui_window.py` (`Main`). The parts never import `gui` (run by the launcher it is
+  still finds them), `gui_panels.py` (the chapter rows, the settings with the DeepSeek provider's window, the Pages
+  panel), `gui_viewer.py` (the page viewer and Edit text) and `gui_window.py` (`Main`). The parts never import `gui` (run by the launcher it is
   `__main__`). Tests and scripts use `gui.NAME` for everything: `gui.Whole` reads NAME from the part that
   holds it and, when a test swaps one (`gui.deepseek_key = ...`), sets it in every part that uses it. It runs one `cli.py` process per chapter from its list (QProcess under
   `setpriv --pdeathsig TERM`), reads the job's `status.json` with `cli.read_status`/`cli.Pace` (the job folder
@@ -207,6 +208,11 @@ file is the rules and the working habits that aren't obvious from the code.
   `check-ink.svg`). Test: `tests/gui_test.py` (no GPU, offscreen, ~1 min: the real `cli.py` drives
   `tests/fake_pipeline.py`). Any script that opens the app's window sets `DBUS_SESSION_BUS_ADDRESS` to nowhere,
   as the tests do: else its progress shows on the owner's taskbar icon and its notifications on their desktop.
+- The DeepSeek provider: `.env`'s `DEEPSEEK_URL` (default DeepSeek's own API; https only), `DEEPSEEK_API_KEY` and
+  `MODEL`, read by `translate.load_env`/`ds_endpoint` (requests send a User-Agent: a gateway refused Python's
+  default). The desktop app sets them (`gui_panels.ProviderWindow`, through `chapters.set_provider`: the other
+  lines kept, mode 600, the key never shown, its field left empty keeps it); `chapters.provider` says which (never
+  the key). Test: `tests/provider_test.py` (a `.env` in a temporary folder, never the repo's; no network).
 - `chapters.py` (standard library only) is what the two front ends share: `Chapter` (a chapter in a list, its
   settings, its `cli.py` command, and a run as its front end follows it: `begin()`, the command's `say()` lines in
   `heard()`, `status.json` in `progress()`, the exit in `ended()`, the row's line and badge in `detail()` and
@@ -228,8 +234,8 @@ file is the rules and the working habits that aren't obvious from the code.
   ever reached through a chapter's own scan (`Library.version`), an upload's `safe_name`, a glossary's name or a
   path under a `--browse` folder (`inside`); only an upload's own files are deleted (`remove`); a glossary saved
   under the name it was opened with is refused if the file changed since (`file_version`: a chapter learned names);
-  `.env` is only looked at for whether the key is there (`deepseek_key`), and no page offers to set it; no request is
-  logged or put on the terminal
+  `.env` is only looked at for whether the key is there (`deepseek_key`) and the API's host (`provider`), and no
+  page offers to set either; no request is logged or put on the terminal
   (`Server.handle_error`: a browser that went away is no error), and `web-errors.log` (tracebacks: it can hold file
   names) is like `private.log` for the owner's media. The page is
   `app/web/` (`index.html`, `app.css`, `app.js`): no build step, nothing loaded from another site, and never HTML

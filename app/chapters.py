@@ -64,6 +64,76 @@ def deepseek_key():
     return False
 
 
+PROVIDER = ("DEEPSEEK_URL", "DEEPSEEK_API_KEY", "MODEL")  # the .env lines that say where translations go
+DEFAULT_URL, DEFAULT_MODEL = "https://api.deepseek.com", "deepseek-flash"
+
+
+def env_lines():
+    """The repo's .env as lines ([] when there is none)."""
+    try:
+        return (ROOT.parent / ".env").read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def env_name(line):
+    """The variable a .env line sets ("" for a comment or a blank line)."""
+    k, eq, _ = line.strip().partition("=")
+    return "" if not eq or line.strip().startswith("#") else k.strip().removeprefix("export ").strip()
+
+
+def provider():
+    """The DeepSeek-compatible API the pipeline will use, as translate.load_env() and ds_endpoint() will read it:
+    {"url", "host", "model", "key": whether there is one, "from_env": the names the environment sets (they win
+    over .env)}. The key itself is never read into anything returned."""
+    have = {}
+    for line in env_lines():
+        if env_name(line) in PROVIDER and env_name(line) not in have:
+            have[env_name(line)] = line.partition("=")[2].strip().strip("'\"")
+    from_env = [k for k in PROVIDER if os.environ.get(k, "").strip()]
+    url = (os.environ.get("DEEPSEEK_URL") or have.get("DEEPSEEK_URL") or DEFAULT_URL).strip()
+    host = url.split("://", 1)[-1].split("/", 1)[0]
+    return {"url": url, "host": host, "model": os.environ.get("MODEL") or have.get("MODEL") or DEFAULT_MODEL,
+            "key": deepseek_key(), "from_env": from_env, "set_url": have.get("DEEPSEEK_URL", ""),
+            "set_model": have.get("MODEL", "")}
+
+
+def set_provider(url, key, model):
+    """The provider's lines in the repo's .env: url ("" for DeepSeek's own API), key (None: keep the one there),
+    model ("" for deepseek-flash). The other lines stay; the file is written whole, readable only by its owner.
+    ValueError for a value that can't be used (an address that isn't https, a key or model with spaces)."""
+    url, model = url.strip(), model.strip()
+    if url and not (url.startswith("https://") and url[8:].split("/", 1)[0].strip()):
+        raise ValueError("the address must start with https:// (the key is sent to it)")
+    if key is not None and (not key.strip() or any(c.isspace() or not c.isprintable() for c in key.strip())
+                            or len(key.strip()) > 500):
+        raise ValueError("the key is one line without spaces")
+    if model and not re.fullmatch(r"[\w.:/@+-]{1,100}", model):
+        raise ValueError("the model is a name like deepseek-flash")
+    new = {"DEEPSEEK_URL": url.rstrip("/"), "MODEL": model}
+    if key is not None:
+        new["DEEPSEEK_API_KEY"] = key.strip()
+    out, done = [], set()
+    for line in env_lines():
+        k = env_name(line)
+        if k in new:
+            if k not in done and new[k]:
+                out.append(f"{k}={new[k]}")
+            done.add(k)
+        else:
+            out.append(line)
+    out += [f"{k}={v}" for k, v in new.items() if v and k not in done]
+    f = ROOT.parent / ".env"
+    tmp = f.with_name(".env.tmp")
+    try:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+            fh.write("\n".join(out) + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, f)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def glossary_problem(text):
     """None if the names glossary at this path can be used (or none is given), else what is wrong with it."""
     if not text.strip():

@@ -85,6 +85,10 @@ DEEPSEEK_API_KEY=your-key
 MODEL=deepseek-flash
 ```
 
+Another provider of DeepSeek's models with an OpenAI-style API takes its address too, and its name for the model:
+`DEEPSEEK_URL=https://host/v1` (the key is sent only there; `/chat/completions` is added). The desktop app sets
+these three lines too: Settings, **Provider** (it never shows the key).
+
 To have the commands on your `PATH` and the app in the application menu:
 
 ```bash

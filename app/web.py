@@ -53,7 +53,7 @@ import edits  # noqa: E402
 import qr  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, glossary_problem,
-                      input_pages, job_busy, job_pages, stamp, tilde)
+                      input_pages, job_busy, job_pages, provider, stamp, tilde)
 from pipeline import LIMITS, natural  # noqa: E402
 
 HOME = Path.home() / "s-translator-jobs" / "web"
@@ -288,7 +288,7 @@ class Library:
         self.active = False      # the list is being worked through (Translate pressed, not stopped)
         self.current = self.proc = self.worker = None
         self.quitting, self.notice = False, ""
-        self.key = (0.0, False)  # when DeepSeek's key was last looked for, and whether it was there
+        self.key = (0.0, False, "")  # when DeepSeek's key was last looked for, whether it was there, the API's host
         # job folders' checksums, off the requests' threads: one worker for the chapters being looked at, and one
         # for the chapter being translated, so its progress never waits behind them
         self.pool = concurrent.futures.ThreadPoolExecutor(1)
@@ -335,7 +335,7 @@ class Library:
     # --- the settings
     def has_key(self):
         if time.time() - self.key[0] > 5:
-            self.key = (time.time(), deepseek_key())
+            self.key = (time.time(), deepseek_key(), provider()["host"])
         return self.key[1]
 
     def chapter_opts(self):
@@ -952,7 +952,7 @@ class Library:
         o = dict(self.options)
         o["names"] = self.glossary_id(o["names"])
         _, wrong = self.chapter_opts()
-        return {"chapters": rows, "options": o, "wrong": wrong, "key": self.has_key(),
+        return {"chapters": rows, "options": o, "wrong": wrong, "key": self.has_key(), "provider": self.key[2],
                 "glossaries": self.glossaries(), "browse": bool(self.roots), "active": self.active,
                 "current": self.current.id if self.current is not None else None, "notice": self.notice,
                 "waiting": n[QUEUED], "finished": n[DONE] + n[EXISTS] + n[REFUSED],

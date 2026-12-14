@@ -561,8 +561,8 @@ function buildSettings() {
   const online = button("", null, "DeepSeek · online", () => send({offline: false}));
   const offline_ = button("", null, "Hy-MT2 · offline", () => send({offline: true}));
   const keyok = h("div", {class: "box good", text: "✓ DeepSeek key found"});
-  const nokey = h("div", {class: "box bad", text: "No DeepSeek key: add DEEPSEEK_API_KEY=… to the .env file in the "
-    + "repository on the PC, or choose Hy-MT2."});
+  const nokey = h("div", {class: "box bad", text: "No DeepSeek key: set one in the desktop app (Settings, Provider) "
+    + "or in the .env file in the repository on the PC, or choose Hy-MT2."});
   const offhint = h("div", {class: "hint", text: "No internet needed; slower, and weaker on damaged text"});
   const think = check("think", "Thinking mode", "Repairs badly read text · about 5× slower");
   const about = h("input", {type: "text", placeholder: "Genre, who is who", maxLength: 500, enterKeyHint: "done",
@@ -595,6 +595,7 @@ function buildSettings() {
     online.setAttribute("aria-pressed", !o.offline);
     offline_.setAttribute("aria-pressed", !!o.offline);
     show(keyok, !o.offline && s.key);
+    set(keyok, `✓ DeepSeek key found${s.provider ? ` · ${s.provider}` : ""}`);
     show(nokey, !o.offline && !s.key);
     show(offhint, !!o.offline);
     think.box.checked = !!o.think;
