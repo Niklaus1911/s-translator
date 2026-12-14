@@ -10,7 +10,7 @@ from pathlib import Path
 import cli
 import edits  # (the owner's fixes to a translation; standard library only)
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STAGES, STATE_TEXT, STOPPED,
-                      STOPPING, Chapter, carry, deepseek_key, file_clash, first_page, input_pages, job_pages, stamp,
+                      STOPPING, Chapter, carry, deepseek_key, first_page, input_pages, job_pages, out_problem, stamp,
                       tilde, time_left)
 from gui_look import ICON, icon, label, restyle, tones
 from gui_panels import ACTIONS, Card, Empty, NamesReview, Options, PagesView, shown
@@ -552,9 +552,8 @@ class Main(QtWidgets.QMainWindow):
                             f"{label_}: would be saved as {tilde(ch.out)}, like {other.label} (choose another output "
                             "folder)")
                 continue
-            if (other := file_clash(ch, self.chapters)) is not None:
-                msgs.append(f"{label_}: its translation and {other.label} would be the same file: one would be "
-                            "written over (choose another output folder)")
+            if (why := out_problem(ch, self.chapters)) is not None:
+                msgs.append(f"{label_}: {why} (one would be written over: choose another output folder)")
                 continue
             if ch.out.exists():
                 ch.state = EXISTS
@@ -594,8 +593,8 @@ class Main(QtWidgets.QMainWindow):
                 if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == {**DEFAULT_OPTS, **opts}:
                     continue
                 new = Chapter(ch.label, ch.paths, ch.stem, ch.folder, dict(opts))
-                if any(c is not ch and c.out == new.out for c in self.chapters):
-                    kept.append(ch.label)  # (it keeps its own: Use for the selected chapters says why)
+                if out_problem(new, [c for c in self.chapters if c is not ch]) is not None:
+                    kept.append(ch.label)  # (it keeps its own, and doesn't start with them: next())
                     continue
                 if self.give_opts(ch, new.opts):
                     lost.append(ch.label)
@@ -662,11 +661,14 @@ class Main(QtWidgets.QMainWindow):
             self.refresh()
             return
         why = None
-        if not ch.log and (wrong := self.options.get()[1]):  # (a chapter not started yet follows the settings: never
-            why = f"{wrong} Nothing was started: change the settings, then Translate."  # with the last usable ones)
-        elif (other := file_clash(ch, self.chapters)) is not None:
-            why = (f"{ch.label}: its translation would be written over {other.label}'s file (or the other way round). "
-                   "Nothing was started: remove one of them, or choose another output folder.")
+        opts, wrong = self.options.get()
+        if not ch.log and wrong:  # (a chapter not started yet follows the settings: never with the last usable ones)
+            why = f"{wrong} Nothing was started: change the settings, then Translate."
+        elif not ch.log and ch.opts != {**DEFAULT_OPTS, **opts}:  # (it couldn't take them: follow_settings)
+            why = (f"{ch.label} couldn't take the current settings: its translation would be written over another "
+                   "file. Nothing was started: choose another output folder, or remove one of them.")
+        elif (problem := out_problem(ch, self.chapters)) is not None:
+            why = f"{ch.label}: {problem}. Nothing was started: remove one of them, or choose another output folder."
         elif not ch.opts["offline"] and not deepseek_key():  # (its pages would all be kept untranslated)
             why = ("DeepSeek has no key, so its translations would fail. Add DEEPSEEK_API_KEY=… to the .env file "
                    "in the repository, or give the chapters Hy-MT2 (offline).")

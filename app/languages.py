@@ -151,6 +151,25 @@ def suffix(code):
 READ_FROM = ("ja", "ko", "zh", "zh-Hant", "yue")  # the languages the app reads: a raw is often named so (ch.ko.cbz)
 
 
+MARK = b"s-translator"  # the ZIP comment of our translations into another language than English (English's untouched)
+
+
+def ours(path):
+    """Whether a CBZ is one of our translations (MARK)."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.comment.startswith(MARK)
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def stranger(path, code):
+    """A file where a translation into a language the app reads would go, and that isn't one of ours: someone's raw
+    named ch.ja.cbz beside ch.cbz. Never written over, never taken for the translation."""
+    return code in READ_FROM and Path(path).exists() and not ours(path)
+
+
 def output_code(name):
     """The language of one of our translations, from its file name (NAME.CODE.cbz), else None. Not for the languages
     the app reads from: ch.ja.cbz may be a raw to translate (and one of our Japanese translations can be read)."""

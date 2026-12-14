@@ -3510,6 +3510,36 @@ source edition, 22 lines per language), checked for the script each language cam
 - **`languages_test` failed without the Noto fonts.** It skips them now; tested with the fonts hidden.
 - **Tibetan's last syllable,** without its mark, was split into letters, so a line could break inside it.
 
+**A second look** (Astra re-checked the fixes): 6 were complete; 9 problems were left, each fixed:
+- **An original could still be written over.**
+  - "Translate again" did it on a chapter that showed as translated because a raw `ch.ja.cbz` was there. So did Edit
+    text after a change of language. The app can't tell a raw from our translation by its name.
+  - Our CBZs in another language than English now carry a ZIP comment, `s-translator CODE`; English's are untouched.
+    An unmarked file where a translation into Japanese, Korean or Chinese would go is never written over:
+    - the pipeline exits 2 before any GPU work;
+    - `reletter.py` refuses, and both apps' Edit text says why;
+    - the command skips it, even with `--force`;
+    - both apps refuse the chapter when adding it.
+  - Tested end to end: a Japanese run's CBZ is marked, Edit text keeps the mark, and an unmarked copy is refused,
+    unchanged.
+- **Offline chosen, DeepSeek used, another way.** In the desktop app, a chapter whose output would clash under the
+  new settings kept all its old ones and started with them. In both apps a chapter not started yet now starts only
+  with the current settings.
+- **The runner could stop on a settings file:** `null` or `{"to": []}`. The types are checked now, and such a file
+  goes to `failed/` like any other unusable one.
+- **Drafts from before the fix,** without a job, are dropped. The fix count is kept only if the chapter still has
+  the same job.
+- **Names, again.** "Marie" is now matched only as a word of its own in French and most languages ("marier" no
+  longer counts). Slavic endings are matched by stem: Марию, Анне, Перцу; not первый or Аннушка. The languages that
+  join endings to a name (Kazakh, Mongolian, five Indian languages) take any ending.
+- **Reports:** the runner picks an output name whose report is free too, so `ch.cbz` into Japanese and `ch.ja.cbz`
+  into English no longer share `ch.ja.report.txt`.
+- **The bench:**
+  - `ANY_REF` counts only as `1`.
+  - A run records the reference language of each set, and chrF doesn't score a set whose references are in
+    another language than the run's.
+- **`translate.py`** reads the glossary only once it knows the target is English.
+
 **Not done:**
 - The names glossary for other languages. It is English, so it needs a glossary per language.
 - English text on the page (skipped as English) stays English.

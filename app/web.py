@@ -54,8 +54,8 @@ import edits  # noqa: E402
 import qr  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, fix_names, glossary_problem,
-                      file_clash, input_pages, into, job_busy, job_pages, learned_names, provider, same_file, stamp,
-                      tilde)
+                      input_pages, into, job_busy, job_pages, learned_names, out_problem, provider, same_file,
+                      stamp, tilde)
 from pipeline import LIMITS, natural  # noqa: E402
 
 HOME = Path.home() / "s-translator-jobs" / "web"
@@ -398,6 +398,9 @@ class Library:
             new = {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}
             if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == new:
                 continue
+            if out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new),
+                           [c for c in self.chapters if c is not ch]) is not None:
+                continue  # (it keeps its own, and doesn't start with them: next())
             self.give_opts(ch, new)
             if not ch.force:
                 ch.state = EXISTS if ch.out.exists() else QUEUED
@@ -522,9 +525,8 @@ class Library:
                 msgs.append(f"{label}: already in the list" if other.paths == ch.paths else
                             f"{label}: would be saved as {ch.out.name}, like {other.label}")
                 continue
-            if (other := file_clash(ch, self.chapters)) is not None:
-                msgs.append(f"{label}: its translation and {other.label} would be the same file: one would be "
-                            "written over")
+            if (why := out_problem(ch, self.chapters)) is not None:
+                msgs.append(f"{label}: {why} (one would be written over)")
                 continue
             if ch.out.exists():
                 ch.state = EXISTS
@@ -687,14 +689,19 @@ class Library:
         if ch is None:
             self.active = False
             return
-        if not ch.log and (wrong := self.chapter_opts()[1]):  # (a chapter not started yet follows the settings: never
-            self.active = False                                 # with the last ones that could be used)
+        opts, wrong = self.chapter_opts()
+        if not ch.log and wrong:  # (a chapter not started yet follows the settings: never with the last usable ones)
+            self.active = False
             self.notice = f"{wrong} Nothing was started: change the settings, then Translate."
             return
-        if (other := file_clash(ch, self.chapters)) is not None:
+        if not ch.log and ch.opts != {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}:
+            self.active = False  # (it couldn't take the settings: follow_settings)
+            self.notice = (f"{ch.label} couldn't take the current settings: its translation would be written over "
+                           "another file. Nothing was started: choose another output folder, or remove one of them.")
+            return
+        if (why := out_problem(ch, self.chapters)) is not None:
             self.active = False
-            self.notice = (f"{ch.label}: its translation would be written over {other.label}'s file (or the other "
-                           "way round). Nothing was started: remove one of them, or change its output folder.")
+            self.notice = f"{ch.label}: {why}. Nothing was started: remove one of them, or change its output folder."
             return
         if not ch.opts["offline"] and not deepseek_key():  # (its pages would all be kept untranslated)
             self.active = False
@@ -948,6 +955,8 @@ class Library:
                           f"{cli.KEEP_DAYS} days), and lettering again needs it")
         if not ch.out.is_file():
             return None, f"{ch.out.name} was moved or deleted (Translate again makes it again)"
+        if languages.stranger(ch.out, ch.opts.get("target") or "en"):
+            return None, f"{ch.out.name} isn't one of our translations (a chapter of its own?)"
         return job, None
 
     def helper(self, args, stdin=None):
@@ -1003,7 +1012,8 @@ class Library:
         send = {"set": {k: {"text": v["text"].strip(), "src": v["src"]} for k, v in sets.items()}, "drop": drops}
         result = self.helper(["page", job, stem, out], json.dumps(send, ensure_ascii=False).encode())
         with self.lock:
-            ch.fixes = int(result.get("fixes", ch.fixes))
+            if self.editable(ch)[0] == job:  # (still its job: not other settings meanwhile)
+                ch.fixes = int(result.get("fixes", ch.fixes))
             if ch.scan is not None:  # the lettered page changed: look again (the last scan bridges the new file's
                 ch.scan = (0, ch.scan[1])  # settling time, so the page stays "translated" meanwhile)
             self.save()

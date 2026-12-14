@@ -4,6 +4,7 @@ import json
 import time
 
 import cli
+import languages
 from chapters import into
 from gui_jobs import DONE, EXISTS, ROOT, STAGE_TEXT, STAGES, job_busy, load_image, side_by_side
 from gui_look import GREEN, ICON, ORANGE, Segmented, icon, label, restyle, section, tones
@@ -298,6 +299,8 @@ class Viewer(QtWidgets.QWidget):
                           f"{cli.KEEP_DAYS} days), and lettering again needs it")
         if pg is None or pg.stem is None or "translated" not in pg.versions:
             return None, "This page has no lettered version"
+        if languages.stranger(ch.out, ch.opts.get("target") or "en"):
+            return None, f"{ch.out.name} isn't one of our translations (a chapter of its own?)"
         if not ch.out.is_file():
             return None, f"{ch.out.name} was moved or deleted (Translate again makes it again)"
         return job, None

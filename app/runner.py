@@ -48,6 +48,12 @@ GPU_BUSY_MB = 3000          # VRAM held by other programs above which a job wait
 DEFAULTS = {"mode": "fast", "flux_steps": 4, "translator": "deepseek", "about": "", "names": None, "private": True,
             "workers": None, "vram": 10, "to": "en"}
 STOP = {"now": False, "child": None}
+VALID = {"mode": lambda v: v in ("fast", "quality"), "flux_steps": lambda v: v in (3, 4) and not isinstance(v, bool),
+         "translator": lambda v: v in ("deepseek", "hymt"), "about": lambda v: isinstance(v, str),
+         "names": lambda v: v is None or isinstance(v, str), "private": lambda v: isinstance(v, bool),
+         "workers": lambda v: v is None or (isinstance(v, int) and not isinstance(v, bool) and v > 0),
+         "vram": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0,
+         "to": lambda v: isinstance(v, str)}
 
 
 def log(root, msg):
@@ -148,10 +154,16 @@ def settings(root, cbz=None):
     for f in (root / "runner.json", cbz.with_suffix(".json") if cbz is not None else None):
         if f is not None and f.exists():
             try:
-                s.update(json.loads(f.read_text()))
+                got = json.loads(f.read_text())
             except ValueError as e:
                 raise ValueError(f"{f.name} is not valid JSON ({e})")
-    if s["to"] not in languages.LANGS:  # (it goes into a file name and a command)
+            if not isinstance(got, dict):
+                raise ValueError(f"{f.name} is not a JSON object of settings")
+            s.update(got)
+    for k, ok in VALID.items():  # (they go into a command, a file name and the report)
+        if not ok(s[k]):
+            raise ValueError(f"{k!r}: {s[k]!r} can't be used")
+    if s["to"] not in languages.LANGS:
         raise ValueError(f'"to": {s["to"]!r} is not a language offered (languages.py)')
     if s["translator"] == "hymt" and not languages.LANGS[s["to"]].offline:
         raise ValueError(languages.LANGS[s["to"]].problem(offline=True))
@@ -213,9 +225,14 @@ def report(root, cbz, work, out, code, s, attempts):
             why = ": ".join(why.split(": ")[:2]) if s["private"] else why
             lines.append(f"  page {num.get(stem, '?')}: kept untranslated ({why})")
     lines.append(f"output: {out.name}" if out.exists() else f"no output (pipeline exit {code})")
-    rep = out.with_name((out.name[:-len(".en.cbz")] if s["to"] == "en" else out.name[:-len(".cbz")]) + ".report.txt")
+    rep = report_of(out, s["to"])
     write_whole(rep, "\n".join(lines) + "\n")
     return rep
+
+
+def report_of(out, to):
+    """The report beside an output: <name>.report.txt for <name>.en.cbz, <name>.fr.report.txt for <name>.fr.cbz."""
+    return out.with_name((out.name[:-len(".en.cbz")] if to == "en" else out.name[:-len(".cbz")]) + ".report.txt")
 
 
 def run_job(root, cbz):
@@ -232,7 +249,7 @@ def run_job(root, cbz):
         out = root / "outbox" / out_f.read_text()
     else:
         out, k = root / "outbox" / f"{cbz.stem}{end}", 2
-        while out.exists():  # an earlier job's output of the same name stays
+        while out.exists() or report_of(out, s["to"]).exists():  # an earlier job's output, or report, stays
             out, k = root / "outbox" / f"{cbz.stem} ({k}){end}", k + 1
         write_whole(out_f, out.name)
     if attempts > MAX_ATTEMPTS:

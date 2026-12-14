@@ -284,15 +284,59 @@ def leaks():
            and not translate.says("During", "Rin", "en"))
     expect("an inflected name is found by its stem (Russian: Перцу for Перец), but not in another word (первый)",
            translate.says("Отдай это Перцу!", "Перец", "ru") and not translate.says("Очень первый", "Перец", "ru"))
-    expect("a name isn't found in a word it only starts like (French: Marie, marche); an ending after it is fine",
-           not translate.says("Je marche vite.", "Marie", "fr") and translate.says("Peppers Hut", "Pepper", "de")
-           and translate.says("وبيبر هنا", "بيبر", "ar"))
+    expect("a name isn't found in a word it only starts like (French: Marie, marier); German's genitive s is fine",
+           not translate.says("Je marche vite.", "Marie", "fr") and not translate.says("Elle va se marier !", "Marie", "fr")
+           and translate.says("Peppers Hut", "Pepper", "de") and not translate.says("Pepperoni", "Pepper", "de")
+           and translate.says("وبيبر هنا", "بيبر", "ar") and translate.says("Пепперге бер", "Пеппер", "kk"))
+    expect("Slavic endings: Марию for Мария, Анне for Анна, Kokosową for Kokosowa; not Аннушка",
+           translate.says("Отдай Марию!", "Мария", "ru") and translate.says("Скажи Анне.", "Анна", "ru")
+           and translate.says("Wybierz Kokosową", "Kokosowa", "pl") and not translate.says("Аннушка", "Анна", "ru"))
     translate.TARGET["code"] = "fr"
     head = translate.hy_background("", [[{"text": "こんにちは", "en": "Bonjour"}]])
     translate.TARGET["code"] = "en"
     expect("Hy-MT2's earlier pages are labelled with the language asked for (French), English's as before",
            "(original → French)" in head[0] and "(original → English)" in translate.hy_background(
                "", [[{"text": "こんにちは", "en": "Hello"}]])[0])
+
+
+def strangers(tmp):
+    """A raw named like a translation into a language the app reads (ch.ja.cbz beside ch.cbz) is never written over:
+    our translations carry a mark; the pipeline refuses before any GPU work; the apps' chapters say why."""
+    import zipfile
+    import chapters
+    raw, mine = tmp / "ch.ja.cbz", tmp / "mine.ja.cbz"
+    with zipfile.ZipFile(raw, "w") as z:
+        z.writestr("1.png", b"x")
+    with zipfile.ZipFile(mine, "w") as z:
+        z.writestr("1.png", b"x")
+        z.comment = languages.MARK + b" ja"
+    expect("a raw named like a Japanese translation is a stranger; one of ours, or a French name, is not",
+           languages.stranger(raw, "ja") and not languages.stranger(mine, "ja") and not languages.stranger(raw, "fr")
+           and not languages.stranger(tmp / "none.ja.cbz", "ja"))
+    opts = {**chapters.DEFAULT_OPTS, "target": "ja", "out_dir": ""}
+    a = chapters.Chapter("ch.cbz", [str(tmp / "ch.cbz")], "ch", tmp, opts)
+    b = chapters.Chapter("ch.ja.cbz", [str(raw)], "ch.ja", tmp, opts)
+    c = chapters.Chapter("x.cbz", [str(tmp / "x.cbz")], "x", tmp, opts)
+    expect("the apps: ch.cbz into Japanese clashes with the chapter ch.ja.cbz, and alone with the raw itself",
+           "ch.ja.cbz" in (chapters.out_problem(a, [a, b]) or "") and "ch.cbz" in (chapters.out_problem(b, [a, b]) or "")
+           and "isn't one of our translations" in (chapters.out_problem(a, [a]) or "")
+           and chapters.out_problem(c, [a, c]) is None)
+    pages = tmp / "pg"
+    pages.mkdir()
+    from PIL import Image
+    Image.new("RGB", (64, 64), "white").save(pages / "001.png")
+    expect("the pipeline refuses to write over it (exit 2, before any GPU work)",
+           exit_of(pipeline.main, [str(pages), "--job", str(tmp / "j"), "--to", "ja", "-o", str(raw)]) == 2)
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(said):
+            translate.main(["--to", "fr", "--glossary", str(tmp / "missing.json"), "--out", str(tmp / "t.json")])
+        opened = False
+    except OSError:
+        opened = True
+    translate.TARGET["code"] = "en"
+    expect("translate.py into French doesn't open the (English) glossary at all, and says so",
+           not opened and "not used for French" in said.getvalue())
 
 
 def runner_jobs(tmp):
@@ -302,6 +346,21 @@ def runner_jobs(tmp):
     f.write_bytes(b"x")
     expect("the runner's job for French is apart from English's, which keeps its name",
            runner.job_id(f, True, "fr") == runner.job_id(f, True) + "-fr" and runner.job_id(f, True).count("-") == 1)
+    bad = []
+    for text in ("null", "[]", '{"to": []}', '{"mode": null}', '{"vram": "big"}', '{"to": "xx"}', "{",
+                 '{"translator": "hymt", "to": "mn"}'):
+        (tmp / "runner.json").write_text(text)
+        try:
+            runner.settings(tmp)
+            bad.append(text)
+        except ValueError:
+            pass
+    (tmp / "runner.json").write_text('{"mode": "quality", "to": "fr", "private": true, "workers": 4}')
+    expect("the runner refuses settings it can't use, of any type, with a ValueError; good ones pass",
+           not bad and runner.settings(tmp)["to"] == "fr")
+    expect("the runner's reports: English's as before, another language's with its code",
+           runner.report_of(tmp / "ch.en.cbz", "en").name == "ch.report.txt"
+           and runner.report_of(tmp / "ch.ja.cbz", "ja").name == "ch.ja.report.txt")
 
 
 def naming():
@@ -330,6 +389,8 @@ def main():
         resuming(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         runner_jobs(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp:
+        strangers(Path(tmp))
     if len(sys.argv) > 1 and tiles:
         w, h = tiles[0][1].shape[1], tiles[0][1].shape[0]
         cols = 5

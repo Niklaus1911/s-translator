@@ -218,7 +218,7 @@ def run(module, name, split="dev", only=None):
     to = os.environ.get("TO") or "en"
     sets = load_sets(only)
     wrong = [n for n, d in sets.items() if d.get("to", "en") != to]
-    if os.environ.get("ANY_REF"):  # (a run only to look at the output, not to score: any set will do)
+    if os.environ.get("ANY_REF") == "1":  # (a run only to look at the output, not to score: any set will do)
         wrong = []
     if only is not None and wrong:  # (scored against a reference in another language: meaningless)
         raise SystemExit(f"sets {wrong} have references in another language than {to} (ANY_REF=1: run them anyway)")
@@ -275,7 +275,7 @@ def run(module, name, split="dev", only=None):
     n_pages = sum(len(c["pages"]) for d in res.values() for c in d.values())
     (OUT / "runs" / f"{name}.json").write_text(json.dumps(
         {"module": str(module), "split": split, "backend": tr.BACKEND["name"], "hy": getattr(tr, "HY", None),
-         "to": os.environ.get("TO") or "en",
+         "to": to, "refs": {n: d.get("to", "en") for n, d in sets.items()},
          "seconds": round(time.time() - t0, 1), "pages": n_pages, "usage": tr.USAGE, "sets": res},
         ensure_ascii=False, indent=1))
     print(f"runs/{name}.json: {n_pages} pages in {time.time() - t0:.0f} s, {tr.USAGE['requests']} API requests")
@@ -296,6 +296,10 @@ def chrf(names, beta=2.0):
         d = json.loads((OUT / "runs" / f"{name}.json").read_text())
         row = []
         for s, chapters in d["sets"].items():
+            ref = d.get("refs", {}).get(s) or (load_sets([s]).get(s) or {}).get("to", "en")  # (an older run: its set's)
+            if ref != d.get("to", "en"):  # (an ANY_REF run: its references are in another language)
+                row.append(f"{s} not scored (references in {ref})")
+                continue
             tot = [[0, 0, 0] for _ in range(6)]
             for c in chapters.values():
                 for p in c["pages"]:

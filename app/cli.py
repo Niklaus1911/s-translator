@@ -459,6 +459,10 @@ def main(argv):
                          + (f"chapter {outs[out][2]}'s output" if args.private else str(out)))
             continue
         outs[out] = (name, paths, k)
+        if languages.stranger(out, args.to):  # (a raw named like the translation: never written over, --force or not)
+            print(f"skipped {name}: " + ("its translation's file" if args.private else out.name) + " is there and "
+                  "isn't one of our translations (a chapter of its own?): --out-dir or -o puts the translation elsewhere")
+            continue
         if out.exists() and not args.force:
             print(f"skipped {name}: " + ("its output exists" if args.private else f"{out.name} exists")
                   + " (--force translates it again, reusing the pages already read and erased)")

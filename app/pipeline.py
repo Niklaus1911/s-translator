@@ -911,6 +911,10 @@ def main(argv):
     name = Path(a.inputs[0]).stem if len(a.inputs) == 1 else "job"
     job = Path(a.job) if a.job else ROOT / "out" / "jobs" / name
     out_cbz = Path(a.out) if a.out else job / f"{name}{languages.suffix(target.code)}.cbz"
+    if languages.stranger(out_cbz, target.code):  # (a raw named like the translation: never written over)
+        print(f"FAILED: {out_cbz.name} is there and isn't one of our translations: -o names the output elsewhere",
+              file=sys.stderr)
+        sys.exit(2)
     # one run at a time on a job folder: reletter.py (the owner's fixes, desktop app) takes the same lock, so a
     # page is never lettered again while this run deletes, writes or packs the pages (held until the run ends)
     import fcntl
@@ -1398,6 +1402,8 @@ def main(argv):
                 kept += 1
         for nm, data in unpack_others(a.inputs):
             z.writestr(nm, data)
+        if target.code != "en":  # (marked ours: a translation into a language the app reads is told from a raw)
+            z.comment = languages.MARK + b" " + target.code.encode()
     with open(tmp_cbz, "rb") as f:
         os.fsync(f.fileno())
     os.replace(tmp_cbz, out_cbz)

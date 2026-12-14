@@ -58,6 +58,20 @@ def file_clash(ch, chapters):
                                                           or any(same_file(p, c.out) for p in ch.paths))), None)
 
 
+def out_problem(ch, chapters):
+    """Why ch's translation can't be written where its settings put it, or None: another chapter's translation goes
+    there too; another chapter's input is there, or ch's input is another's translation (file_clash); or someone
+    else's file is there (a raw named like a translation into a language the app reads: languages.stranger)."""
+    others = [c for c in chapters if c is not ch]
+    if (o := next((c for c in others if c.out == ch.out), None)) is not None:
+        return f"its translation would be saved as {ch.out.name}, like {o.label}'s"
+    if (o := file_clash(ch, others)) is not None:
+        return f"its translation and {o.label} would be the same file"
+    if languages.stranger(ch.out, ch.opts.get("target") or "en"):
+        return f"{ch.out.name} is there and isn't one of our translations"
+    return None
+
+
 def into(o):
     """The name of the language a chapter's settings translate into ("English", "French"), for Edit text's labels."""
     target = languages.LANGS.get(o.get("target") or "en")

@@ -1321,7 +1321,8 @@ function viewerScreen(id) {
       for (const b of r.balloons) for (const blk of b.blocks) now[blk.key] = blk;
       let gone = 0;
       for (const [k, x] of Object.entries(d)) {  // a draft whose block is gone, or was read or translated again
-        if (!now[k] || now[k].src !== x.src || now[k].machine !== x.machine || (x.job && x.job !== r.job)) {
+        if (!now[k] || now[k].src !== x.src || now[k].machine !== x.machine || x.job !== r.job) {  // (one from
+          // before drafts knew their job is dropped too: it may be another language's)
           delete d[k];
           gone += 1;
         }

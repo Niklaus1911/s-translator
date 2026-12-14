@@ -109,6 +109,10 @@ def page(job, stem, out_cbz, changes):
         raise FileNotFoundError(f"{out_cbz.name} isn't there (moved or deleted); nothing was changed")
     held = lock(job)  # noqa: F841  (released when the process ends)
     meta = json.loads((job / "job.json").read_text())
+    import languages
+    if languages.stranger(out_cbz, meta.get("options", {}).get("target", "en")):
+        raise FileExistsError(f"{out_cbz.name} isn't one of our translations (a chapter of its own?); nothing was "
+                              "changed")
     p = next(x for x in meta["pages"] if x["stem"] == stem)
     fixes = edits.load(job)
     page_fixes = fixes.setdefault(stem, {})
@@ -144,6 +148,7 @@ def page(job, stem, out_cbz, changes):
                 zout.writestr(info, zin.read(info))
             if not placed:
                 zout.write(tmp, name)
+            zout.comment = zin.comment  # (our mark, for a translation into another language)
         with open(part, "rb") as f:
             os.fsync(f.fileno())
         # everything is written: the fixes first (if this fails, nothing else changes; if a rename after it fails,

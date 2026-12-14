@@ -205,7 +205,14 @@ file is the rules and the working habits that aren't obvious from the code.
   step never takes a shorter line that copied in source characters (it did, into Polish). Outputs are
   `<name>.CODE.cbz`; `languages.output_code` takes such an input for an earlier output (the
   command skips it), except for the languages the app reads from (`READ_FROM`: a raw is often named `ch.ko.cbz`).
-  The runner takes `"to"`. Test: `tests/languages_test.py` (no GPU, no network, ~2 s: all 35 lettered on a test page, the prompts per
+  So a translation is never written over someone's file: our CBZs in another language than English carry a ZIP
+  comment (`languages.MARK`), and an unmarked file where a translation into a `READ_FROM` language would go
+  (`languages.stranger`) is refused by the pipeline (exit 2), `reletter.py`, the command (skipped, `--force` or not)
+  and both apps (`chapters.out_problem`, which also refuses two chapters' translations in one file, and a
+  translation that is another chapter's input). A chapter not started yet starts only with the current settings
+  (both apps' `next()`): not while they can't be used, nor after it couldn't take them. The runner checks its
+  settings' types; a chapter's that can't be used go to `failed/` with a report, a bad `runner.json` stops it; each
+  language of a file is a job of its own (`job_id`, `report_of`). The runner takes `"to"`. Test: `tests/languages_test.py` (no GPU, no network, ~2 s: all 35 lettered on a test page, the prompts per
   target, the leaks, names, job and file names).
 - Text boxes: `make_crops.merged_boxes` gives the boxes to read (`crop_page`) and, with `union=True`, to erase
   (`erase_page`): Koharu's text boxes, and ogkalu's where no box covers them. With the page's glyph mask, a covered

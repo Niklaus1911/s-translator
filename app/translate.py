@@ -366,28 +366,35 @@ def name_list(names, glossary, text):
     return {**{k: v for k, v in (names or {}).items() if k in text}, **glossary}
 
 
-INFLECTED = ("ru", "uk", "pl", "cs")  # languages whose names change their ending (Перец, Перцу)
+INFLECTED = ("ru", "uk", "pl", "cs")  # Slavic: a name changes its ending (Перец, Перцу; Мария, Марию)
+SUFFIXED = ("kk", "mn", "mr", "bn", "gu", "te", "ta")  # an ending joins the name (Пепперге, पेपरला)
+VOWELS = set("аеёиоуыэюяіїєaeiouyąęóáéíúůý")
 
 
 def says(line, name, code=None):
-    """Whether a translated line holds a name: in English as a word of its own ("Rin", not the middle of "During");
-    in a language written without spaces, or right to left (Arabic and Hebrew join a word like "and" to it),
-    anywhere; in another language at a word's start, an ending after it allowed (Peppers, Пепперге); in a Slavic
-    language also by its stem of at least 4 letters, in a word at most two letters longer than the name (Перцу for
-    Перец, not первый)."""
+    """Whether a translated line holds a name: in English, and most languages, as a word of its own ("Rin", not the
+    middle of "During"; "Marie", not "marier"); in a language written without spaces, or right to left (Arabic and
+    Hebrew join a word like "and" to it), anywhere; in German also with a genitive s (Peppers); in a language that
+    joins endings to it at a word's start (SUFFIXED); in a Slavic one also by its stem, in a word at most two
+    letters longer than the name (Марию for Мария, Перцу for Перец, not первый)."""
     code = code or TARGET["code"]
     if code != "en":
         import languages
         lg = languages.LANGS.get(code)
         if lg is not None and (not lg.spaced or lg.rtl):
             return name.lower() in line.lower()
-        if re.search(rf"(?<!\w){re.escape(name)}", line, re.I):
+        if re.search(rf"(?<!\w){re.escape(name)}{'s?' if code == 'de' else ''}(?!\w)", line, re.I):
             return True
-        if code in INFLECTED:  # (the last two letters off, or the vowel before the last one: Перец, Перц-у)
-            for stem in {x for x in (name[:-2], name[:-2] + name[-1:]) if len(x) >= 4}:
-                if any(len(m.group(0)) <= len(name) + 2
-                       for m in re.finditer(rf"(?<!\w){re.escape(stem)}\w*", line, re.I)):
-                    return True
+        if code in SUFFIXED:
+            return re.search(rf"(?<!\w){re.escape(name)}", line, re.I) is not None
+        if code in INFLECTED:  # (the name with a short ending, or its stem: the last vowel off, Мари-ю; a vowel that
+            stems = {name}     # drops before the last letter, Перц-у)
+            if name[-1:].lower() in VOWELS and len(name) >= 4:
+                stems.add(name[:-1])
+            if len(name) >= 5:
+                stems.add(name[:-2] + name[-1])
+            return any(len(m.group(0)) <= len(name) + 2 for stem in stems
+                       for m in re.finditer(rf"(?<!\w){re.escape(stem)}\w*", line, re.I))
         return False
     return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", line, re.I) is not None
 
@@ -847,8 +854,7 @@ def main(argv):
         if a == "--out":
             out = Path(next(it))
         elif a == "--glossary":
-            glossary_path = next(it)
-            glossary = json.loads(Path(glossary_path).read_text())
+            glossary_path = next(it)  # (read once the language is known: English only)
         elif a == "--about":
             about = next(it)
         elif a == "--to":
@@ -864,7 +870,9 @@ def main(argv):
             sys.exit(why)
         if glossary_path:
             print(f"the names glossary is for English: not used for {target().name}")
-            glossary, glossary_path = {}, None
+            glossary_path = None
+    if glossary_path:
+        glossary = json.loads(Path(glossary_path).read_text())
     script, names = {}, {}
     out.parent.mkdir(parents=True, exist_ok=True)
     for stem in stems:
