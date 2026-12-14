@@ -235,7 +235,7 @@ cleanly; the same command again continues where it stopped, also after a crash o
 | `--flux-steps 3` | With `-q`: FLUX in 3 steps instead of 4, about a sixth quicker; a small drawing right beside the text can come out smeared |
 | `--offline` | Translate with the local Hy-MT2-7B: no internet, slower, weaker on damaged text |
 | `--think` | DeepSeek's thinking mode: repairs more damaged OCR text, about 5× slower to translate |
-| `--about "…"` | One line about the series for the translator (genre, who is who) |
+| `--about "…"` | One line about the series for the translator (genre, who is who, what the pages don't say, such as a character's gender) |
 | `--names FILE` | A JSON glossary `{"source name": "English name"}`, so names stay the same in every chapter (within a chapter a name keeps the English it got first; this list overrides it) |
 | `-o FILE`, `--out-dir DIR` | Where the translation goes (one chapter / all of them) |
 | `--force` | Translate again even if the output exists |
@@ -289,7 +289,7 @@ out smeared, so 4 steps stay the default.
 | **Grouping** | One crop per text box, grouped into one block per utterance | `make_crops.py`, `group.py` |
 | **OCR** | Hayai reads every crop and its script picks the language: Japanese → CPT-flex, Korean and Chinese → PaddleOCR-VL 1.6 | `ocr_route.py` |
 | **Erasing** | Flat, gradient and card fills where the background allows; LaMa or FLUX.2-klein over artwork | `erase.py` |
-| **Translation** | DeepSeek, one request per page with both OCR readings and the previous page as context; Hy-MT2-7B offline | `translate.py` |
+| **Translation** | DeepSeek, one request per page with both OCR readings and the chapter's earlier pages (their text and the English they got) as context; Hy-MT2-7B offline | `translate.py` |
 | **Lettering** | A comic font sized for the chapter and coloured like the original; a shorter line where the English doesn't fit | `letter.py` |
 
 `app/pipeline.py` overlaps three lanes on different pages: the GPU (detection, OCR, erasing), the translator (in

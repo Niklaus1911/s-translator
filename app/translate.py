@@ -5,10 +5,12 @@
             (to repair OCR errors) and the context as JSON. DS_THINK=1 turns on thinking mode (slower).
 
 One request per page: the page's text blocks (automatic grouping, routed OCR) go in as a JSON object
-{"1": ..., "2": ...} in reading order, with background information (an optional line about the series and the
-English of the previous page) and an optional name list (Hy-MT2's terminology mode). If the reply is not the
-same JSON, each block is translated on its own instead. Sound effects and text already in English that the
-eraser kept are not translated.
+{"1": ..., "2": ...} in reading order, with background information and an optional name list (Hy-MT2's
+terminology mode). The background: an optional line about the series and, for DeepSeek, the chapter's earlier
+pages (the last 8, at most 120 balloons: each balloon's source and the English it got, earlier()), so it can tell
+who speaks to whom and who "she" is, and keep a voice or a term as earlier pages had it; Hy-MT2 gets the previous
+page's English. If the reply is not the same JSON, each block is translated on its own instead. Sound effects and
+text already in English that the eraser kept are not translated.
 
 Names within a chapter (DeepSeek): a page's reply also lists the names it used, {source name: English}; they go
 into the page's entry ("names"), and a later page whose text holds one of them gets it with the name list, so a
@@ -78,8 +80,9 @@ def load_env():
 
 DS_SYSTEM = """You translate manga, manhwa and manhua into English at the quality of a professional release.
 You get one page as JSON: the text of each speech balloon or caption in reading order (read by OCR), sometimes
-a second OCR reading, plus context. Answer with JSON only: {"1": "English", "2": "English", ..., "names": {...}}
-with exactly the same keys as "balloons", and "names".
+a second OCR reading, plus context: the chapter's earlier pages with the English they were given. Answer with
+JSON only: {"1": "English", "2": "English", ..., "names": {...}} with exactly the same keys as "balloons", and
+"names".
 
 How to translate:
 - Natural, idiomatic spoken English, the way a good published comic translation reads. Match each speaker's
@@ -89,9 +92,13 @@ How to translate:
 - The source comes from OCR and can contain misread or doubled characters and missing spaces. "alt", when
   given, is a second engine's reading of the same balloon: use both readings and the context to work out what
   was really written. Fix obvious OCR errors silently; never translate an OCR error literally.
+- Context: "earlier_pages" holds the pages before this one, oldest first: each balloon's source "text" and the
+  "en" it was given. This page goes on from them. Use them to work out who is speaking, to whom, and who a
+  "he", "she", "they" or a left-out subject is, and to keep each character's voice. Use the English that earlier
+  pages gave a name, term or recurring phrase. Translate only "balloons"; earlier pages are never answered again.
 - Names: use "name_list" exactly when given: it holds the reader's own names and the ones used earlier in this
   chapter. Otherwise romanize consistently (Hepburn for Japanese, Revised Romanization for Korean, pinyin for
-  Chinese), given name first, and keep the same English for a name or term as on the previous page. Drop
+  Chinese), given name first, and keep the same English for a name or term as earlier pages. Drop
   honorifics unless they carry meaning.
 - "names": the proper names in this page's balloons (people, places, groups, named techniques and things), as
   {"the name as the source writes it, without honorific": "the English you used for it"}; {} when there is none.
@@ -101,9 +108,35 @@ How to translate:
   whole balloon. No notes or explanations."""
 
 
+CLOSED_EARLY = re.compile(r'"\s*\]\s*(,\s*"?names"?\s*:)')
+NAMES_AFTER = re.compile(r'\s*,?\s*(?:\{\s*)?"?names"?\s*:\s*')
+
+
+def reply_object(content):
+    """A reply's JSON. JSON mode still sends some that don't parse, nearly always one slip: the balloons' object
+    closed before "names" ('"12": "Splash"}, "names": {...}}', with "]" for "}", or "names" unquoted or in a
+    second object). Only that is read: the object, then whole names and nothing after them but the closing "}"; a
+    balloon it lacks is asked again by ds_translate. Anything else raises json.JSONDecodeError (retried by
+    ds_chat)."""
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        dec = json.JSONDecoder()
+        fixed = CLOSED_EARLY.sub(r'"}\1', content, count=1)
+        obj, end = dec.raw_decode(fixed)
+        m = NAMES_AFTER.match(fixed, end)
+        if not isinstance(obj, dict) or "names" in obj or not m:
+            raise
+        names, end = dec.raw_decode(fixed, m.end())
+        if not isinstance(names, dict) or fixed[end:].strip() not in ("", "}"):
+            raise
+        return {**obj, "names": names}
+
+
 def ds_chat(messages, max_tokens=8192, tries=4):
-    """One DeepSeek completion in JSON mode -> parsed object. Connection errors, timeouts, 429/5xx and blank
-    replies (JSON mode returns blanks when its output was not valid JSON) are retried; other 4xx fail at once."""
+    """One DeepSeek completion in JSON mode -> parsed object (reply_object). Connection errors, timeouts, 429/5xx,
+    blank replies (JSON mode returns blanks when its output was not valid JSON) and replies that don't parse are
+    retried; other 4xx fail at once."""
     load_env()
     body = {"model": os.environ.get("MODEL", "deepseek-flash"), "messages": messages, "max_tokens": max_tokens,
             "stream": False, "response_format": {"type": "json_object"},
@@ -127,7 +160,7 @@ def ds_chat(messages, max_tokens=8192, tries=4):
             USAGE["seconds"] += time.time() - t
             content = (j["choices"][0]["message"].get("content") or "").strip()
             if content:
-                reply = json.loads(content)
+                reply = reply_object(content)
                 if isinstance(reply, dict):
                     return reply
                 last = "reply is not a JSON object"
@@ -181,6 +214,31 @@ def remember(names, entry):
         names.setdefault(k, v)
 
 
+EARLIER_PAGES, EARLIER_LINES = 8, 120  # a page's context: at most this many earlier pages, and balloons in them
+
+
+def earlier(entries):
+    """A page's context from the chapter's script entries before it (in order; not a page whose translation
+    failed): the last EARLIER_PAGES pages, and at most EARLIER_LINES balloons of them, oldest first, each page a
+    list of {"text": source, "en": English} (empty for a page without text). The English is what the page got
+    first: a line the shortening step made shorter (on a resume after it) gives its "longer" one."""
+    out, room = [], EARLIER_LINES
+    for e in reversed(entries[-EARLIER_PAGES:]):
+        if room <= 0:
+            break
+        lines = [{"text": b["src"], "en": b.get("longer") or b["text"]} for b in e.get("blocks", [])
+                 if b.get("src") and b.get("text")]
+        out.insert(0, lines[-room:] if lines else [])
+        room -= len(lines)
+    return out
+
+
+def last_english(previous):
+    """Hy-MT2's background, as before earlier(): the previous page's English (the last page in the context), at
+    most 12 lines; none after a page without text."""
+    return [line["en"] for line in previous[-1]][-12:] if previous else []
+
+
 def ds_translate(stem, blocks, todo, glossary, about, previous, names=None):
     """The whole page in one request; the reply must have exactly the page's keys, else it is asked again once.
     -> the English by key, and the page's names (used_names). names: the chapter's names so far."""
@@ -191,8 +249,8 @@ def ds_translate(stem, blocks, todo, glossary, about, previous, names=None):
         if b.get("alt") and b["alt"] != b["src"]:
             page[k]["alt"] = b["alt"]
     text = " ".join(v for p in page.values() for v in p.values())
-    user = {"series": about or None, "name_list": name_list(names, glossary or {}, text),
-            "previous_page": previous or [], "balloons": page}
+    user = {"series": about or None, "earlier_pages": previous or [],
+            "name_list": name_list(names, glossary or {}, text), "balloons": page}
     msgs = [{"role": "system", "content": DS_SYSTEM},
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
     for _ in range(2):
@@ -333,7 +391,8 @@ def translate_page(stem, glossary, about, previous, names=None):
     elif todo:
         src_json = json.dumps({k: blocks[i]["src"] for k, i in todo.items()}, ensure_ascii=False, indent=1)
         all_src = " ".join(blocks[i]["src"] for i in todo.values())
-        bg = (about + "\n" if about else "") + ("Previous page:\n" + "\n".join(previous) if previous else "")
+        prev_en = last_english(previous)
+        bg = (about + "\n" if about else "") + ("Previous page:\n" + "\n".join(prev_en) if prev_en else "")
         prompt = terminology(glossary, all_src)
         if bg.strip():
             prompt += f"[Background Information]\n{bg.strip()}\n\n"
@@ -353,7 +412,7 @@ def translate_page(stem, glossary, about, previous, names=None):
             out, done = {}, []
             for k, i in todo.items():
                 s = blocks[i]["src"]
-                ctx = [x for x in (about, ("Previous page:\n" + "\n".join(previous)) if previous else "") if x]
+                ctx = [x for x in (about, ("Previous page:\n" + "\n".join(prev_en)) if prev_en else "") if x]
                 if done:  # this page's earlier blocks keep names and terms consistent within the page
                     ctx.append("Earlier on this page:\n" + "\n".join(done[-6:]))
                 q = terminology(glossary, s)
@@ -477,12 +536,14 @@ def main(argv):
             BACKEND["name"] = next(it)
         else:
             stems.append(a)
-    script, previous, names = {}, [], {}
+    script, names = {}, {}
     out.parent.mkdir(parents=True, exist_ok=True)
     for stem in stems:
         try:
-            script[stem] = translate_page(stem, glossary, about, previous, names)
-            previous = [b["text"] for b in script[stem]["blocks"]][-12:]
+            # the pages before, as the pipeline's lane has them: not one whose translation failed, whole or in part
+            done = [e for e in script.values() if "error" not in e and not any(
+                str(b.get("skip", "")).startswith("translation failed") for b in e.get("skipped", []))]
+            script[stem] = translate_page(stem, glossary, about, earlier(done), names)
             remember(names, script[stem])
         except Exception as e:  # one bad page must not cost the others: record it and go on
             print(f"{stem}: translation FAILED ({type(e).__name__}: {e})", flush=True)

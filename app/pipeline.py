@@ -2,8 +2,8 @@
 
 Three lanes work on different pages at the same time:
   GPU lane      detect -> crops -> OCR (routed per crop) -> erase      one page at a time, models loaded once
-  translation   DeepSeek, in page order: each page gets the previous page's English as context, and the English
-                earlier pages gave the names in its text
+  translation   DeepSeek, in page order: each page gets the chapter's earlier pages (source and English, the last 8)
+                as context, and the English earlier pages gave the names in its text
   CPU pool      letter, measuring pass                                 several pages at once (processes)
 Then, for the whole job (one chapter, one dialogue size, as letter.py --chapter): chapter size = median of the
 page sizes (scaled for pages at another resolution) -> final lettering (CPU pool) -> tight balloons shortened
@@ -1026,7 +1026,9 @@ def main(argv):
     progress = {"translated": 0}
 
     def translation_lane():  # pages arrive in reading order; each is lettered (measuring pass) once translated
-        previous, names = [], {}  # names: the chapter's names so far, each with the English it got first
+        # done: the chapter's translated pages so far (the next page's context, translate.earlier); names: the
+        # chapter's names so far, each with the English it got first
+        done, names = [], {}
         for _ in stems:
             stem = ready.get()
             if stem in failed:
@@ -1037,7 +1039,7 @@ def main(argv):
                 prog.redo(stem, "translate")
                 prog.enter("net", stem, "translate")
                 try:
-                    entry = translate_one(stem, previous, names)
+                    entry = translate_one(stem, translate.earlier(done), names)
                     if any(str(b.get("skip", "")).startswith("translation failed") for b in entry.get("skipped", [])):
                         # a balloon without its English would be lettered empty, over text already erased
                         raise RuntimeError("some balloons were not translated")
@@ -1052,7 +1054,7 @@ def main(argv):
                 checkpoint(f"translate:{stem}:after")
                 prog.mark(stem, "translate")
                 prog.leave("net")
-            previous = [b["text"] for b in entry["blocks"]][-12:]
+            done.append(entry)
             translate.remember(names, entry)
             measures[stem] = pool.submit(letter_measure, stem, edits.apply(entry, fixes.get(stem)))
             progress["translated"] += 1

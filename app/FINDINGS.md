@@ -18,7 +18,7 @@ of what they describe was replaced later.
 | Detection | Koharu RF-DETR-seg and ogkalu RT-DETR-v2, boxes merged only with a similar-sized partner; glyph mask from Manga-Text-Segmentation-2025 | each detector catches text the other misses ("Detection", "Erasing v2") |
 | OCR | Hayai reads every crop (a page's crops in one call, in float32) and its script picks the language; Japanese → CPT-flex, Chinese/Korean → PaddleOCR-VL 1.6 on llama-server (Hayai's reading where Paddle hard-fails); both readings go to the translator | the best engine per language ("OCR"); a 3-engine vote didn't improve DeepSeek's English ("OCR vote") |
 | Erasing | flat, gradient, paper and tag fills where they are safe; over artwork LaMa (fast mode) or FLUX.2-klein on sd-server (quality mode), with a redraw check that falls back to LaMa; OSOR-SDXL selectable | only FLUX redraws detailed art; OSOR ties only on smooth bubbles ("Erasing v2"); 3 steps are an option, not the default; a smaller picture and LaMa on easy regions were measured and not taken ("Quality mode: can FLUX cost less?") |
-| Translation | DeepSeek flash, one request per page with the previous page's English, both OCR readings, the name list and the English earlier pages gave the names in its text; tight balloons get a shorter line; Hy-MT2-7B offline | DeepSeek repairs OCR errors and makes about half the meaning errors ("Translation: Hy-MT2-7B vs DeepSeek flash") |
+| Translation | DeepSeek flash, one request per page with the chapter's last 8 pages (source and English), both OCR readings, the name list and the English earlier pages gave the names in its text; tight balloons get a shorter line; Hy-MT2-7B offline | DeepSeek repairs OCR errors and makes about half the meaning errors ("Translation: Hy-MT2-7B vs DeepSeek flash"); the earlier pages cut errors by a quarter, wrong-person errors by a third ("Context from earlier pages") |
 | Lettering | Comic Neue Bold, automatic grouping into utterances, one size per chapter, hyphenation as a last resort, the source text kept where no English fits; sound effects stay as drawn | "Lettering v1", "Lettering v2", "Sound effects on paper", "Big sound effects that don't repeat" |
 
 **Modes and speed.** Fast mode reads and erases page by page, so DeepSeek starts at once; quality mode reads every
@@ -2501,6 +2501,150 @@ every check ok but `.env` (none there), 211 s; the tests passed there too (`edit
 a fresh clone has no fixture job), and `fetch_demo.py` fetched all 28 files. From a clone of the published repo,
 `setup.sh` downloaded the servers from the release itself (checksum right), every check ok but `.env`; the 14 tests
 the merge brought pass there.
+
+## Context from earlier pages (2026-12-14)
+
+**Question** (a reader of the release): comic machine translation tends to miss the context, giving
+mistranslations and awkward, inconsistent phrasing; is this one translating line by line in a vacuum?
+
+**What it did:** not line by line. One request per page held the page's balloons together, with both OCR readings,
+the series line, the previous page's English (its last 12 lines) and the names earlier pages gave. What it lacked:
+anything older than the previous page, and that page's source text.
+
+**Change** (`translate.py`, DeepSeek):
+- A page's request carries `earlier_pages`: the chapter's last 8 pages before it, at most 120 balloons, oldest
+  first, each balloon's source text with the English it was given.
+- The brief says what they are for: who is speaking, to whom, and who a "he", "she", "they" or left-out subject
+  is; each character's voice; the same English for a recurring name, term or phrase.
+- They are built from the script's entries (`translate.earlier`), by the translation lane and by `translate.py`
+  run on its own, the same way: a page whose translation failed, whole or in part, is left out (the pipeline
+  fails it); a page without text is an empty list. A resumed job gets the same context, also after the shortening
+  step (a shortened line gives the English the page got first, its `longer`), and there is nothing new to store
+  or to forget.
+- Hy-MT2 (offline) still gets the previous page's English (`last_english`), and none after a page without text, as
+  before.
+
+**Material:** 11 whole Pepper&Carrot episodes in Japanese: 111 pages, 933 balloons.
+- The text comes from the episodes' SVG sources, not from OCR, so only the context differs between runs.
+- The official English edition (the same SVG element) is the truth about meaning.
+- Balloons are in reading order by position. Left out: the credits pages and the claps (sound effects).
+- Script: `benchmarks/context_bench.py` (fetch, run, pair, unblind).
+
+**Judging:**
+- Three pairs, each an old run against a new run, the runs alternated, translation only.
+- The judge was blind: each episode's two versions were X and Y in a random order. It was GPT-6.3 Astra, another
+  model family than DeepSeek and than the agent that made the change.
+- It went through every balloon where the two differ (625, 604 and 600 of 933), flagging each real error by
+  category, and gave a preference per episode. Brief: `benchmarks/context_judge.md`; verdicts and keys:
+  `benchmarks/results/context_bench.json`.
+- I read 16 of pair 1's "who" flags, drawn at random. They hold: one says "Thanks for the Carrot exit!" for
+  "Thanks for the exit, Carrot!", another "She's making a pitiful effort" where Cayenne speaks to Pepper. A few are
+  strict ("we have to take down those two" where Pepper alone resolves to), but the judge was blind to the arm.
+
+| 3 pairs, balloons where the two differ | old: previous page's English | new: earlier pages |
+|---|---|---|
+| errors | 331 (110, 99, 122) | 246 (93, 76, 77) |
+| who: wrong person, gender or number, a left-out subject filled in wrong, wrong addressee | 156 | 107 |
+| term | 108 | 86 |
+| meaning | 60 | 53 |
+| tone | 7 | 0 |
+| errors the judge says need an earlier page to get right | 69 | 25 |
+| episodes it preferred (33 verdicts) | 3 | 28 (2 ties) |
+
+- **Gender, counted without a judge:** 42 balloons per run where the official English calls a woman "she" or
+  "her", 3 runs. The translation says "she" in 43 → 61, "they" in 23 → 10, "he" in 11 → 9.
+  - The order to catch Pepper ("GET HER!!!", "I WANT HER ALIVE!") was "Catch him!!!" or "Take him alive!" on 4
+    lines of one old run; none in the new ones.
+  - The two pursuers of ep35 (a dragon and its rider) were "it" on page 7 in 2 of 3 old runs ("It's chasing us!",
+    "We're about to get it!"), "they" in all 3 new runs and all 3 runs of the final code.
+- **What stays wrong: what no page of the chapter shows.** Wasabi is a woman, but ep35 and ep36 never say so. "Make
+  him understand" and "he'll lead the witch army" are 7 lines in the old runs and 9 in the new.
+  - Run as one chapter, so that the context crosses from episode to episode, the arc 33–36 still said "him" in 2 of
+    3 runs. Carrying context across chapters was not built.
+  - The series line fixes it: given "Pepper&Carrot. Wasabi is a woman." as the series line (what `--about`
+    passes; the bench sets it with `ABOUT`), ep35–36 had 0 "he" lines and 31 "she" (6 and 18 without it), 3 runs
+    each.
+
+**Replies that don't parse:** with the context, JSON mode let through more of them.
+- Old code: 13 re-asks in 12 runs of the 111 pages; with the context: 41 in 12 runs. One page failed 3 times in
+  a row; a fourth would have failed the page.
+- I captured 16 such replies (4 runs per arm; 10 new, 6 old). 15 were one slip: the balloons' object closed
+  before `"names"` (`"12": "Splash"}, "names": {...}}`), with `]` for `}`, `names` unquoted, or the names in a
+  second object. The 16th had a doubled quote.
+- `translate.reply_object` reads only that slip: the object, then whole names, and nothing after them but the
+  closing `}`. A balloon it lacks is still asked again; anything else (names cut off, a second answer, text after
+  the names) is retried as before. All 15 are read whole.
+- Final code, 6 runs: 667 requests for 666 pages (4 runs of a looser first version: 444 for 444). In the three
+  judged runs, the old code needed 334 requests for 333 pages and the context without the repair 343. No balloon
+  was missing in any run.
+
+**Unrelated pages as one chapter** (the names lesson, "Names within a chapter"):
+- Material: the 9 demo pages (three languages, several series), from a finished job's crops, 5 runs per arm.
+- The Chinese page's 天羽山 was "Tianyu Mountain" in 5 of 5 new runs, as in 5 of 5 old.
+- 75 of 98 balloons have a wording that both an old and a new run gave. Most of the other 23 say the same in other
+  words, with these exceptions:
+  - New only, one run each: 半世紀流星 as "the Halcyon Meteor Shower", 雨宮 as "Amemiya" (elsewhere Amamiya), and the
+    garbled title line as "Dr. Shimazaki's Instant Ramen Lecture". The old runs have their own misreadings of that
+    line ("Yoshiba", "Yojima").
+  - The kid of `mt_example_original` is "he" or "she" from run to run in both arms (the page doesn't say). Only the
+    new runs also make it "him" where the old ones say "it": "hide him", "leave him alone", in 3 lines of 2 runs.
+- Pronouns over the 5 runs: he 25 → 28, she 8 → 12, they 15 → 18, no balloon more than 3 apart.
+- No word in the new runs comes from another page: every new-only word reads the page's own text.
+
+**In the pipeline** (no GPU job): `pipeline.py --resume --retranslate` on two copies of the edit fixture (the 4
+pages of `samples/color/pages`), with a spy logging each page request's context.
+- One copy ran whole. The other was killed after page 2 (`PIPELINE_KILL_AT=translate:p002:after`, exit 137) and
+  resumed.
+- In both, every page's context equals `translate.earlier` of the pages before it in the job's `translation.json`.
+- No GPU server started: every page was already erased.
+
+**Cost** (old and final code alternated, 3 runs each):
+- The episodes (four at a time; the 8-page window rarely slides there): prompt tokens per page 726 → 1687 (cache
+  hits 358 → 922); the reply is as long as before. Seconds per page request: median 0.92 → 1.03, mean 1.01 →
+  1.10, 95th percentile 1.52 → 1.95.
+- A long chapter: the arc ep33–36 as one 49-page chapter, so the window is full from page 9. Prompt tokens per page
+  720 → 2356, and fewer are cache hits (350 → 615: 26% of them, 49% before), so the input not served from the
+  cache is about 4.7 times what it was. Seconds per page request: median 0.98 → 0.99, mean 1.10 → 1.19, 95th
+  percentile 1.82 → 2.32 (from page 9 on, median 0.98 → 1.03).
+- DeepSeek's speed moves between sessions about as much as between the arms: two runs of the old code took 45 s and 72 s.
+  In a job the translation lane runs beside the GPU lane, so most of the difference is hidden; a whole job was not
+  timed.
+
+**Not covered:**
+- Only Japanese was judged; Korean and Chinese were not.
+- The text came from the SVGs. The pipeline's OCR errors and its own reading order are not in this bench; the
+  pipeline runs above check how it is wired, not the quality.
+- 8 pages and 120 balloons were not tuned. The episodes have 7–16 pages, so most pages saw everything before them;
+  a long chapter's page sees its last 8.
+- The context is the machine's English, not the owner's fixes (Edit text).
+- One judge, one pass per pair.
+
+**Review:** GPT-6.3 Astra read the change, and this section against the code. Its four findings were right and
+are fixed above:
+- `reply_object` read the first object whatever followed it: `{"1": "Wrong"}{"1": "Right", ...}` gave "Wrong".
+- `translate.py` on its own gave a page partly failed in translation as context; the pipeline leaves it out.
+- Hy-MT2 got the page before a textless page as its background.
+- A page translated on a resume after the shortening step got the shortened lines as context.
+
+Its two test gaps are closed too.
+
+**Found on the way:** `edit_test` failed once ("the source text's box held the English as well as the outline")
+while my two retranslated copies of the edit fixture were in `app/out/ctx_resume/`. It takes the first finished
+job of those pages under `app/out`, and the copies sort before `edit_fixture/`; their page 1 had other English. With
+the copies gone it passed. That is the likely cause, not a shown one: the copies' page 1 was not checked against
+the test's numbers.
+
+**Which code was judged:** the three pairs above ran the first version: before `reply_object` and the review's
+fixes, and with the brief's first line breaks. For these pages that is all that differs (they all have text and
+nothing is shortened), and a fourth pair judged the final code against the old, the same way: errors 78 → 59,
+"who" 46 → 29, needing an earlier page 22 → 5, the new one preferred in 10 of 11 episodes.
+
+**Tests** (no GPU, no network, under a second):
+- `tests/chapter_context_test.py`, 15 checks: the window, the request, failed pages (whole and in part), a page
+  without text, a shortened line, Hy-MT2's background.
+- `tests/translation_reply_types_test.py`, 3 new checks: the slip read whole, a page re-asked for a balloon the
+  slip lacked, and other broken replies retried. Each fails on the code before it.
+- All 29 `tests/*_test.py` pass.
 
 ## Requirement: user-selectable modes
 
