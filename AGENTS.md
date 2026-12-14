@@ -129,7 +129,9 @@ file is the rules and the working habits that aren't obvious from the code.
   balloon's source and English. The translation lane and `translate.py` run on its own build it the same way, from
   the script, so a resume gets the same context and nothing more is stored: a page whose translation failed, whole
   or in part, is left out; a page without text is an empty list; a line the shortening step shortened gives its
-  `longer` English. Hy-MT2 gets the previous page's English
+  `longer` English. The brief asks for English for every balloon, never an empty one: with the context, a file-name
+  gag came back `""` and failed its page 7 times in 8 (FINDINGS, "Context, a second look"). Hy-MT2 gets the previous
+  page's English
   (`last_english`). It cut the blind judge's errors by a quarter on 11 Japanese Pepper&Carrot episodes; what no
   page shows (a character's gender) still needs `--about`. A reply whose balloons' object closes before `"names"`
   is read as it is (`translate.reply_object`); a balloon it lacks is still asked again. Tests:

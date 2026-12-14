@@ -2646,6 +2646,80 @@ nothing is shortened), and a fourth pair judged the final code against the old, 
   slip lacked, and other broken replies retried. Each fails on the code before it.
 - All 29 `tests/*_test.py` pass.
 
+## Context, a second look: what is left, and a balloon left empty (2026-12-14)
+
+**The question** (the owner: "improve it further"): what more context could still fix, after "Context from earlier
+pages".
+
+**The floor first.** Two runs of the same code, judged blind as a pair (`final_1` against `final_2`), differ by 77
+against 80 errors, and the judge preferred them 6, 4 and 1 tie. A change worth a handful of flags can't be told
+from that.
+
+**What the judge still flags in the new code** (the 305 flags of pairs 1–4 on the new side):
+- **Not context:** 192 are made by both sides with the page itself enough to get it right. They are official names
+  only the English edition knows (カイエン is Cayenne, not "Kaien"; Squirrel's End; Zombiah; Rea), the number
+  Japanese doesn't mark (one potion or several, one banshee or several), and who is addressed ("you" or "she").
+  That takes a glossary or the picture.
+- **Needs an earlier page:** 30, mostly one person or several ("Get them!!!" for Pepper alone): 13, 6, 6 and 5 in
+  the four pairs, below the floor.
+- **New side only:** 91, about 23 a pair: the noise level.
+- **Looking ahead to the next page:** no use. The flags sit where balloons sit (11% on a page's last balloon, 11% of
+  balloons), not at the ends of pages, so it wasn't built.
+- **Names within a chapter:** no name the replies listed got two spellings in one chapter, in any run (0 of about
+  150 per arm). The judge still flags a term rendered two ways within a chapter now and then (a name the reply
+  didn't list, or a word that isn't a name).
+
+**A balloon left empty: a regression of "Context from earlier pages", found on real pages.**
+- **How it was found:** the owner's GPU check. Three whole Pepper&Carrot episodes went through `pipeline.py` in fast
+  mode: ep35 in Japanese, ep31 in Korean and ep34 in Chinese (hi-res pages, the credits page left out). 32 pages
+  in 94, 76 and 105 s; peak 277 W, junction 83 °C, 10.9 GB VRAM, no kernel message (`sys_log.sh` beside it).
+- **What happened:** page p03 of the Korean episode failed ("DeepSeek left out balloons ['8', '9']") and stayed
+  untranslated.
+  - Those two balloons are the episode's joke, a file name and an error message ("2019-12-20-E31P03_V15-최종본.jpg",
+    "이미지 로딩 실패"). The official English has "2019-12-20-E31P03_V15-final.jpg" and "Error loading".
+  - The model answers them with `""`, as if they needed no translation.
+- **Tried 5 times, with the context the job's earlier pages give:**
+  - the code before "Context from earlier pages": 1 balloon left out once in 5;
+  - the code on `main`: both balloons left out, 5 of 5 (the page fails each time);
+  - with one more sentence in the brief (every key gets English, "never an empty one: text that needs no
+    translation (a file name, a number, a sound already in English) is given as it is, with any words in it
+    translated"): 0 of 5, and no re-ask. The two balloons became "2019-12-20-E31P03_V15-final.jpg" and "Image
+    failed to load" (once the file name lost its "final").
+- **All three episodes' crops translated again, 3 runs each, the three arms alternated (96 pages per arm;
+  `context_ocr.py run`):**
+
+  | | pages failed | balloons left out | requests |
+  |---|---|---|---|
+  | before the context | 1 | 1 | 98 |
+  | `main` | 2 | 4 | 98 |
+  | `main` with the sentence | 0 | 0 | 98 |
+
+  Every failure is the Korean p03. An earlier set, not alternated, gave the same counts.
+
+- **The sentence on the SVG bench:** 111 requests for 111 pages in each of 3 runs, nothing missing. Judged blind
+  against the same code without it, in the same session (pair 8): 93 against 99 errors, each side preferred in 5
+  episodes, 1 tie, so no harm shows.
+  - Its one-sided meaning and tone flags (16 and 2, against 10 and 0) read as ordinary run-to-run wording.
+  - None is a balloon passed through untranslated, and no English kept a source character on either bench. The
+    balloons whose English is the source as it was ("!!", "?!!") are 18, 18 and 19 on the OCR pages, the same
+    in every arm.
+- **No test pins it:** it is a sentence in the brief, and only DeepSeek can show whether it holds. The evidence is
+  the counts above.
+
+**The context with real OCR, and in Korean and Chinese.** The 3 episodes, judged blind once, the code before the
+context against the code with it and the sentence: 43 errors each side (Japanese 7 against 10, Korean 16 against
+15, Chinese 20 against 18), preferred 1 and 2. One episode per language shows nothing broke; it is too little to
+show the gain the SVG bench measured, or its absence.
+
+**DeepSeek's behaviour moves between sessions.**
+- One example: ep36 called Wasabi "Lord Wasabi" (3 lines or more) in 0 of 10 runs of the new code made between
+  13:35 and 13:51, and in 9 of 15 runs made between 14:23 and 14:46, the same code among them. The cause is not
+  known.
+- The pick is made once per chapter and the context then keeps it, so one pick moves 10–15 "who" flags.
+- Two pairs judged across those sessions (a later change against a run from 13:45) put 14 and 16 flags on
+  Wasabi's title or pronoun for the later side, against 2 and 3. Made side by side, the same comparison gave 10
+  against 9. **Compare only runs made side by side, alternated.**
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:
