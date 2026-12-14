@@ -1391,6 +1391,7 @@ def main(argv):
     out_cbz.parent.mkdir(parents=True, exist_ok=True)
     tmp_cbz = out_cbz.with_name(out_cbz.name + ".part")
     kept = 0
+    tmp_cbz.unlink(missing_ok=True)  # (a new file: never written into one left behind, whatever it is)
     with zipfile.ZipFile(tmp_cbz, "w", zipfile.ZIP_STORED) as z:
         for p in pages:
             f = final_path(p)

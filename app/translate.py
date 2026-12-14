@@ -367,19 +367,35 @@ def name_list(names, glossary, text):
 
 
 INFLECTED = ("ru", "uk", "pl", "cs")  # Slavic: a name changes its ending (Перец, Перцу; Мария, Марию)
-SUFFIXED = ("ko", "kk", "mn", "mr", "bn", "gu", "te", "ta")  # an ending joins the name (페퍼는, Пепперге, पेपरला)
-VOWELS = set("аеёиоуыэюяіїєaeiouyąęóáéíúůý")
-ENDINGS = {"", *"аеиоуыюяьіїєaeiouyąęý", "ой", "ою", "ей", "ею", "ом", "ем", "ём", "ам", "ям", "ами", "ями", "ах",
-           "ях", "ов", "ев", "ого", "ему", "ому", "ові", "еві", "ie", "em", "om", "owi", "ego", "emu", "ou", "ovi"}
+SUFFIXED = ("kk", "mn", "mr", "bn", "gu", "te", "ta")  # an ending joins the name (Пепперге, पेपरला)
+VOWELS = set("аеёиоуыэюяіїєaeiouyąęóáéíúůýě")
+ENDINGS = {*"аеиоуыюяьіїєaeiouyąęýíěé", "ой", "ою", "ей", "ею", "ом", "ем", "ём", "ам", "ям", "ами", "ями", "ах",
+           "ях", "ов", "ев", "ого", "ему", "ому", "ові", "еві", "ie", "em", "om", "owi", "ego", "emu", "ou", "ovi",
+           "iem", "ów", "ach", "ami", "ům", "ech", "ách", "ích", "ám", "ím", "ým"}
+KO_PARTICLES = ("은", "는", "이", "가", "을", "를", "의", "에", "에게", "에서", "와", "과", "랑", "이랑", "도", "만", "야", "아",
+                "한테", "께", "로", "으로", "처럼", "보다", "까지", "부터", "님", "씨", "이가", "이는", "이를", "이도")
+
+
+def _slavic_word(word, name, caps):
+    """A word of a line is this (one-word) name in a Slavic case: the name itself, or with a case ending; or its stem
+    with one (the last vowel off, Мари-ю, Ян-е; a vowel dropped before the last letter, Перц-у). A name is
+    capitalized ("верно" is no Вера) unless the whole line is in capitals."""
+    if not (word[:1].isupper() or caps):
+        return False
+    w, n = word.lower(), name.lower()
+    if w == n or (w.startswith(n) and w[len(n):] in ENDINGS):
+        return True
+    stems = ([n[:-1]] if n[-1:] in VOWELS and len(n) >= 3 else []) + ([n[:-2] + n[-1]] if len(n) >= 5 else [])
+    return any(w.startswith(st) and w[len(st):] in ENDINGS for st in stems)
 
 
 def says(line, name, code=None):
     """Whether a translated line holds a name: in English, and most languages, as a word of its own ("Rin", not the
     middle of "During"; "Marie", not "marier"); in a language written without spaces, or right to left (Arabic and
-    Hebrew join a word like "and" to it), anywhere; in German also with a genitive s (Peppers); in a language that
-    joins endings to it (SUFFIXED: Korean's particles, 페퍼는) at a word's start; in a Slavic one also as a capitalized
-    word of its stem and a case ending (ENDINGS): Марию for Мария, Яне for Яна, Перцу for Перец; not "верно" for
-    Вера, "первый" for Перец)."""
+    Hebrew join a word like "and" to it), anywhere; in German also with a genitive s (Peppers); in Korean with its
+    particles (페퍼는, not 페퍼로니); in a language that joins its endings to a name (SUFFIXED) at a word's start; in a
+    Slavic one word by word, each in a case (_slavic_word: Гарри Поттера, Марию, Marií, Перцу; not "верно" for
+    Вера, nor Ян for Яна)."""
     code = code or TARGET["code"]
     if code != "en":
         import languages
@@ -388,21 +404,15 @@ def says(line, name, code=None):
             return name.lower() in line.lower()
         if re.search(rf"(?<!\w){re.escape(name)}{'s?' if code == 'de' else ''}(?!\w)", line, re.I):
             return True
+        if code == "ko":
+            ends = "|".join(map(re.escape, sorted(KO_PARTICLES, key=len, reverse=True)))
+            return re.search(rf"(?<!\w){re.escape(name)}(?:{ends}){{1,2}}(?!\w)", line) is not None
         if code in SUFFIXED:
             return re.search(rf"(?<!\w){re.escape(name)}", line, re.I) is not None
-        if code in INFLECTED:  # (the name, or its stem: the last vowel off, Мари-ю; a vowel dropped before the last
-            stems = {name}     # letter, Перц-у)
-            if name[-1:].lower() in VOWELS and len(name) >= 3:
-                stems.add(name[:-1])
-            if len(name) >= 5:
-                stems.add(name[:-2] + name[-1])
-            caps = line.isupper()
-            for m in re.finditer(r"\w+", line):
-                w = m.group(0)
-                if not (w[0].isupper() or caps):
-                    continue  # (a name is capitalized: "верно" is no Вера)
-                if any(w.lower().startswith(st.lower()) and w[len(st):].lower() in ENDINGS for st in stems):
-                    return True
+        if code in INFLECTED:
+            words, parts, caps = re.findall(r"\w+", line), re.findall(r"\w+", name), line.isupper()
+            return bool(parts) and any(all(_slavic_word(words[i + k], parts[k], caps) for k in range(len(parts)))
+                                       for i in range(len(words) - len(parts) + 1))
         return False
     return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", line, re.I) is not None
 

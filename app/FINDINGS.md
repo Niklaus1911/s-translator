@@ -3562,6 +3562,30 @@ source edition, 22 lines per language), checked for the script each language cam
 - **The desktop app's fix count** is kept only if the chapter still has the job it was edited in.
 - **The bench:** a set whose reference language isn't known (no `refs`, and no set file any more) isn't scored.
 
+**A fourth look:** 3 of those fixes were complete. 7 problems were left, some brought in by the fixes; each is fixed:
+- **The hard link could leave a second name on the published CBZ.** If removing the temp name failed (or the run
+  crashed in between), the next run's write into that `.part` would have emptied the published file.
+  - Publishing is now one step with Linux's `renameat2`: a rename that fails if a file turned up, or, where one is,
+    a swap that is swapped back if the file isn't ours.
+  - The writers always start a new temp file.
+  - Only a file system without these renames (FAT, some network shares) falls back to a check and a rename, with a
+    window of microseconds.
+  - Tested: a new file, over ours, and refused over a raw (left as it was, our CBZ kept aside); no second name left
+    on either.
+- **Translate could drop English typed in the desktop viewer,** when retrying settings changed the chapter's job.
+  It now keeps such a chapter's settings and says why it doesn't start. Tested offscreen: draft kept, nothing
+  started.
+- **Names:**
+  - Two-word Russian names (Гарри Поттера) and Czech Marií were lost; they are matched word by word now.
+  - A bare stem no longer counts (Ян is not Яна).
+  - Korean takes its particles only (페퍼에게, not 페퍼로니).
+  - Tested on 32 cases in 10 languages.
+- **The runner:**
+  - A job resumed from before reports were reserved claims its report's name now. If another file's report has
+    taken that name, the job gets a new one. Tested with a stand-in pipeline.
+  - A job refused for good (exit 2 or 5) gets its report instead of "not finished yet".
+- **The bench** reads a set file only for a run that lacks its reference languages.
+
 **Not done:**
 - The names glossary for other languages. It is English, so it needs a glossary per language.
 - English text on the page (skipped as English) stays English.

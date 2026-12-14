@@ -170,23 +170,48 @@ def stranger(path, code):
     return code in READ_FROM and Path(path).exists() and not ours(path)
 
 
-def publish(tmp, out, code):
-    """Put a finished CBZ in place without ever writing over someone's file: where none is, by a hard link, which
-    fails if one turned up meanwhile; where one is, only if it is ours (or the language is one the app doesn't read).
-    FileExistsError otherwise; tmp is then left as it is."""
+def _renameat2(old, new, flags):
+    """Linux's renameat2 (glibc >= 2.28): flags 1 = RENAME_NOREPLACE (fails if new exists), 2 = RENAME_EXCHANGE (swaps
+    the two names). OSError as the system gives it, or ENOSYS/EINVAL where the file system can't."""
+    import ctypes
     import os
-    if not Path(out).exists():
+    libc = ctypes.CDLL(None, use_errno=True)
+    if not hasattr(libc, "renameat2"):
+        raise OSError(38, "renameat2 not available")
+    if libc.renameat2(-100, os.fsencode(old), -100, os.fsencode(new), flags) != 0:  # (-100: AT_FDCWD)
+        e = ctypes.get_errno()
+        raise OSError(e, os.strerror(e))
+
+
+def publish(tmp, out, code):
+    """Put a finished CBZ (tmp) in place as out without ever writing over someone's file, in one step: where none is,
+    a rename that fails if one turned up meanwhile; where one is, the two are swapped, and if the one that was there
+    isn't ours (a raw: stranger) they are swapped back. FileExistsError then, tmp left as it is. On a file system
+    without these renames, a check, then the rename (only then a raw arriving in between could be replaced)."""
+    import errno
+    import os
+    unsupported = (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP)
+    try:
+        _renameat2(tmp, out, 1)
+        return
+    except OSError as e:
+        if e.errno not in (errno.EEXIST, *unsupported):
+            raise
+        exists = e.errno == errno.EEXIST
+    if exists:
         try:
-            os.link(tmp, out)
+            _renameat2(tmp, out, 2)  # (ours at out now; what was there at tmp)
+        except OSError as e:
+            if e.errno not in unsupported:
+                raise
+        else:
+            if stranger(tmp, code):
+                _renameat2(tmp, out, 2)  # (swapped back: the raw where it was, ours at tmp)
+                raise FileExistsError(f"{Path(out).name} isn't one of our translations; it was left as it is")
             os.unlink(tmp)
             return
-        except FileExistsError:
-            pass
-        except OSError:  # (no hard links on this file system: the check below, then the rename)
-            pass
     if stranger(out, code):
-        raise FileExistsError(f"{Path(out).name} turned up meanwhile and isn't one of our translations; it was left "
-                              "as it is")
+        raise FileExistsError(f"{Path(out).name} isn't one of our translations; it was left as it is")
     os.replace(tmp, out)
 
 

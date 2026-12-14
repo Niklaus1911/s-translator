@@ -581,7 +581,7 @@ class Main(QtWidgets.QMainWindow):
         if lost:
             self.tell("\n".join(map(self.dropped_note, lost)))
 
-    def follow_settings(self):
+    def follow_settings(self, keep_typed=False):
         """The settings go to every chapter not started yet (waiting or already translated before it was added,
         and never run here: launch() logs a start line), so what the panel shows is what they run with; chapters
         that have run keep theirs (their job was made with them), unless Use for the selected chapters gives them
@@ -592,6 +592,8 @@ class Main(QtWidgets.QMainWindow):
             for ch in self.chapters:
                 if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == {**DEFAULT_OPTS, **opts}:
                     continue
+                if keep_typed and self.viewer is not None and self.viewer.has_drafts(ch):
+                    continue  # (it keeps its settings, and next() says why it doesn't start)
                 new = Chapter(ch.label, ch.paths, ch.stem, ch.folder, dict(opts))
                 if out_problem(new, [c for c in self.chapters if c is not ch]) is not None:
                     kept.append(ch.label)  # (it keeps its own, and doesn't start with them: next())
@@ -648,10 +650,8 @@ class Main(QtWidgets.QMainWindow):
 
     # --- the list's work: one command at a time
     def start(self):
-        lost = self.follow_settings()  # (a chapter that couldn't take the settings may now: a clash resolved since)
-        if lost:
-            self.tell("\n".join(map(self.dropped_note, lost)))
-        self.active = True
+        self.follow_settings(keep_typed=True)  # (one that couldn't take the settings may now: a clash resolved since;
+        self.active = True                    # but never at the cost of English typed and not lettered)
         self.next()
         self.refresh()
 
@@ -668,7 +668,10 @@ class Main(QtWidgets.QMainWindow):
         if not ch.log and wrong:  # (a chapter not started yet follows the settings: never with the last usable ones)
             why = f"{wrong} Nothing was started: change the settings, then Translate."
         elif not ch.log and ch.opts != {**DEFAULT_OPTS, **opts}:  # (it couldn't take them: follow_settings)
-            why = (f"{ch.label} couldn't take the current settings: its translation would be written over another "
+            why = (f"{ch.label} keeps its earlier settings: English typed in its page viewer isn't lettered yet. "
+                   "Nothing was started: Letter again, or undo it, then Translate."
+                   if self.viewer is not None and self.viewer.has_drafts(ch) else
+                   f"{ch.label} couldn't take the current settings: its translation would be written over another "
                    "file. Nothing was started: choose another output folder, or remove one of them.")
         elif (problem := out_problem(ch, self.chapters)) is not None:
             why = f"{ch.label}: {problem}. Nothing was started: remove one of them, or choose another output folder."

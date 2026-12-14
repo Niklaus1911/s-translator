@@ -427,6 +427,11 @@ class Viewer(QtWidgets.QWidget):
             self.drafts.pop(pid, None)
         return gone
 
+    def has_drafts(self, ch):
+        """Whether English typed on a chapter's pages waits to be lettered (the field on show counts too)."""
+        self.capture()
+        return any(self.owner.get(k[0]) is ch and v for k, v in self.drafts.items())
+
     def forget(self, ch):
         """The English typed on a chapter's pages goes (the chapter leaves the list, or its options give it another
         job); how many balloons had some."""

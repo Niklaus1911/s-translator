@@ -296,8 +296,10 @@ def chrf(names, beta=2.0):
         d = json.loads((OUT / "runs" / f"{name}.json").read_text())
         row = []
         for s, chapters in d["sets"].items():
-            sd = load_sets([s]).get(s)  # (an older run, without "refs": its set's, a set from before languages English)
-            ref = d.get("refs", {}).get(s) or (sd.get("to", "en") if sd is not None else None)
+            ref = d.get("refs", {}).get(s)
+            if ref is None:  # (an older run, without "refs": its set's; a set from before languages is English)
+                sd = load_sets([s]).get(s)
+                ref = sd.get("to", "en") if sd is not None else None
             if ref != d.get("to", "en"):  # (an ANY_REF run, or a set no longer there: not scored)
                 row.append(f"{s} not scored (references in {ref or 'a language not known'})")
                 continue

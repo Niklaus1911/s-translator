@@ -139,6 +139,7 @@ def page(job, stem, out_cbz, changes):
         # it had been kept untranslated); written whole or not at all, like the pipeline writes it
         name, kept_name = str(Path(p["name"]).with_suffix(final.suffix)), p["name"]
         placed = False
+        part.unlink(missing_ok=True)  # (a new file: never written into one left behind, whatever it is)
         with zipfile.ZipFile(out_cbz) as zin, zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as zout:
             for info in zin.infolist():
                 if info.filename in (name, kept_name):

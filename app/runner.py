@@ -224,7 +224,8 @@ def report(root, cbz, work, out, code, s, attempts):
         for stem, why in sorted(sm["failed"].items(), key=lambda kv: num.get(kv[0], 0)):
             why = ": ".join(why.split(": ")[:2]) if s["private"] else why
             lines.append(f"  page {num.get(stem, '?')}: kept untranslated ({why})")
-    lines.append(f"output: {out.name}" if out.exists() else f"no output (pipeline exit {code})")
+    lines.append(f"output: {out.name}" if out.exists() else f"no output ({code})" if isinstance(code, str) else
+                 f"no output (pipeline exit {code})")
     rep = report_of(out, s["to"])
     write_whole(rep, "\n".join(lines) + "\n")
     return rep
@@ -245,9 +246,19 @@ def run_job(root, cbz):
     write_whole(att_f, str(attempts))
     out_f = work / "output_name"  # chosen once, so a resumed job writes the same file
     end = languages.suffix(s["to"]) + ".cbz"
-    if out_f.exists() and out_f.read_text().endswith(end):  # (another "to" since: the job starts over, named anew)
-        out = root / "outbox" / out_f.read_text()
-    else:
+    # (with another "to" since, the job starts over, named anew)
+    out = root / "outbox" / out_f.read_text() if out_f.exists() and out_f.read_text().endswith(end) else None
+    if out is not None:
+        rep = report_of(out, s["to"])
+        try:
+            first = rep.read_text().split("\n", 1)[0] if rep.exists() else None
+        except OSError:
+            first = ""
+        if first is None:  # (a job from before reports were written at once: its report's name taken now)
+            write_whole(rep, f"{cbz.name}\nnot finished yet\n")
+        elif first != cbz.name:  # (another file's report has the name: this job is named anew)
+            out = None
+    if out is None:
         out, k = root / "outbox" / f"{cbz.stem}{end}", 2
         while out.exists() or report_of(out, s["to"]).exists():  # an earlier job's output, or report, stays
             out, k = root / "outbox" / f"{cbz.stem} ({k}){end}", k + 1
@@ -308,8 +319,10 @@ def run_job(root, cbz):
         rep = report(root, cbz, work / "job", out, code, s, attempts)
         log(root, f"{jid}: finished (exit {code})" + ("" if s["private"] else f" -> {out.name}, {rep.name}"))
         move_aside(cbz, root / "done")
-    elif code == 5:  # over pipeline.LIMITS: retrying won't help
-        log(root, f"{jid}: input refused (over the size limits); moved to failed/")
+    elif code in (2, 5):  # over pipeline.LIMITS, or refused (a raw where the translation would go): retrying won't help
+        report(root, cbz, work / "job", out, "refused: see console.log in its work folder" if code == 2 else
+               "refused: over the size limits", s, attempts)
+        log(root, f"{jid}: refused (exit {code}); moved to failed/")
         move_aside(cbz, root / "failed")
     else:
         log(root, f"{jid}: stopped (exit {code}); next attempt resumes it")

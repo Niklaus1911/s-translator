@@ -294,8 +294,12 @@ def leaks():
            and translate.says("Позвони Яне!", "Яна", "ru") and translate.says("Wybierz Kokosową", "Kokosowa", "pl")
            and not translate.says("Аннушка", "Анна", "ru") and not translate.says("Это верно!", "Вера", "ru")
            and translate.says("Да, Вера, это совершенно верно!", "Вера", "ru"))
-    expect("Korean: a name with its particle (페퍼는) is found; a line without it isn't",
-           translate.says("페퍼는 지금 어디에 있어?", "페퍼", "ko") and not translate.says("어디 있어?", "페퍼", "ko"))
+    expect("Korean: a name with its particles (페퍼는, 페퍼에게) is found; not in another word (페퍼로니)",
+           translate.says("페퍼는 지금 어디에 있어?", "페퍼", "ko") and translate.says("페퍼에게 줘", "페퍼", "ko")
+           and not translate.says("어디 있어?", "페퍼", "ko") and not translate.says("페퍼로니 먹자", "페퍼", "ko"))
+    expect("a Slavic name of two words, the last in a case (Гарри Поттера); Czech Marií; not Ян for Яна",
+           translate.says("Где найти Гарри Поттера?", "Гарри Поттер", "ru") and not translate.says("Где Гарри?", "Гарри Поттер", "ru")
+           and translate.says("Půjdu s Marií.", "Marie", "cs") and not translate.says("Ян пришёл", "Яна", "ru"))
     translate.TARGET["code"] = "fr"
     head = translate.hy_background("", [[{"text": "こんにちは", "en": "Bonjour"}]])
     translate.TARGET["code"] = "en"
@@ -355,9 +359,9 @@ def strangers(tmp):
         z.comment = languages.MARK + b" ja"
     languages.publish(tmp_cbz, mine, "ja")
     expect("a finished translation is put in place where none is, and over one of ours; never over a raw that "
-           "turned up meanwhile (left as it was, the translation kept aside)",
+           "turned up meanwhile (left as it was, the translation kept aside); no second name left on it",
            new.read_bytes() == b"ours" and refused and tmp_cbz.exists() is False and mine.read_bytes() == b"ours again"
-           and zipfile.ZipFile(raw).namelist() == ["1.png"])
+           and zipfile.ZipFile(raw).namelist() == ["1.png"] and new.stat().st_nlink == 1 and mine.stat().st_nlink == 1)
 
 
 def runner_jobs(tmp):
@@ -380,6 +384,41 @@ def runner_jobs(tmp):
     (tmp / "runner.json").write_text('{"mode": "quality", "to": "fr", "private": true, "workers": 4}')
     expect("the runner refuses settings it can't use, of any type, with a ValueError; good ones pass",
            not bad and runner.settings(tmp)["to"] == "fr")
+    # a job from before reports were taken at once resumes after another file's job took its report's name: it is
+    # named anew, and the other report stays; a refused job (exit 5) gets its report
+    import subprocess as sp
+
+    class Done:
+        def __init__(self, cmd, *a, **k):
+            self.cmd = cmd
+
+        def wait(self, *a):
+            return 0 if self.cmd[0] == "bash" else 5
+
+        def kill(self):
+            pass
+    root = tmp / "root"
+    for d in ("inbox", "outbox", "work"):
+        (root / d).mkdir(parents=True)
+    cbz = root / "inbox" / "ch.cbz"
+    cbz.write_bytes(b"pk")
+    (root / "inbox" / "ch.json").write_text('{"to": "ja"}')
+    work = root / "work" / runner.job_id(cbz, True, "ja")
+    work.mkdir()
+    (work / "output_name").write_text("ch.ja.cbz")
+    other = root / "outbox" / "ch.ja.report.txt"
+    other.write_text("ch.ja.cbz\noutput: ch.ja.en.cbz\n")
+    popen = sp.Popen
+    sp.Popen = Done
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            runner.run_job(root, cbz)
+    finally:
+        sp.Popen = popen
+    mine = root / "outbox" / "ch (2).ja.report.txt"
+    expect("the runner: a resumed job never takes another file's report; a refused one gets its own",
+           other.read_text().startswith("ch.ja.cbz\noutput") and mine.exists() and "refused" in mine.read_text()
+           and (root / "failed" / "ch.cbz").exists())
     expect("the runner's reports: English's as before, another language's with its code",
            runner.report_of(tmp / "ch.en.cbz", "en").name == "ch.report.txt"
            and runner.report_of(tmp / "ch.ja.cbz", "ja").name == "ch.ja.report.txt")

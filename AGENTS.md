@@ -189,7 +189,7 @@ file is the rules and the working habits that aren't obvious from the code.
   `DS_OTHER` for the others; the letterer's English fonts and rules are untouched. `translate.TARGET["code"]` is the
   job's target (the entry's `lang`); `leak_re` is what `fix_cjk` asks again for (Japanese may keep kana and Han,
   Chinese Han, Korean Hangul); `says` finds a name in an unspaced language inside a word, and an inflected one by its
-  stem. A balloon read as Japanese or Korean passes through into that language (as erased English does into English;
+  stem (`says`: per language; tests in `languages_test`). A balloon read as Japanese or Korean passes through into that language (as erased English does into English;
   not Chinese: the OCR reads Traditional as `zh` too). `letter.set_lang` (from the entry's `lang`, so
   `reletter.py` letters a fix in the job's language) picks the font: Shantell Sans (Bold, Informality 100) for Latin
   and Cyrillic, in capitals (Turkish keeps its dotted İ); Noto fonts (`models.json` group `fonts`,
@@ -210,11 +210,14 @@ file is the rules and the working habits that aren't obvious from the code.
   (`languages.stranger`) is refused by the pipeline (exit 2), `reletter.py`, the command (skipped, `--force` or not)
   and both apps (`chapters.out_problem`, which also refuses two chapters' translations in one file, and a
   translation that is another chapter's input: when adding, following or applying settings, and for Edit text); and
-  the finished file is put in place by `languages.publish` (a hard link where none is, so a raw that turned up during
-  the run is never replaced). A chapter not started yet starts only with the current settings (both apps' `next()`):
-  not while they can't be used, nor while it couldn't take them (Translate gives them again first: `start()`). The runner checks its
+  the finished file is put in place by `languages.publish` (Linux's `renameat2`: a rename that fails if a file turned
+  up meanwhile, or a swap with the one there, swapped back if it isn't ours; a check and a rename only on a file
+  system without them), into a temp file made new each time. A chapter not started yet starts only with the current
+  settings (both apps' `next()`): not while they can't be used, nor while it couldn't take them (Translate gives them
+  again first, `start()`, but the desktop app never at the cost of English typed and not lettered). The runner checks its
   settings' types; a chapter's that can't be used go to `failed/` with a report, a bad `runner.json` stops it; each
-  language of a file is a job of its own (`job_id`, `report_of`; the report's name is taken when the output's is). The runner takes `"to"`. Test: `tests/languages_test.py` (no GPU, no network, ~2 s: all 35 lettered on a test page, the prompts per
+  language of a file is a job of its own (`job_id`, `report_of`; the report's name is taken when the output's is,
+  and a refused job, exit 2 or 5, gets its report). The runner takes `"to"`. Test: `tests/languages_test.py` (no GPU, no network, ~2 s: all 35 lettered on a test page, the prompts per
   target, the leaks, names, job and file names).
 - Text boxes: `make_crops.merged_boxes` gives the boxes to read (`crop_page`) and, with `union=True`, to erase
   (`erase_page`): Koharu's text boxes, and ogkalu's where no box covers them. With the page's glyph mask, a covered
