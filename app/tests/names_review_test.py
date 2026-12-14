@@ -92,6 +92,38 @@ def shared(tmp):
            ch.state == chapters.DONE and ch.learned == 2 and gui_panels.shown(ch, "names", True))
     ch.opts["names"] = ""
     expect("...but not once the chapter has no names glossary", not gui_panels.shown(ch, "names", True))
+    into = pipeline.digest(g.resolve())
+    for name, meta in (("names_learned null", {"pages": [], "names_learned": {into: None}}),
+                       ("a nested object in the digests", {"pages": [], "names_learned": {into: [{"x": 1}, "ab"]}}),
+                       ("names_learned a list", {"pages": [], "names_learned": [1, 2]}),
+                       ("pages a number", {"pages": 3, "names_learned": {into: [pipeline.digest("カイエン")]}}),
+                       ("a page whose stem is a list", {"pages": [{"stem": ["p1"]}],
+                                                       "names_learned": {into: [pipeline.digest("カイエン")]}})):
+        d = tmp / f"bad-{len(name)}-{name[:5]}"
+        d.mkdir()
+        (d / "job.json").write_text(json.dumps(meta))
+        (d / "translation_final.json").write_text(json.dumps(SCRIPT, ensure_ascii=False))
+        bad = chapters.Chapter("b", [tmp / "b.cbz"], "b", tmp, {"names": str(g)})
+        bad.job = d
+        try:
+            got = (chapters.learned_names(d, g), chapters.learned_count(d, g), bad.recount_learned(),
+                   pipeline.record_learned(d, g, {}, {"シチミ": "Shichimi"}))
+            ok = isinstance(got[0], list) and isinstance(got[1], int)
+        except Exception as e:  # noqa: BLE001
+            ok, got = False, e
+        expect(f"a damaged job.json ({name}): read without an error, written over cleanly", ok
+               and pipeline.learned_of(json.loads((d / "job.json").read_text()), g) >= {pipeline.digest("シチミ")})
+    g2 = tmp / "pending.json"
+    g2.write_text(g.read_text())
+    j2 = make_job(tmp / "job_pending", [], SCRIPT, g2)
+    before_glossary = json.loads((j2 / "job.json").read_text()).get("names_glossary")
+    pipeline.record_learned(j2, g2, {}, translate.would_learn(g2, {"シチミ": "Shichimi", "カイエン": "X"}),
+                            glossary_too=False)
+    translate.learn(g2, {"シチミ": "Shichimi"})  # (a stop here, before the pipeline's second record)
+    expect("the names are recorded before they are written to the glossary: stopped in between, they are still "
+           "to review, and the job's glossary record waits for them",
+           [n["name"] for n in chapters.learned_names(j2, g2)] == ["シチミ"]
+           and json.loads((j2 / "job.json").read_text()).get("names_glossary") == before_glossary)
     expect("a job that's gone: None", chapters.learned_names(tmp / "nojob", g) is None)
     expect("a job that added none, or a glossary without them: []",
            chapters.learned_names(make_job(tmp / "job0", [], SCRIPT, g), g) == []
@@ -152,6 +184,7 @@ def web(tmp):
     import threading as th
     import web
     web.deepseek_key = lambda: True  # (the row's state doesn't look at the repo's .env)
+    web.provider = lambda: {"host": "api.example"}
     server, lib, access = web.serve(tmp / "web", tmp / "jobs", "127.0.0.1", 0, [])
     th.Thread(target=server.serve_forever, daemon=True).start()
     cookie = []
@@ -220,10 +253,34 @@ def web(tmp):
         expect("web: a shipped glossary is not changed",
                code != 200 and (APP / "glossaries" / "pepper_carrot.zh.json").read_bytes() == sb)
         expect("web: only a finished chapter's names are reviewed", ask("GET", url)[0] != 200)
-        code, gl = ask("GET", "/api/glossary/own/series")
-        expect("web: the glossary editor's version is of the names it was given (the same bytes)",
-               code == 200 and gl["version"] == hashlib.sha256(g.read_bytes()).hexdigest()[:16]
-               and gl["names"] == json.loads(g.read_text()))
+        real, seen = Path.read_bytes, []
+
+        def then_learned(self):  # (a chapter learns a name right after the editor read the file)
+            data = real(self)
+            if self == g and not seen:
+                seen.append(data)
+                g.write_text(json.dumps({**json.loads(data), "シチミ": "Shichimi"}, ensure_ascii=False))
+            return data
+        Path.read_bytes = then_learned
+        try:
+            code, gl = ask("GET", "/api/glossary/own/series")
+        finally:
+            Path.read_bytes = real
+        expect("web: the glossary editor's version is of the names it was given, though the file changed right after",
+               code == 200 and seen and gl["version"] == hashlib.sha256(seen[0]).hexdigest()[:16]
+               and "シチミ" not in gl["names"] and gl["version"] != hashlib.sha256(g.read_bytes()).hexdigest()[:16])
+        code, data = ask("POST", "/api/glossary", {"name": "series", "names": gl["names"], "use": False,
+                                                   "version": gl["version"]})
+        expect("...so its save is refused, and the name learned meanwhile stays",
+               code == 409 and "シチミ" in json.loads(g.read_text()))
+        ch2 = web.WebChapter("ch3", [tmp / "ch3.cbz"], "ch3", tmp, {"names": str(g)}, state=chapters.DONE)
+        ch2.job = make_job(tmp / "webjob3", ["カイエン"], SCRIPT, g)
+        ch2.recount_learned()
+        lib.give_opts(ch2, {**ch2.opts, "names": str(other)})
+        n_other = ch2.learned
+        lib.give_opts(ch2, {**ch2.opts, "names": str(g)})
+        expect("web: given another glossary, the row counts the names learned into that one (none), and back",
+               n_other == 0 and ch2.learned == 1)
     finally:
         lib.quitting = True
         lib.shutdown()
@@ -241,6 +298,8 @@ def desktop(tmp):
     acted = []
 
     class Main(QtWidgets.QWidget):
+        chapters = [ch]
+
         def job_of(self, c):
             return job
 
@@ -271,13 +330,23 @@ def desktop(tmp):
     other.write_text(json.dumps({"コモナ": "Comona"}, ensure_ascii=False))
     w.open(ch, job)
     ch.opts["names"] = str(other)  # (the chapter given another glossary while the window is open)
-    ch.state = chapters.RUNNING
     w.fields["コモナ"][1].setText("")
     w.save(again=True)
-    expect("desktop: saved into the glossary it showed; while the chapter runs, not queued again",
-           "コモナ" not in json.loads(g.read_text()) and json.loads(other.read_text()) == {"コモナ": "Comona"}
-           and acted == [] and "being translated" in w.status.text())
-    ch.opts["names"], ch.state = str(g), chapters.DONE
+    expect("desktop: saved into the glossary it showed; the chapter, finished but on another glossary now, isn't "
+           "translated again", "コモナ" not in json.loads(g.read_text())
+           and json.loads(other.read_text()) == {"コモナ": "Comona"} and acted == []
+           and "another names glossary" in w.status.text())
+    ch.opts["names"], ch.state = str(g), chapters.RUNNING
+    w.open(ch, job)
+    w.save(again=True)
+    expect("desktop: while the chapter runs, not queued again", acted == [] and "being translated" in w.status.text())
+    ch.state = chapters.DONE
+    Main.chapters = []  # (removed from the list while its review stays open)
+    w.open(ch, job)
+    w.save(again=True)
+    expect("desktop: a chapter no longer in the list is not translated again (another chapter would start)",
+           acted == [] and "no longer in the list" in w.status.text())
+    Main.chapters = [ch]
     w.open(ch, job)
     w.fields["カイエン"][1].setText("Cayenne!")
     w.save(again=True)

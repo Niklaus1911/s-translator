@@ -399,7 +399,10 @@ class Library:
         steps, private)."""
         if any(ch.opts[k] != opts[k] for k in ("mode", "flux_steps", "private")):
             ch.job, ch.job_future, ch.scan = None, None, None
+        names = ch.opts["names"] != opts["names"]
         ch.opts = opts
+        if names:  # (the names its job added to this glossary: none known until the job is found)
+            ch.recount_learned(unknown=0)
 
     def apply(self, ch):
         """Use the current settings: for a chapter that has run (stopped or finished)."""

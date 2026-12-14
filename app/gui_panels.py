@@ -695,6 +695,10 @@ class PagesView(QtWidgets.QListWidget):
                        self.empty_text)
 
 
+def same_file(a, b):
+    return bool(a) and bool(b) and Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
+
+
 class NamesReview(QtWidgets.QWidget):
     """Review names, in its own window: the names a chapter added to its names glossary (chapters.learned_names),
     each with the lines it came from, its English editable. Save writes the corrections into the glossary
@@ -798,13 +802,17 @@ class NamesReview(QtWidgets.QWidget):
                                "glossary since this was opened (another chapter, or an edit). Shown again as they are "
                                "now.", self.glossary)
             return
-        if again and ch.state in (DONE, EXISTS):
+        why = (None if not again else
+               "it is no longer in the list" if ch not in self.main.chapters else
+               "it uses another names glossary now" if not same_file(ch.opts["names"], self.glossary) else
+               "it is being translated now, or waits to be: Translate again once it is done makes it use them"
+               if ch.state not in (DONE, EXISTS) else None)
+        if again and why is None:
             self.close()
             self.main.on_action(ch, "again")
             return
         if again:
-            self.open(ch, job, "Saved. It is being translated now, or waits to be: Translate again once it is done "
-                      "makes it use them.", self.glossary)
+            self.open(ch, job, f"Saved, and not translated again: {why}.", self.glossary)
             return
         self.open(ch, job, ("Saved. " if changes else "Nothing changed. ") + "This chapter keeps its English until it "
                   "is translated again.", self.glossary)

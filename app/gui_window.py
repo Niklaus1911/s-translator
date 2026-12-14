@@ -610,7 +610,10 @@ class Main(QtWidgets.QMainWindow):
         if any(ch.opts[k] != opts[k] for k in ("mode", "flux_steps", "private")):
             lost = self.viewer is not None and self.viewer.forget(ch) > 0  # (typed for the old job's translation)
             ch.job, ch.job_future, ch.scan = None, None, None
+        names = ch.opts["names"] != opts["names"]
         ch.opts = opts
+        if names:  # (the names its job added to this glossary: none known until the job is found)
+            ch.recount_learned(unknown=0)
         return lost
 
     @staticmethod
@@ -751,6 +754,8 @@ class Main(QtWidgets.QMainWindow):
 
     # --- a chapter's actions
     def on_action(self, ch, key):
+        if ch not in self.chapters:  # (a window of its own, Review names, may outlive the chapter's row)
+            return
         if key == "open" and ch.out.exists():
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(ch.out)))
         elif key == "folder":
@@ -877,6 +882,8 @@ class Main(QtWidgets.QMainWindow):
             self.viewer.forget(ch)  # (what was typed on its pages goes with it)
             if self.viewer.ch is ch:
                 self.viewer.refresh()  # (hides it)
+        if self.review is not None and self.review.ch is ch:
+            self.review.close()
         self.save()
         self.refresh()
 

@@ -722,7 +722,7 @@ async function openNames(id) {
     toast(again ? "Saved; it is translated again" : n ? "Saved; the chapters translated from now on use them. This "
       + "one keeps its English until it is translated again" : "Nothing changed");
   }));
-  const can = fields.length && r.own;
+  const can = fields.length > 0 && r.own;
   mine = openSheet(sheet("Review names", [h("p", {class: "hint", text: intro}), list],
     [button("btn", null, "Close", closeSheet), can && button("btn", "again", "Save and translate again", save(true)),
       can && button("btn filled", null, "Save", save(false))]));

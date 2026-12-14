@@ -100,14 +100,14 @@ file is the rules and the working habits that aren't obvious from the code.
 - `pipeline.py` imports the same per-page functions (`detect_page`, `crop_page`, `route_page`, `erase_page`,
   `translate_page`, `letter_page`, `shorten_page`) and points them at a job folder. Its output must stay
   identical to running the stage scripts one by one; `cmp_jobs.py` compares two such folders.
-- Resuming: `<job>/progress/<stem>.<read|erase|translate>` marks (written after `os.sync()`),
-  `translation_final.json` marks the shortening step, `_current.<lane>` the step in progress (a page that is
-  in it at two stops is left out). `PIPELINE_KILL_AT=<step>:<stem>:before|after` (or `letter:first-pass`,
-  `shorten:after`) SIGKILLs the job at that point, for resume tests. On `--resume`, `job.json`'s options are
-  compared in three groups: `IMAGE_OPTS` (eraser, FLUX's steps, `--private`) and the input start the job over (exit 3;
-  a job from before `--flux-steps` counts as a 4-step job; test: `tests/flux_steps_test.py`, no GPU job, ~10 s);
-  `LETTER_OPTS` (`--format`) only letter again (`forget_lettering`); any other change, or `--retranslate`, runs
-  `forget_translation` (translate marks, translations, `letter/` and `final/` go; read and erased pages stay).
+- Resuming: `<job>/progress/<stem>.<read|erase|translate>` marks (written after `os.sync()`), `translation_final.json`
+  marks the shortening step, `_current.<lane>` the step in progress (a page that is in it at two stops is left out).
+  `PIPELINE_KILL_AT=<step>:<stem>:before|after` (or `letter:first-pass`, `shorten:after`, `learn:after`) SIGKILLs the
+  job at that point, for resume tests. On `--resume`, `job.json`'s options are compared in three groups: `IMAGE_OPTS`
+  (eraser, FLUX's steps, `--private`) and the input start the job over (exit 3; a job from before `--flux-steps`
+  counts as a 4-step job; test: `tests/flux_steps_test.py`, no GPU job, ~10 s); `LETTER_OPTS` (`--format`) only letter
+  again (`forget_lettering`); any other change, or `--retranslate`, runs `forget_translation` (translate marks,
+  translations, `letter/` and `final/` go; read and erased pages stay).
   Anything new that reading or erasing depends on belongs in `IMAGE_OPTS`. When a change to reading or
   erasing changes their output, bump that step in `pipeline.STEP_REVS`: older jobs then redo it on resume.
 - GPU order: fast mode reads and erases page by page (each page goes to DeepSeek at once); quality mode reads

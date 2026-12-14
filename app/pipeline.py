@@ -134,16 +134,26 @@ def name_digests(names):
     return {digest(k): digest(v) for k, v in names.items()}
 
 
-def record_learned(job, names, glossary, added):
-    """job.json once translate.learn added names to the glossary file `names` (glossary: as the job read it): its
-    names_glossary holds them too (only added: a resume compares the file with it), and names_learned which this
-    chapter added, by the glossary's path, for the apps' Review names (chapters.learned_names). Digests only: with
-    --private, job.json holds no page text."""
+def learned_of(meta, names):
+    """The digests job.json records as learned into the glossary file `names` (names_learned), whatever else a
+    damaged file holds there."""
+    learned = meta.get("names_learned") if isinstance(meta, dict) else None
+    got = learned.get(digest(Path(names).expanduser().resolve())) if isinstance(learned, dict) and names else None
+    return {d for d in got if isinstance(d, str)} if isinstance(got, list) else set()
+
+
+def record_learned(job, names, glossary, added, glossary_too=True):
+    """job.json's record of names translate.learn adds to the glossary file `names` (glossary: as the job read it):
+    names_learned, which this chapter added, by the glossary's path, for the apps' Review names
+    (chapters.learned_names), and, once they are written (glossary_too), names_glossary holds them too (a resume
+    compares the file with it). Digests only: with --private, job.json holds no page text."""
     meta = json.loads((job / "job.json").read_text())
-    meta["names_glossary"] = {**(meta.get("names_glossary") or name_digests(glossary)), **name_digests(added)}
-    into = digest(Path(names).expanduser().resolve())
+    if glossary_too:
+        was = meta.get("names_glossary")
+        meta["names_glossary"] = {**(was if isinstance(was, dict) and was else name_digests(glossary)),
+                                  **name_digests(added)}
     learned = meta.get("names_learned") if isinstance(meta.get("names_learned"), dict) else {}
-    learned[into] = sorted({*learned.get(into, []), *map(digest, added)})
+    learned[digest(Path(names).expanduser().resolve())] = sorted(learned_of(meta, names) | set(map(digest, added)))
     meta["names_learned"] = learned
     durable_write(job / "job.json", json.dumps(meta, indent=1))
 
@@ -1264,8 +1274,10 @@ def main(argv):
             gpu.close()
     added = {}
     if a.names and given is None:  # a series' memory: the names the chapter used go into its glossary
-        try:
+        try:  # (the names it will add are recorded first: stopped between the two, they are still to review)
+            record_learned(job, a.names, glossary, translate.would_learn(a.names, chapter_names), glossary_too=False)
             added = translate.learn(a.names, chapter_names)
+            checkpoint("learn:after")
         except OSError as e:  # (a glossary that can't be written: the chapter goes on without)
             added = {}
             say(f"  ! the new names were not added to the names glossary ({type(e).__name__})")

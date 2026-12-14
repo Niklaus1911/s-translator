@@ -14,7 +14,7 @@ import zlib
 from pathlib import Path
 
 import cli  # (standard library only at import time, as pipeline.py and runner.py are)
-from pipeline import digest, natural
+from pipeline import digest, learned_of, natural
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_OPTS = {"mode": "fast", "flux_steps": 4, "offline": False, "think": False, "about": "", "names": "",
@@ -146,9 +146,7 @@ def learned_names(job, glossary, most=2):
         meta = json.loads((Path(job) / "job.json").read_text())
     except (OSError, ValueError, TypeError):
         return None
-    learned = meta.get("names_learned") if isinstance(meta, dict) else None
-    want = set(learned.get(digest(Path(glossary).expanduser().resolve()), []) if isinstance(learned, dict)
-               and glossary else [])
+    want = learned_of(meta, glossary)
     try:
         have = json.loads(Path(glossary).expanduser().read_text()) if want else {}
     except (OSError, ValueError):
@@ -163,11 +161,13 @@ def learned_names(job, glossary, most=2):
         except (OSError, ValueError):
             continue
     script = script if isinstance(script, dict) else {}
+    pages = meta.get("pages") if isinstance(meta.get("pages"), list) else []
     out = []
     for k, v in have.items():
         lines, uses = [], 0
-        for i, pg in enumerate(meta.get("pages") or [], 1):
-            entry = script.get(pg.get("stem")) if isinstance(pg, dict) else None
+        for i, pg in enumerate(pages, 1):
+            stem = pg.get("stem") if isinstance(pg, dict) else None
+            entry = script.get(stem) if isinstance(stem, str) else None
             blocks = entry.get("blocks") if isinstance(entry, dict) else None
             for b in blocks if isinstance(blocks, list) else ():
                 src, alt = (str(b.get("src") or ""), str(b.get("alt") or "")) if isinstance(b, dict) else ("", "")
@@ -180,16 +180,18 @@ def learned_names(job, glossary, most=2):
 
 
 def learned_count(job, glossary):
-    """How many names the job's chapter added to this glossary (job.json's names_learned), None if the job can't
-    tell (gone, or not read yet)."""
+    """How many names the job's chapter added to this glossary that it still has (job.json's names_learned), None
+    if the job can't tell (gone, or not read yet)."""
     try:
         meta = json.loads((Path(job) / "job.json").read_text())
     except (OSError, ValueError, TypeError):
         return None
-    learned = meta.get("names_learned") if isinstance(meta, dict) else None
-    if not glossary or not isinstance(learned, dict):
-        return 0
-    return len(learned.get(digest(Path(glossary).expanduser().resolve()), []))
+    want = learned_of(meta, glossary)
+    try:
+        have = json.loads(Path(glossary).expanduser().read_text()) if want else {}
+    except (OSError, ValueError):
+        have = {}
+    return sum(isinstance(k, str) and digest(k) in want for k in have) if isinstance(have, dict) else 0
 
 
 def fix_names(glossary, changes):
@@ -427,10 +429,15 @@ class Chapter:
         self.st = st
         self.counts = [st[k] for k in ("pages", "read", "erase", "translate", "lettered")]
 
-    def recount_learned(self):
+    def recount_learned(self, unknown=None):
         """Chapter.learned from its job: the command says how many names a run added only when the run finishes, so
-        one stopped after learning them, and the resume that then adds none, would hide them. True if it changed."""
-        n = learned_count(self.job, self.opts["names"]) if self.job is not None else None
+        one stopped after learning them, and the resume that then adds none, would hide them. unknown: the count when
+        the job can't tell (None: keep it). True if it changed."""
+        try:
+            n = learned_count(self.job, self.opts["names"]) if self.job is not None else None
+        except (OSError, ValueError, TypeError, AttributeError):  # (never in the way of the list going on)
+            n = None
+        n = unknown if n is None else n
         if n is None or n == self.learned:
             return False
         self.learned = n

@@ -3157,7 +3157,23 @@ was checked; the fixes below were made after it and were not reviewed again:
   own writer, check every value is a digest, and go over HTTP for the web app. A test of the API address and the
   User-Agent was added.
 
-**Tests:** `tests/names_review_test.py`, 42 checks, a few seconds:
+**A second code review** (GPT-6.3 Astra, of the PR) found six more, each checked and fixed:
+- **A damaged `job.json` could stop the list.** A `null` or an object where the digests go raised in the count a
+  run's end takes, before the app moves on to the next chapter. The readers now take only what has the right shape
+  (`pipeline.learned_of`), and the count never raises.
+- **A review window could start another chapter.** Its chapter removed from the list, Save and translate again
+  set the list going, and the next waiting chapter started. The window now closes with its chapter, and an action
+  for a chapter no longer in the list does nothing.
+- **Save and translate again on another glossary.** A finished chapter given another glossary since the window
+  opened was translated with that one: it now saves and says why it isn't translated again.
+- **The row's count after a settings change** stayed the old glossary's. It is counted again for the new one.
+- **A stop between the two writes** (the glossary, then `job.json`) left the names without their chapter. The
+  names are now recorded first (`translate.would_learn`), then written. Checked for real: killed right after the
+  glossary was written (`PIPELINE_KILL_AT=learn:after`), Review names still listed the name, and after the resume.
+- **Two stray zeros** in the web sheet with no names to save.
+
+**Tests:** `tests/names_review_test.py`, 52 checks, a few seconds (the ones above, a damaged `job.json` five
+ways, the window's three refusals, the web editor's version with the file changed right after its read):
 - the reader: names, lines and counts, kept by glossary, a job that's gone, a damaged script;
 - the row: a run stopped after learning, and the resume that adds none, still offer it; not without a glossary;
 - the save: a correction, a removal, refused when changed since, never a shipped glossary, the file's mode;

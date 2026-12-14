@@ -346,19 +346,30 @@ def learn(path, names):
     JSON object of strings).
     -> the names added {source: English}; OSError if the file can't be written (it is then as it was)"""
     p = Path(path).expanduser().resolve()
-    if p.parent == (ROOT / "glossaries").resolve():
-        return {}
     with glossary_lock(p):
-        try:
-            have = json.loads(p.read_text())  # read again: it may have been edited while the chapter ran
-        except (OSError, ValueError):
-            return {}
-        if not isinstance(have, dict) or not all(isinstance(v, str) for v in have.values()):
-            return {}  # (some other JSON file chosen by mistake, a list or a settings file: only read, never written)
-        new = {k: v for k, v in names.items() if k not in have and not k.endswith(HONORIFICS)}
+        have = learnable(p)  # read again: it may have been edited while the chapter ran
+        new = {k: v for k, v in names.items() if have is not None and k not in have and not k.endswith(HONORIFICS)}
         if new:
             write_glossary(p, {**have, **new})
     return new
+
+
+def would_learn(path, names):
+    """What learn would add to this glossary now (read without its lock: pipeline.py records them first)."""
+    have = learnable(Path(path).expanduser().resolve())
+    return {} if have is None else {k: v for k, v in names.items() if k not in have and not k.endswith(HONORIFICS)}
+
+
+def learnable(p):
+    """A glossary learn may add to, as it is now, or None: one that ships with the app, isn't there, or isn't a
+    glossary (a JSON object of strings: some other JSON file chosen by mistake is only read, never written)."""
+    if p.parent == (ROOT / "glossaries").resolve():
+        return None
+    try:
+        have = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+    return have if isinstance(have, dict) and all(isinstance(v, str) for v in have.values()) else None
 
 
 @contextlib.contextmanager
