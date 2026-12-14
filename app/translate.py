@@ -10,9 +10,9 @@ One request per page: the page's text blocks (automatic grouping, routed OCR) go
 {"1": ..., "2": ...} in reading order, with background information and an optional name list (Hy-MT2's
 terminology mode). The background: an optional line about the series and, for DeepSeek, the chapter's earlier
 pages (the last 8, at most 120 balloons: each balloon's source and the English it got, earlier()), so it can tell
-who speaks to whom and who "she" is, and keep a voice or a term as earlier pages had it; Hy-MT2 gets the previous
-page's English. If the reply is not the same JSON, each block is translated on its own instead. Sound effects and
-text already in English that the eraser kept are not translated.
+who speaks to whom and who "she" is, and keep a voice or a term as earlier pages had it; Hy-MT2 gets the last 3 of
+those pages (at most 40 balloons) and answers greedily (HY). If the reply is not the same JSON, each block is
+translated on its own instead. Sound effects and text already in English that the eraser kept are not translated.
 
 Names within a chapter (DeepSeek): a page's reply also lists the names it used, {source name: English}; they go
 into the page's entry ("names"), and a later page whose text holds one of them gets it with the name list, so a
@@ -44,6 +44,11 @@ CROPS = OUT_ROOT / "crops"
 ERASE = OUT_ROOT / "erase"
 URL = os.environ.get("MT_URL", "http://127.0.0.1:8083")
 PARAMS = {"temperature": 0.7, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05, "seed": 0}  # model card values
+# Hy-MT2's settings (the benches take HY='{...}'). greedy: always the likeliest token, not the model card's sampling;
+# earlier: the last N pages' source and English as background (at most `lines` balloons), 0 for the previous page's
+# English only. Measured on eval_bench.py's harder sets: 5% fewer errors on held-out chapters, 22% on the dev ones
+# (FINDINGS, "Offline: greedy, and the earlier pages")
+HY = {"greedy": True, "earlier": 3, "lines": 40}
 BACKEND = {"name": "hymt"}
 # the source scripts, which the comic fonts have no glyphs for: kana, CJK ideographs, Hangul syllables, and also Hangul
 # jamo (ㅋㅋㅋ), CJK punctuation (「」。〜), half-width kana and Hangul
@@ -415,6 +420,20 @@ def earlier(entries):
     return out
 
 
+def hy_background(about, previous):
+    """Hy-MT2's [Background Information], as lines: the series line, and the last HY["earlier"] pages' source and
+    English (at most HY["lines"] balloons), or with HY["earlier"] 0 the previous page's English (as before
+    2026-12-14)."""
+    out = [about] if about else []
+    if HY["earlier"]:
+        lines = [f"{x['text']} → {x['en']}" for page in previous[-HY["earlier"]:] for x in page][-HY["lines"]:]
+        if lines:
+            out.append("Earlier in this chapter (original → English):\n" + "\n".join(lines))
+    elif last_english(previous):
+        out.append("Previous page:\n" + "\n".join(last_english(previous)))
+    return out
+
+
 def last_english(previous):
     """Hy-MT2's background, as before earlier(): the previous page's English (the last page in the context), at
     most 12 lines; none after a page without text."""
@@ -449,7 +468,8 @@ def chat(prompt, max_tokens=2048, tries=3):
     """One completion. A dropped connection, a timeout, a server error (5xx) or a malformed reply is retried (the
     server may be restarting); a rejected request (4xx, e.g. too long for the context) fails at once, since
     sending it again cannot help."""
-    body = {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, **PARAMS}
+    body = {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, **PARAMS,
+            **({"temperature": 0.0, "top_k": 1} if HY["greedy"] else {})}
     last = None
     for k in range(tries):
         try:
@@ -514,6 +534,55 @@ def parse_json_reply(reply, keys):
     return {k: d[k].strip() for k in keys}
 
 
+def hy_translate(stem, blocks, todo, glossary, about, previous):
+    """Hy-MT2: the whole page in one request (its blocks as a JSON object, the glossary's names in its text in the
+    terminology mode, the series line and the earlier pages as background, hy_background); a reply that breaks the JSON,
+    or a request the server refuses (a page too long for its context), is asked again one block at a time, with the
+    page's blocks done so far. -> the English by key, and how it was asked ("page" or "per block"). A block that
+    fails on its own is marked in blocks."""
+    src_json = json.dumps({k: blocks[i]["src"] for k, i in todo.items()}, ensure_ascii=False, indent=1)
+    all_src = " ".join(blocks[i]["src"] for i in todo.values())
+    background = hy_background(about, previous)
+    bg = "\n".join(background)
+    prompt = terminology(glossary, all_src)
+    if bg.strip():
+        prompt += f"[Background Information]\n{bg.strip()}\n\n"
+    prompt += ("Please translate the following text into English" +
+               (", taking the provided background information into consideration" if bg.strip() else "") +
+               ". Keep the JSON structure and keys exactly as they are; translate only the values.\n\n"
+               f"[Source Text]\n{src_json}")
+    try:
+        out = parse_json_reply(chat(prompt), list(todo))
+    except RuntimeError as e:  # e.g. a dense page too long for the context: each block alone is short
+        print(f"{stem}: page request failed ({e}); translating one block at a time", flush=True)
+        out = None
+    mode = "page"
+    if out is None:  # one block at a time (slower, always well-formed), with the same background
+        mode = "per block"
+        out, done = {}, []
+        for k, i in todo.items():
+            s = blocks[i]["src"]
+            ctx = list(background)
+            if done:  # this page's earlier blocks keep names and terms consistent within the page
+                ctx.append("Earlier on this page:\n" + "\n".join(done[-6:]))
+            q = terminology(glossary, s)
+            if ctx:
+                q += ("[Background Information]\n" + "\n".join(ctx) + "\n\nPlease translate the following text "
+                      "into English, taking the provided background information into consideration. Note that you "
+                      "should only output the translated result without any additional explanation.\n\n"
+                      "[Source Text]\n" + s)
+            else:
+                q += ("Translate the following text into English. Note that you should only output the translated "
+                      "result without any additional explanation:\n\n" + s)
+            try:
+                out[k] = chat(q)
+                done.append(out[k])
+            except RuntimeError as e:  # one block lost, not the page
+                blocks[i]["skip"] = f"translation failed: {e}"
+                print(f"{stem}: block {blocks[i].get('files', k)} failed ({e})", flush=True)
+    return out, mode
+
+
 def translate_page(stem, glossary, about, previous, names=None):
     """One page's entry for the script. names: the chapter's names so far (remember()); the names this page used
     come back in the entry's "names" (DeepSeek only)."""
@@ -571,47 +640,8 @@ def translate_page(stem, glossary, about, previous, names=None):
                 blocks[i]["skip"] = "translation failed"
         print(f"{stem:<20} {len(todo):>2} blocks translated (deepseek) in {time.time() - t:.1f}s", flush=True)
     elif todo:
-        src_json = json.dumps({k: blocks[i]["src"] for k, i in todo.items()}, ensure_ascii=False, indent=1)
-        all_src = " ".join(blocks[i]["src"] for i in todo.values())
-        prev_en = last_english(previous)
-        bg = (about + "\n" if about else "") + ("Previous page:\n" + "\n".join(prev_en) if prev_en else "")
-        prompt = terminology(glossary, all_src)
-        if bg.strip():
-            prompt += f"[Background Information]\n{bg.strip()}\n\n"
-        prompt += ("Please translate the following text into English" +
-                   (", taking the provided background information into consideration" if bg.strip() else "") +
-                   ". Keep the JSON structure and keys exactly as they are; translate only the values.\n\n"
-                   f"[Source Text]\n{src_json}")
         t = time.time()
-        try:
-            out = parse_json_reply(chat(prompt), list(todo))
-        except RuntimeError as e:  # e.g. a dense page too long for the context: each block alone is short
-            print(f"{stem}: page request failed ({e}); translating one block at a time", flush=True)
-            out = None
-        mode = "page"
-        if out is None:  # one block at a time (slower, always well-formed), with the same background
-            mode = "per block"
-            out, done = {}, []
-            for k, i in todo.items():
-                s = blocks[i]["src"]
-                ctx = [x for x in (about, ("Previous page:\n" + "\n".join(prev_en)) if prev_en else "") if x]
-                if done:  # this page's earlier blocks keep names and terms consistent within the page
-                    ctx.append("Earlier on this page:\n" + "\n".join(done[-6:]))
-                q = terminology(glossary, s)
-                if ctx:
-                    q += ("[Background Information]\n" + "\n".join(ctx) + "\n\nPlease translate the following text "
-                          "into English, taking the provided background information into consideration. Note that you "
-                          "should only output the translated result without any additional explanation.\n\n"
-                          "[Source Text]\n" + s)
-                else:
-                    q += ("Translate the following text into English. Note that you should only output the translated "
-                          "result without any additional explanation:\n\n" + s)
-                try:
-                    out[k] = chat(q)
-                    done.append(out[k])
-                except RuntimeError as e:  # one block lost, not the page
-                    blocks[i]["skip"] = f"translation failed: {e}"
-                    print(f"{stem}: block {blocks[i]['files']} failed ({e})", flush=True)
+        out, mode = hy_translate(stem, blocks, todo, glossary, about, previous)
         for k, i in todo.items():
             if k in out:
                 blocks[i]["text"] = out[k]

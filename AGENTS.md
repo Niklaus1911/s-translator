@@ -163,13 +163,19 @@ file is the rules and the working habits that aren't obvious from the code.
   lines go to stderr.
   `translate.CJK` is every script the comic fonts lack (kana, ideographs, Hangul with its jamo, CJK punctuation,
   half-width forms). A line `fix_cjk` asks again gets the page's own names, its own listed names are kept, and a
-  page's names are checked again against its final English (`tests/translate_guards_test.py`). Hy-MT2 gets the
-  previous page's English (`last_english`). It cut the blind judge's errors by a quarter on 11 Japanese
-  Pepper&Carrot episodes; what no
-  page shows (a character's gender) still needs `--about`. A reply whose balloons' object closes before `"names"`
-  is read as it is (`translate.reply_object`); a balloon it lacks is still asked again. Tests:
-  `tests/chapter_context_test.py`, `tests/translation_reply_types_test.py` (no GPU, no network, under a second).
-  Bench: `benchmarks/context_bench.py` with `benchmarks/context_judge.md` (FINDINGS, "Context from earlier pages").
+  page's names are checked again against its final English (`tests/translate_guards_test.py`). The context cut the
+  blind judge's errors by a quarter on 11 Japanese Pepper&Carrot episodes (DeepSeek); what no page shows (a
+  character's gender) still needs `--about`. Hy-MT2 (offline, `translate.hy_translate`) gets the last 3 of those
+  pages' source and English, at most 40 balloons (`hy_background`), and answers greedily (`translate.HY`): 5% fewer
+  errors on held-out chapters (22% on the dev ones), at the same speed (FINDINGS, "Offline: greedy, and the earlier
+  pages"). A reply whose balloons' object closes before `"names"` is read as it is (`translate.reply_object`); a
+  balloon it lacks is still asked again. Tests: `tests/chapter_context_test.py`,
+  `tests/translation_reply_types_test.py` (no GPU, no network, under a second). Benches: `benchmarks/context_bench.py`
+  with `benchmarks/context_judge.md` (FINDINGS, "Context from earlier pages"), and the larger, harder
+  `benchmarks/eval_bench.py` with `benchmarks/eval_judge.md`: Pepper&Carrot in Japanese, Korean and Chinese, the
+  OpenMantra manga and Business Scene Dialogue, with dev and held-out test splits, for either translator
+  (`BACKEND=hymt`, `HY`); its sets are fetched into `out/eval/` and never committed (OpenMantra and BSD are
+  non-commercial licences).
 - Text boxes: `make_crops.merged_boxes` gives the boxes to read (`crop_page`) and, with `union=True`, to erase
   (`erase_page`): Koharu's text boxes, and ogkalu's where no box covers them. With the page's glyph mask, a covered
   ogkalu box of which a part is in no box (`unread_line`: a line of which Koharu boxed one end) is the box, in

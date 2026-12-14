@@ -3192,6 +3192,99 @@ ways, the window's three refusals, the web editor's version with the file change
   - `job.json` got one digest under the glossary's;
   - `learned_names` found the name with its line.
 
+## Offline: greedy, and the earlier pages (2026-12-14)
+
+**The question** (the owner): better precision from the offline translator, Hy-MT2-7B.
+- **Before:** it got the previous page's English as background, and sampled at the model card's temperature 0.7.
+- **The owner's condition:** tune on more, and harder, material than 11 easy episodes.
+
+**A larger, harder bench first** (`benchmarks/eval_bench.py`, judged with `benchmarks/eval_judge.md`):
+
+| Set | Chapters | Lines, dev + test |
+|---|---:|---:|
+| Pepper&Carrot, Japanese (all 40 episodes) | 39 | 933 + 1,041 |
+| Pepper&Carrot, Korean | 33 | 203 + 480 |
+| Pepper&Carrot, Chinese | 39 | 914 + 1,085 |
+| OpenMantra, Japanese: five published manga series, professional English | 5 | 333 + 1,253 |
+| OpenMantra, Chinese: the same manga in its professional Chinese translation | 5 | 334 + 1,258 |
+| Business Scene Dialogue: conversations written in Japanese, five lines a page | 68 | 1,054 + 1,052 |
+
+- **Splits:** a dev part to tune on, a held-out test part to confirm on.
+- **What's missing:** no public set pairs Korean or Chinese comics with official English.
+- **Licences:** OpenMantra (CC BY-NC 4.0) and BSD (CC BY-NC-SA 4.0) are fetched into `out/eval/` and never committed.
+- **Text only:** only the translator differs between two runs.
+- **Hy-MT2 is not repeatable:** two runs of the same code gave different English for 19% of the balloons. It
+  samples, and the server's fixed seed doesn't make it repeat. So one run against one run is a noisy comparison.
+
+**The code:** Hy-MT2's page request is now a function of its own (`translate.hy_translate`), so the benches call
+the code the pipeline calls. It sends the same prompts as before: every one of the 102 prompts the three OCR'd
+episodes make, page and one-block-at-a-time, compared with the server stubbed.
+
+**Measured** on samples of the sets (4 chapters each, at most 15 pages; Hy-MT2 on the GPU, four chapters at a time):
+- **The change:** greedy decoding (the likeliest token: temperature 0, top_k 1), and as background the last 3
+  pages' source and English (at most 40 balloons, `translate.hy_background`) in place of the previous page's English.
+- **Dev** (146 pages; judged blind, pair 1):
+
+  | | errors | who | term | meaning |
+  |---|---:|---:|---:|---:|
+  | before | 112 | 39 | 35 | 38 |
+  | the change | 87 | 36 | 22 | 29 |
+
+  Chapters preferred: 9 to 2, with 7 ties. Every set had fewer or as many errors.
+- **Held-out test** (193 pages; judged blind, pair 2):
+
+  | | errors | who | term | meaning |
+  |---|---:|---:|---:|---:|
+  | before | 165 | 40 | 70 | 55 |
+  | the change | 156 | 42 | 69 | 45 |
+
+  Chapters preferred: 8 to 8, with 8 ties.
+- **So the dev gain was mostly that sample's luck.** On new chapters the change is a little better (meaning errors
+  55 → 45) and no worse elsewhere, within what one run against one can show.
+- **chrF** (character n-grams against the references) moved within ±2.4 points on every set, in both splits:
+  too coarse to decide this.
+- **Speed:** 2.0 s a page before and after, one request at a time as the app runs.
+- **Pages that break the JSON reply** and go one block at a time: 21 of 146 before, 17 after.
+- **The biggest error class offline is `term`,** 69 of 156 on the test chapters after the change. Part of that is
+  the bench: 39 of them are in `pc_cn` and `mantra_zh`, where the reference's names can't be read from the Chinese
+  (Japanese readings, localised names).
+
+**Names offline: a memory of the chapter's names, not built** (the owner, after the numbers).
+- **Why it came up:** Hy-MT2 lists no names, so an offline chapter keeps no list of names and learns none.
+- **What a memory could reach:** the dev chapters' 22 term errors (the change, pair 1) are of three kinds.
+  - **3** are one name spelled two ways in a chapter (Tortillano / Tortilla, Kaoza / Kaosa). A memory fixes these.
+  - **About 4** are a name read wrong the same way every time (Hereba for Hereva, Kayan Chili for Cayenne). A
+    memory would lock these in.
+  - **About 15** are a name or term translated as a word: Squirrel's End as "the end of the world", Rea as
+    "real", the Technologist's Union as "a guild of artisans".
+- **So a memory would fix about 1 term error in 7,** 3–6% of all errors. Most of the rest need a names glossary,
+  which works offline (Hy-MT2's terminology mode: a 10-name glossary fixed every Pepper&Carrot name in
+  "Translation with Hy-MT2-7B, local").
+- **The miner tried, without a model:** a source string and a capitalised English name that keep appearing in
+  the same balloons. On a run's output about half its pairs were junk ("That's", "Ten", "Hahaha", a whole phrase
+  for "Chaos Witch"), and terminology mode forces whatever it is given.
+- **The judge can't show such a gain:** it flags a wrong name on every use, consistent or not.
+
+**Hy-MT2-30B-A3B, the family's larger model, dropped** (the owner: too slow to be the default, then "discard and
+delete").
+- **Fit:** the official GGUF (Q4_K_M, 18.2 GB) is bigger than the 16 GB card.
+  - With the experts of its first 14 layers in system RAM, its working buffers didn't fit.
+  - With 20, it loaded: 12.7 GB of VRAM, 12.3 GB of RAM still free.
+- **Speed:** 6–7 tokens/s per request (the 7B does about 30). After 50 minutes it hadn't finished the 146-page
+  sample the 7B did in 4, and some requests ran past the 5-minute limit three times. It was stopped and deleted,
+  so its quality wasn't judged.
+
+**The GPU during the runs** (`sys_log.sh`, 93 minutes): peak 282 W and a 99 °C junction; 61 seconds at 95 °C or
+more, spread over the runs of four requests at once. No hang.
+
+**Tests:** `tests/chapter_context_test.py`:
+- Hy-MT2's background holds the earlier pages' source and English, the last 3 pages, at most 40 balloons;
+- `HY` earlier 0 gives the previous page's English, as before;
+- requests are greedy, and the model card's sampling when `greedy` is off.
+
+Scripts and data, git-ignored: `app/out/offline/` (the runs' scripts and logs, `prompt_regress.py`, `timing.py`),
+`app/out/eval/` (the sets, runs, judge files and verdicts).
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:

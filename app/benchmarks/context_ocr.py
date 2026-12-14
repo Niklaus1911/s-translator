@@ -39,7 +39,9 @@ def load(module, job):
     spec = importlib.util.spec_from_file_location("translate_under_test", module)
     tr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tr)
-    tr.ROOT, tr.BACKEND["name"] = ROOT, "deepseek"
+    tr.ROOT, tr.BACKEND["name"] = ROOT, os.environ.get("BACKEND", "deepseek")  # BACKEND=hymt: Hy-MT2 (MT_URL)
+    if os.environ.get("SEED"):
+        tr.PARAMS["seed"] = int(os.environ["SEED"])
     return tr
 
 
@@ -89,6 +91,8 @@ def run1(module, job, name):
             if not failed(script[stem]):
                 tr.remember(names, script[stem])
                 previous = [b["text"] for b in script[stem]["blocks"]][-12:]
+    if tr.BACKEND["name"] == "hymt" and tr.USAGE["requests"]:  # (an offline run must not use the paid API)
+        raise SystemExit(f"an offline run made {tr.USAGE['requests']} API requests")
     (OUT / "runs" / f"{job}_{name}.json").write_text(json.dumps({"script": script, "usage": tr.USAGE},
                                                                 ensure_ascii=False, indent=1))
     print(f"runs/{job}_{name}.json: {sum(map(failed, script.values()))} of {len(script)} pages failed")
