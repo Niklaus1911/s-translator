@@ -88,7 +88,8 @@ How to translate:
 - Natural, idiomatic spoken English, the way a good published comic translation reads. Match each speaker's
   tone (casual, polite, rough, childish) and keep jokes and wordplay working in English.
 - Balloons have a fixed size: prefer concise wording to literal, wordy renderings. Never merge or split
-  balloons; every key gets its own line.
+  balloons; every key gets its own line, never an empty one: text that needs no translation (a file name, a
+  number, a sound already in English) is given as it is, with any words in it translated.
 - The source comes from OCR and can contain misread or doubled characters and missing spaces. "alt", when
   given, is a second engine's reading of the same balloon: use both readings and the context to work out what
   was really written. Fix obvious OCR errors silently; never translate an OCR error literally.

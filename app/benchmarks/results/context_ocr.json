@@ -1,0 +1,433 @@
+{
+ "what": "FINDINGS, 'Context, a second look': the 3 OCR'd episodes, before the context (old) against the code with the never-empty sentence (new), judged blind following benchmarks/context_judge_ocr.md",
+ "pairs": {
+  "1": {
+   "key": {
+    "old": "before_1",
+    "new": "final_1",
+    "ep35_ja": {
+     "X": "old",
+     "Y": "new"
+    },
+    "ep31_kr": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep34_cn": {
+     "X": "old",
+     "Y": "new"
+    }
+   },
+   "verdict": {
+    "errors": [
+     {
+      "id": "ep35_ja.p00.1",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The title refers to a reflection, not a statue."
+     },
+     {
+      "id": "ep35_ja.p01.1",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Conflates Rea with the aura, which weakens separately in the next line."
+     },
+     {
+      "id": "ep35_ja.p01.1",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Replaces the explicitly named magical resource Rea with generic mana."
+     },
+     {
+      "id": "ep35_ja.p01.3",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The aura protects both travelers, not just the listener."
+     },
+     {
+      "id": "ep35_ja.p02.6",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Pepper hopes to shake off her pursuers, not merely steer well."
+     },
+     {
+      "id": "ep35_ja.p02.8",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper tells herself she must do it, not that they both must."
+     },
+     {
+      "id": "ep35_ja.p03.1",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Turns a joint attack plan into an order for the listener to attack."
+     },
+     {
+      "id": "ep35_ja.p03.2",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "The pursuers anticipate Pepper exhausting her magic, not the speaker exhausting theirs."
+     },
+     {
+      "id": "ep35_ja.p06.6",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The fallen stalactites piled up into a wall; they aren't hanging overhead."
+     },
+     {
+      "id": "ep35_ja.p08.1",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper questions her own murderous intent, not whether others are trying to kill her."
+     },
+     {
+      "id": "ep35_ja.p09.1",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": true,
+      "note": "Loses Pepper's rejection of becoming a killer, replacing it with preventing an event."
+     },
+     {
+      "id": "ep35_ja.p10.2",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Wasabi is a woman, not a man."
+     },
+     {
+      "id": "ep35_ja.p11.4",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Both use masculine pronouns for Master Wasabi."
+     },
+     {
+      "id": "ep31_kr.p00.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The title names Pepper, not Bushu or Radish."
+     },
+     {
+      "id": "ep31_kr.p01.4",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The fighter delivers an attack rather than inviting one."
+     },
+     {
+      "id": "ep31_kr.p01.5",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The taunt addresses one amateur, not several rookies."
+     },
+     {
+      "id": "ep31_kr.p02.1",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Scrambles the shield incantation into three unrelated fragments."
+     },
+     {
+      "id": "ep31_kr.p03.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Neither spell conveys the JPEG image-quality joke behind the loading failure."
+     },
+     {
+      "id": "ep31_kr.p03.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The transliterated spell loses the command to reduce image quality to minimum."
+     },
+     {
+      "id": "ep31_kr.p04.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Blue Boa replaces the explosive Pyro Bomba Atomicus spell."
+     },
+     {
+      "id": "ep31_kr.p05.1",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Both invent a twelve-minute or twelve-move contest instead of fleeing into a microdimension."
+     },
+     {
+      "id": "ep31_kr.p05.2",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Neither wounded pride nor biting a tongue conveys mocking the opponent's pathetic defeat."
+     },
+     {
+      "id": "ep31_kr.p05.4",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The fighter contradicts the apparent defeat rather than declaring the fight over or conceding."
+     },
+     {
+      "id": "ep31_kr.p05.5",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "An insult or expletive replaces the discovery of a wormhole."
+     },
+     {
+      "id": "ep31_kr.p05.6",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Carrot provided an exit, not an admission."
+     },
+     {
+      "id": "ep31_kr.p05.7",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Master Cayenne becomes Master Kaikan."
+     },
+     {
+      "id": "ep31_kr.p05.8",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The second half of the spell becomes a scream."
+     },
+     {
+      "id": "ep31_kr.p05.9",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The incantation begins with Gurges, not Guris."
+     },
+     {
+      "id": "ep31_kr.p06.1",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker orders the fighters to stop, not promises to stop personally."
+     },
+     {
+      "id": "ep31_kr.p07.1",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The listener promised the last test, not the speaker."
+     },
+     {
+      "id": "ep31_kr.p07.1",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "A final look misses that the fight was a qualifying test."
+     },
+     {
+      "id": "ep31_kr.p07.6",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Neither says they agree to award Pepper her degree."
+     },
+     {
+      "id": "ep31_kr.p07.7",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "A close call does not specify the barely passing grade awarded."
+     },
+     {
+      "id": "ep34_cn.p01.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The knighthood belongs to Ah, omitted by X and misnamed ama by Y."
+     },
+     {
+      "id": "ep34_cn.p01.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The missing guest is Pepper, not Chili or Little Chili."
+     },
+     {
+      "id": "ep34_cn.p02.2",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Pepper greets Shichimi rather than expressing agreement."
+     },
+     {
+      "id": "ep34_cn.p02.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The surprised greeting calls Pepper by name."
+     },
+     {
+      "id": "ep34_cn.p02.7",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "A long day omits that Pepper has been running all day."
+     },
+     {
+      "id": "ep34_cn.p03.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Pepper checks on Carrot, not Radish Head or Radish."
+     },
+     {
+      "id": "ep34_cn.p03.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Shichimi identifies her friend Pepper, not Chili or Little Chili."
+     },
+     {
+      "id": "ep34_cn.p04.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Both misname Pepper and her school, Chaosah."
+     },
+     {
+      "id": "ep34_cn.p05.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The guest ordered to leave is named Pepper."
+     },
+     {
+      "id": "ep34_cn.p05.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Shichimi pleads with Pepper, not Chili or Little Chili."
+     },
+     {
+      "id": "ep34_cn.p05.11",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The shouted name should be Pepper."
+     },
+     {
+      "id": "ep34_cn.p06.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The two fighters are Shichimi and Pepper."
+     },
+     {
+      "id": "ep34_cn.p07.1",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The spell cancels magic rather than exorcising spirits."
+     },
+     {
+      "id": "ep34_cn.p07.3",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Shichimi refers to a cancellation spell, not exorcism."
+     },
+     {
+      "id": "ep34_cn.p07.3",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Having no effect and causing no injury are different claims."
+     },
+     {
+      "id": "ep34_cn.p07.5",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Pepper confirms her cancellation spell worked, not that exorcism works."
+     },
+     {
+      "id": "ep34_cn.p07.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Shichimi addresses Pepper by name."
+     },
+     {
+      "id": "ep34_cn.p07.6",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Shichimi orders Pepper away alone, not to leave together."
+     },
+     {
+      "id": "ep34_cn.p09.2",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Striking does not echo Wasabi's statement about acting early."
+     },
+     {
+      "id": "ep34_cn.p09.3",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Wasabi compares Pepper with multiple predecessors, not just one."
+     },
+     {
+      "id": "ep34_cn.p09.8",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The passenger told to hold tight is Carrot, not Radish Head or Radish."
+     },
+     {
+      "id": "ep34_cn.p09.11",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "A generic farewell loses Pepper's insistence on discussing the incident later."
+     },
+     {
+      "id": "ep34_cn.p10.5",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Saffron calls to Pepper, not Chili or Little Chili."
+     }
+    ],
+    "chapters": {
+     "ep35_ja": {
+      "prefer": "X",
+      "why": "X preserves the crucial realization that Pepper herself is about to kill someone."
+     },
+     "ep31_kr": {
+      "prefer": "X",
+      "why": "X better connects Carrot's exit to checkmate and avoids reversing who promised the final test."
+     },
+     "ep34_cn": {
+      "prefer": "Y",
+      "why": "Y keeps the expulsion orders unambiguous and the removal spell consistent with the glamour reveal."
+     }
+    }
+   }
+  }
+ }
+}

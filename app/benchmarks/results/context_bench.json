@@ -1,5 +1,5 @@
 {
- "what": "FINDINGS, 'Context from earlier pages' (2026-12-14): four blind pairs (1-3: the first version; 4: the final code), old = main's translate.py (the previous page's English), new = earlier pages' source and English; judge GPT-6.3 Astra following benchmarks/context_judge.md; context_bench.py unblind gives the counts",
+ "what": "FINDINGS, 'Context from earlier pages' and 'Context, a second look' (2026-12-14). Pairs 1-3: main before the context against its first version; 4: against the final code; 5: two runs of the same code (the floor); 8: the never-empty sentence against none. Judge GPT-6.3 Astra following benchmarks/context_judge.md; context_bench.py unblind gives the counts",
  "pairs": {
   "1": {
    "key": {
@@ -3897,6 +3897,1746 @@
      "ep39_The-Tavern": {
       "prefer": "Y",
       "why": "Y gets both the axe thrower and the final instruction to follow the adventurers right."
+     }
+    }
+   }
+  },
+  "5": {
+   "key": {
+    "old": "final_1",
+    "new": "final_2",
+    "ep06_The-Potion-Contest": {
+     "X": "old",
+     "Y": "new"
+    },
+    "ep11_The-Witches-of-Chaosah": {
+     "X": "old",
+     "Y": "new"
+    },
+    "ep21_The-Magic-Contest": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep28_The-Festivities": {
+     "X": "old",
+     "Y": "new"
+    },
+    "ep31_The-Fight": {
+     "X": "old",
+     "Y": "new"
+    },
+    "ep33_Spell-of-War": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep34_The-Knighting-of-Shichimi": {
+     "X": "old",
+     "Y": "new"
+    },
+    "ep35_The-Reflection": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep36_The-Surprise-Attack": {
+     "X": "old",
+     "Y": "new"
+    },
+    "ep38_The-Healer": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep39_The-Tavern": {
+     "X": "new",
+     "Y": "old"
+    }
+   },
+   "verdict": {
+    "errors": [
+     {
+      "id": "ep06p01.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Komona is rendered as Comona throughout."
+     },
+     {
+      "id": "ep06p02.1",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "Carrot carried the sleeping speaker, not some unspecified them."
+     },
+     {
+      "id": "ep06p02.3",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Carrot brought just one potion, not several."
+     },
+     {
+      "id": "ep06p02.4",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "She checks which single potion Carrot chose, not a collection."
+     },
+     {
+      "id": "ep06p03.2",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": true,
+      "note": "Makes the city's name the mayor's surname."
+     },
+     {
+      "id": "ep06p04.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Neither preserves Squirrel's End as the name of Pepper's home."
+     },
+     {
+      "id": "ep06p05.3",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Asks for applause instead of asking the audience to hold it."
+     },
+     {
+      "id": "ep06p06.8",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "She demands the potion, not a demonstration or someone's approach."
+     },
+     {
+      "id": "ep06p08.3",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The single supposed potion becomes several again despite the last-potion offer."
+     },
+     {
+      "id": "ep06p09.7",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The host asks whether Pepper will demonstrate, not whether they should do it together."
+     },
+     {
+      "id": "ep11p00.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The school Chaosah becomes Chaos or Chaosor throughout."
+     },
+     {
+      "id": "ep11p01.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Neither Kai'en nor Kaien preserves the spice name Cayenne."
+     },
+     {
+      "id": "ep11p01.6",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper appeals to her godmothers collectively, not one mentor."
+     },
+     {
+      "id": "ep11p02.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Squirrel's End becomes the ends of Risu or an unspecified backwater."
+     },
+     {
+      "id": "ep11p03.1",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Names the kingdom Aclen rather than Acren."
+     },
+     {
+      "id": "ep11p03.2",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Omits the instruction to intimidate the king himself."
+     },
+     {
+      "id": "ep11p03.3",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Influencing powerful people becomes influencing power itself."
+     },
+     {
+      "id": "ep11p04.3",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "Pepper compares the king to herself, not herself and her older supervisor."
+     },
+     {
+      "id": "ep21p01.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The advertised day Azarday becomes Otherday."
+     },
+     {
+      "id": "ep21p02.2",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Ah becomes the letter A throughout the chapter."
+     },
+     {
+      "id": "ep21p02.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The school Chaosah is called Keiosa here and at the contest."
+     },
+     {
+      "id": "ep21p02.3",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Narrows sorcery to curses without justification."
+     },
+     {
+      "id": "ep21p02.6",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The headline reports currency circulation instead of territorial occupation."
+     },
+     {
+      "id": "ep21p04.1",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Turns the named discipline Zombiah into a single Zombie spell."
+     },
+     {
+      "id": "ep21p04.2",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Hippiah is a school, not a description of a hippie."
+     },
+     {
+      "id": "ep21p04.2",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Flowers and plants leave out the witch's knowledge of animals."
+     },
+     {
+      "id": "ep21p04.7",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The introduction leaves 'the only place in the world where' without a predicate."
+     },
+     {
+      "id": "ep21p05.5",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Announces Chichimi instead of Shichimi."
+     },
+     {
+      "id": "ep21p06.3",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": true,
+      "note": "The contestant struggling with Carrot has a problem, not necessarily causing trouble herself."
+     },
+     {
+      "id": "ep21p07.14",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Lord Azeirf becomes Azay or Azaith."
+     },
+     {
+      "id": "ep28p01.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Hereva becomes Heleva or Helleva throughout."
+     },
+     {
+      "id": "ep28p01.4",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Qualicity becomes Quarissity, also in the newspaper name."
+     },
+     {
+      "id": "ep28p04.8",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper is explaining her own sadness, not asking why Carrot feels down."
+     },
+     {
+      "id": "ep28p07.7",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The crown impedes escape; balancing it isn't the comparison."
+     },
+     {
+      "id": "ep28p08.1",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The friend met Pepper's godmothers, not Pepper meeting them for the first time."
+     },
+     {
+      "id": "ep28p08.6",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The godmothers danced freely, not Pepper."
+     },
+     {
+      "id": "ep28p08.7",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The friends admire the godmothers' uninhibited eating, not Pepper's."
+     },
+     {
+      "id": "ep31p01.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The sacred hill belongs to Chaosah, rendered as Chaos."
+     },
+     {
+      "id": "ep31p03.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Jepugs and Jepes lose the JPEG reference central to the quality spell."
+     },
+     {
+      "id": "ep31p05.9",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Master Cayenne becomes Master Kaien."
+     },
+     {
+      "id": "ep31p07.3",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "The speaker reminds the addressed examiner of her promise; neither he nor I fits."
+     },
+     {
+      "id": "ep31p07.7",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The examiner discusses Pepper with the others rather than addressing her directly."
+     },
+     {
+      "id": "ep31p07.8",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The examiner continues discussing her marks, not the listener's."
+     },
+     {
+      "id": "ep33p03.10",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The soldier asks the witch directly; she answers him immediately."
+     },
+     {
+      "id": "ep34p01.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The order of Ah becomes A or the Ahr."
+     },
+     {
+      "id": "ep34p01.5",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Absent Pepper risks missing the speech, not the people already there."
+     },
+     {
+      "id": "ep34p04.1",
+      "wrong": "X",
+      "category": "tone",
+      "needs_earlier_pages": false,
+      "note": "Shichimi answers her sovereign by bare name despite the deferential address."
+     },
+     {
+      "id": "ep34p04.1",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Lord gives the female ruler a masculine title."
+     },
+     {
+      "id": "ep34p04.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The school Chaosah is called Chaos."
+     },
+     {
+      "id": "ep34p04.6",
+      "wrong": "X",
+      "category": "tone",
+      "needs_earlier_pages": false,
+      "note": "The appeal drops the respectful title again despite Shichimi's subordinate position."
+     },
+     {
+      "id": "ep34p04.6",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Lord again presents Master Wasabi as male."
+     },
+     {
+      "id": "ep34p09.4",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Wasabi speaks of her own plans, not a collective decision."
+     },
+     {
+      "id": "ep34p09.5",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper rebukes Wasabi directly rather than talking about her."
+     },
+     {
+      "id": "ep34p09.13",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper and Carrot must fly together, not Pepper alone."
+     },
+     {
+      "id": "ep34p10.3",
+      "wrong": "Y",
+      "category": "tone",
+      "needs_earlier_pages": false,
+      "note": "A mild 'Oh dear' becomes an angry curse."
+     },
+     {
+      "id": "ep35p01.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The magical resource Rea becomes ria or generic energy."
+     },
+     {
+      "id": "ep35p01.4",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The failing aura leaves both travelers exposed, not just the listener."
+     },
+     {
+      "id": "ep35p02.5",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper expected the pursuers to give up, not her companion."
+     },
+     {
+      "id": "ep35p02.6",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Wants to shake the pursuers, not merely fly well."
+     },
+     {
+      "id": "ep35p02.7",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper resolves to act herself, not assigning the task to both travelers."
+     },
+     {
+      "id": "ep35p06.4",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "A winding passage becomes a wind tunnel, losing the cave's layout."
+     },
+     {
+      "id": "ep35p07.2",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "Both fugitives will be rid of the pursuers, not just the speaker."
+     },
+     {
+      "id": "ep35p11.9",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Permission depends on staying nearby, not traveling far away."
+     },
+     {
+      "id": "ep36p02.5",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "Only Pepper was ordered imprisoned; she speaks for herself."
+     },
+     {
+      "id": "ep36p04.5",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Replaces necessity with a desire to rescue Pepper."
+     },
+     {
+      "id": "ep36p04.11",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Joining Wasabi's trusted circle becomes visiting a physical sanctuary."
+     },
+     {
+      "id": "ep36p05.6",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Qualicity becomes Quaricity here and later."
+     },
+     {
+      "id": "ep36p05.7",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Zombiah magic is another target of domination, not something Wasabi will use."
+     },
+     {
+      "id": "ep36p05.20",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Neither alarm actually summons the guards to come over."
+     },
+     {
+      "id": "ep36p06.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Chaosah becomes Chaos or Chaosor throughout the discussion."
+     },
+     {
+      "id": "ep36p08.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Hereva becomes Heliva or Heleva."
+     },
+     {
+      "id": "ep36p10.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The pilot Torreya is called Tria."
+     },
+     {
+      "id": "ep36p10.11",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper imagines hurting the pilot herself, not another woman hurting her."
+     },
+     {
+      "id": "ep36p10.13",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "The attack freed both prisoners, not just Pepper."
+     },
+     {
+      "id": "ep36p11.5",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Neither conveys that everything follows from Pepper's choices, sometimes indirectly."
+     },
+     {
+      "id": "ep36p12.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The resource Rea becomes Leah or ria throughout the spell sequence."
+     },
+     {
+      "id": "ep36p12.8",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The alternative is watching a massacre, not merely seeing battle begin."
+     },
+     {
+      "id": "ep36p12.10",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The dragon Arra is renamed Ayla in both appeals."
+     },
+     {
+      "id": "ep36p15.2",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Many new couples appear, not just one."
+     },
+     {
+      "id": "ep36p15.5",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "'Even people who are kissing' loses the discovery that some couples are kissing."
+     },
+     {
+      "id": "ep38p01.3",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The obstacle was troublesome, not the adventurers."
+     },
+     {
+      "id": "ep38p01.6",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker addresses the wounded companion directly, not in third person."
+     },
+     {
+      "id": "ep38p02.9",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The compliment addresses the healer rather than talking about her."
+     },
+     {
+      "id": "ep38p04.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Peph'Ra becomes Peh Ra or Peff Lahr, obscuring the alias's resemblance to Pepper."
+     },
+     {
+      "id": "ep38p05.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The school Chaosah is called Chaos throughout."
+     },
+     {
+      "id": "ep38p08.14",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker backtracks on behalf of the whole joking group, not just himself."
+     },
+     {
+      "id": "ep39p03.2",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The storyteller threw the axe himself."
+     },
+     {
+      "id": "ep39p03.13",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The noise distracted several creatures, not a single monster."
+     },
+     {
+      "id": "ep39p03.14",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker got an opening to attack, not the group collectively."
+     },
+     {
+      "id": "ep39p04.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Chaosah becomes Chaos or Kaosara."
+     },
+     {
+      "id": "ep39p04.11",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The proposed joint demonstration for her becomes a solo undertaking."
+     },
+     {
+      "id": "ep39p04.12",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "One woman ignored the advice, not the noisy patrons."
+     },
+     {
+      "id": "ep39p07.3",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Wishing legends were false reverses regretting that they aren't true."
+     },
+     {
+      "id": "ep39p07.10",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Cayenne addresses Pepper directly, not a third party."
+     },
+     {
+      "id": "ep39p07.10",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Rea becomes mana or realia throughout the reprimand."
+     },
+     {
+      "id": "ep39p07.11",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker is talking to the person who requested the stop."
+     },
+     {
+      "id": "ep39p07.13",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The rebuke switches to she despite addressing Pepper."
+     },
+     {
+      "id": "ep39p09.1",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": true,
+      "note": "The retort asks how beer is made, not whether this beer was made poorly."
+     },
+     {
+      "id": "ep39p10.6",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "They fought multiple banshees, not one."
+     },
+     {
+      "id": "ep39p11.5",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": true,
+      "note": "The adventurers told Pepper directly; no rumor got out."
+     },
+     {
+      "id": "ep39p11.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Master Cayenne becomes Kayan or Kaien."
+     },
+     {
+      "id": "ep39p11.6",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Pepper thanks her teacher rather than simply agreeing."
+     }
+    ],
+    "chapters": {
+     "ep06_The-Potion-Contest": {
+      "prefer": "Y",
+      "why": "Y keeps the single fake potion and Carrot's rescue straight despite reversing the applause request."
+     },
+     "ep11_The-Witches-of-Chaosah": {
+      "prefer": "X",
+      "why": "X better connects the order to threaten the king with Pepper recognizing their shared youth."
+     },
+     "ep21_The-Magic-Contest": {
+      "prefer": "X",
+      "why": "X more consistently presents the contestants as members of distinct named magic schools."
+     },
+     "ep28_The-Festivities": {
+      "prefer": "X",
+      "why": "Despite the meeting question, X keeps the godmothers central to the friends' praise."
+     },
+     "ep31_The-Fight": {
+      "prefer": "Y",
+      "why": "Y's certification decision reads more clearly, though both confuse who promised the final test."
+     },
+     "ep33_Spell-of-War": {
+      "prefer": "X",
+      "why": "X makes the soldier's question and the witch's teasing answer a natural direct exchange."
+     },
+     "ep34_The-Knighting-of-Shichimi": {
+      "prefer": "X",
+      "why": "X avoids the male title for Wasabi and keeps her plans personal."
+     },
+     "ep35_The-Reflection": {
+      "prefer": "X",
+      "why": "X keeps the pursuers distinct from Carrot and the escape a shared goal."
+     },
+     "ep36_The-Surprise-Attack": {
+      "prefer": "Y",
+      "why": "Y makes Pepper's realization about nearly hurting Shichimi's girlfriend intelligible."
+     },
+     "ep38_The-Healer": {
+      "prefer": "tie",
+      "why": "Both sustain the healer deception and its payoff, with different minor perspective slips."
+     },
+     "ep39_The-Tavern": {
+      "prefer": "Y",
+      "why": "Y preserves the axe storyteller's perspective and the adventurers' disappointment about legends."
+     }
+    }
+   }
+  },
+  "8": {
+   "key": {
+    "old": "norule_1",
+    "new": "rule_1",
+    "ep06_The-Potion-Contest": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep11_The-Witches-of-Chaosah": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep21_The-Magic-Contest": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep28_The-Festivities": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep31_The-Fight": {
+     "X": "old",
+     "Y": "new"
+    },
+    "ep33_Spell-of-War": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep34_The-Knighting-of-Shichimi": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep35_The-Reflection": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep36_The-Surprise-Attack": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep38_The-Healer": {
+     "X": "new",
+     "Y": "old"
+    },
+    "ep39_The-Tavern": {
+     "X": "old",
+     "Y": "new"
+    }
+   },
+   "verdict": {
+    "errors": [
+     {
+      "id": "ep06p01.9",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The split quack becomes a human interjection."
+     },
+     {
+      "id": "ep06p02.3",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Carrot brought just one potion, not several."
+     },
+     {
+      "id": "ep06p02.4",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Pepper checks which potion Carrot brought, not how her brewing turned out."
+     },
+     {
+      "id": "ep06p04.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Squirrel's End becomes Squirreland or Risu."
+     },
+     {
+      "id": "ep06p05.3",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Saffron asks the crowd to wait, not applaud."
+     },
+     {
+      "id": "ep06p06.8",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "She demands the potion, not that Shichimi perform."
+     },
+     {
+      "id": "ep11p00.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The school is Chaosah, not Chaosor or Chaos."
+     },
+     {
+      "id": "ep11p01.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Chaosah is misnamed in the reprimand."
+     },
+     {
+      "id": "ep11p01.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Kaien obscures Cayenne's spice name; the school is Chaosah."
+     },
+     {
+      "id": "ep11p02.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The godmothers are training a witch of Chaosah."
+     },
+     {
+      "id": "ep11p02.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Squirrel's End becomes the backwaters of Ris or Rist."
+     },
+     {
+      "id": "ep11p03.1",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The kingdom is Acren, not Akren."
+     },
+     {
+      "id": "ep11p03.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Neither version names Chaosah correctly."
+     },
+     {
+      "id": "ep11p03.3",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The lesson concerns influencing powerful people, not controlling power itself."
+     },
+     {
+      "id": "ep21p01.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "X changes AirMoon to Emoon; Y changes Azarday to Otherday."
+     },
+     {
+      "id": "ep21p02.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The land of Ah becomes Ar or A."
+     },
+     {
+      "id": "ep21p02.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Keiosa replaces Chaosah."
+     },
+     {
+      "id": "ep21p02.6",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Currency circulation replaces territorial occupation in the headline."
+     },
+     {
+      "id": "ep21p02.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The headline misnames Ah as Ar or A."
+     },
+     {
+      "id": "ep21p03.6",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Hereva becomes Heleva."
+     },
+     {
+      "id": "ep21p04.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Zombiah is rendered as Zombia."
+     },
+     {
+      "id": "ep21p04.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Hippiah is rendered as Hippia."
+     },
+     {
+      "id": "ep21p04.7",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The school is Aquah, not Aqua."
+     },
+     {
+      "id": "ep21p04.7",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The arena hosts a unique appearance; it isn't the visiting witch's home."
+     },
+     {
+      "id": "ep21p05.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Shichimi's school is Ah, not Ar or A."
+     },
+     {
+      "id": "ep21p05.5",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Shichimi is introduced as Sichimi."
+     },
+     {
+      "id": "ep21p06.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The school Magmah becomes Magma."
+     },
+     {
+      "id": "ep21p07.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Pepper's magic is Chaosah, not Keiosa."
+     },
+     {
+      "id": "ep21p07.12",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Queen Aiel is named Iel."
+     },
+     {
+      "id": "ep21p07.14",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Lord Azeirf becomes Azif or Azaiif."
+     },
+     {
+      "id": "ep28p01.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Hereva becomes Hellewa or Heleva."
+     },
+     {
+      "id": "ep28p01.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The cathedral belongs to Zombiah, not Zonbra."
+     },
+     {
+      "id": "ep28p03.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The guests come from Hereva, not Hellewa or Heleva."
+     },
+     {
+      "id": "ep28p04.8",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper feels down, not Carrot."
+     },
+     {
+      "id": "ep28p04.10",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The publication is the Hereva Style Gazette."
+     },
+     {
+      "id": "ep28p07.8",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Scratching becomes eating."
+     },
+     {
+      "id": "ep28p08.1",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker met Pepper's godmothers, not Pepper herself."
+     },
+     {
+      "id": "ep28p08.6",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The godmothers danced freely, not Pepper."
+     },
+     {
+      "id": "ep28p08.7",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The friends still describe the godmothers, not Pepper eating at the buffet."
+     },
+     {
+      "id": "ep31p01.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Neither gives the names Tenebrume and Chaosah correctly."
+     },
+     {
+      "id": "ep31p03.3",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Jepes loses the JPEG reference in the image-quality spell."
+     },
+     {
+      "id": "ep31p07.3",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker addresses the person who promised the last test, not an absent man."
+     },
+     {
+      "id": "ep31p07.7",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Cayenne concedes Pepper can graduate to the other judges, not directly to Pepper."
+     },
+     {
+      "id": "ep31p07.8",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The judges are discussing Pepper's grade, not addressing her."
+     },
+     {
+      "id": "ep31p07.8",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The incomplete grade 'barely' omits that she passed."
+     },
+     {
+      "id": "ep31p07.10",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The certificate misnames Chaosah as Chaosor."
+     },
+     {
+      "id": "ep31p07.10",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": true,
+      "note": "The school called Chaos on page one becomes Chaoser on the certificate."
+     },
+     {
+      "id": "ep33p03.15",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper tells the soldiers they must fight, not that she will fight alongside them."
+     },
+     {
+      "id": "ep34p01.2",
+      "wrong": "Y",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Shichimi becomes a Knight of Ah, not A."
+     },
+     {
+      "id": "ep34p01.5",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper risks missing the speech, not the friends already there."
+     },
+     {
+      "id": "ep34p04.1",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": true,
+      "note": "'Yes, I do' doesn't answer whether Pepper really is Shichimi's friend."
+     },
+     {
+      "id": "ep34p04.1",
+      "wrong": "X",
+      "category": "tone",
+      "needs_earlier_pages": false,
+      "note": "Shichimi addresses her superior by bare name despite the explicit honorific."
+     },
+     {
+      "id": "ep34p04.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Caos and Chaos replace the school name Chaosah."
+     },
+     {
+      "id": "ep34p04.6",
+      "wrong": "X",
+      "category": "tone",
+      "needs_earlier_pages": false,
+      "note": "Shichimi's deferential appeal to Master Wasabi again sounds overly familiar."
+     },
+     {
+      "id": "ep34p08.8",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Pepper's magical resource Rea becomes her rear."
+     },
+     {
+      "id": "ep34p08.8",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Reverses the condition: full power would have made the punishment worse."
+     },
+     {
+      "id": "ep34p09.5",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper rebukes Wasabi directly rather than talking about her."
+     },
+     {
+      "id": "ep34p09.13",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Carrot and Pepper must fly together, not Pepper alone."
+     },
+     {
+      "id": "ep35p01.2",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Conflates depleted Rea with the weakening aura described separately."
+     },
+     {
+      "id": "ep35p01.4",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The aura protects both travelers, not just Carrot."
+     },
+     {
+      "id": "ep35p02.6",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Pepper hopes to shake her pursuers, not merely keep flying well."
+     },
+     {
+      "id": "ep35p02.7",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper resolves to deal with them herself rather than assigning both travelers the task."
+     },
+     {
+      "id": "ep35p10.2",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Wasabi is a woman, not 'him'."
+     },
+     {
+      "id": "ep35p11.6",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "Wasabi, whom Pepper attacked, is 'she', not 'he'."
+     },
+     {
+      "id": "ep35p11.9",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Permission depends on staying nearby, not on a future journey far away."
+     },
+     {
+      "id": "ep36p04.7",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The captors are wary of Pepper; no individual man is identified."
+     },
+     {
+      "id": "ep36p04.11",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Lord wrongly presents Wasabi as male."
+     },
+     {
+      "id": "ep36p04.11",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Joining Wasabi's inner circle becomes visiting a physical sanctum."
+     },
+     {
+      "id": "ep36p04.12",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The plans are hers, not a male lord's."
+     },
+     {
+      "id": "ep36p05.5",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Wasabi is female, not Lord Wasabi."
+     },
+     {
+      "id": "ep36p05.6",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Wasabi leads the invasion; 'he' is wrong."
+     },
+     {
+      "id": "ep36p05.20",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "The call for guards to come becomes an odd description or an invented spy accusation."
+     },
+     {
+      "id": "ep36p06.2",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The masculine title misgenders Wasabi."
+     },
+     {
+      "id": "ep36p06.4",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Wasabi is female; X also narrows her fear to one witch."
+     },
+     {
+      "id": "ep36p06.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Chaosah becomes Chaosor."
+     },
+     {
+      "id": "ep36p06.8",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "It is Wasabi who fears chain reactions; she isn't male."
+     },
+     {
+      "id": "ep36p06.8",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The chain reaction belongs to Chaosah, not Chaosor."
+     },
+     {
+      "id": "ep36p06.10",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "These are Wasabi's plans, not 'his'."
+     },
+     {
+      "id": "ep36p08.1",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Hereva is called Heleva."
+     },
+     {
+      "id": "ep36p10.2",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Torreya thanks multiple spirits, not one."
+     },
+     {
+      "id": "ep36p10.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Torreya becomes Tria."
+     },
+     {
+      "id": "ep36p10.11",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The passive wording loses Pepper's realization that she herself nearly harmed Torreya."
+     },
+     {
+      "id": "ep36p10.13",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "The attack freed both imprisoned witches, not Pepper alone."
+     },
+     {
+      "id": "ep36p11.5",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Pepper realizes these were consequences of her own choices, not someone else's."
+     },
+     {
+      "id": "ep36p11.10",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Torreya defers the conversation; she isn't volunteering to explain Pepper's discovery."
+     },
+     {
+      "id": "ep36p11.15",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "The army belongs to Wasabi, previously identified as female, not a lord."
+     },
+     {
+      "id": "ep36p12.5",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The magical resource Rea is called ria."
+     },
+     {
+      "id": "ep36p12.6",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The dragon is being asked to lend its own power, not the listener's."
+     },
+     {
+      "id": "ep36p12.10",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Arra becomes Ara or Aala."
+     },
+     {
+      "id": "ep36p12.10",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker invokes their shared school and family, not just personal friends and family."
+     },
+     {
+      "id": "ep36p12.14",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The second appeal also misnames Arra."
+     },
+     {
+      "id": "ep36p15.2",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Many new couples form, not just one."
+     },
+     {
+      "id": "ep38p01.4",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Brasic becomes Brassick or Brashik."
+     },
+     {
+      "id": "ep38p01.5",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The repeated call also misnames Brasic."
+     },
+     {
+      "id": "ep38p01.6",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker addresses the wounded adventurer directly, not in the third person."
+     },
+     {
+      "id": "ep38p02.3",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Multiple wounds disappear, not just one."
+     },
+     {
+      "id": "ep38p02.9",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The praise is addressed directly to the Healer, not about her."
+     },
+     {
+      "id": "ep38p04.2",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Pepper's alias Peph'Ra becomes Peff Ra or Peff Rha."
+     },
+     {
+      "id": "ep38p05.3",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Chaosah becomes Keiosa or Keiosar."
+     },
+     {
+      "id": "ep38p06.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Pepper is criticizing Chaosah magic, not Keiosa or Keiosar."
+     },
+     {
+      "id": "ep38p08.14",
+      "wrong": "X",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The apology covers the whole group joking, not just the speaker."
+     },
+     {
+      "id": "ep39p03.5",
+      "wrong": "X",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The tavern customer calls for the bartender, not a master."
+     },
+     {
+      "id": "ep39p03.13",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The noise distracts multiple creatures, not one monster."
+     },
+     {
+      "id": "ep39p03.13",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Invents a person the axe bounced off after it merely brushed past."
+     },
+     {
+      "id": "ep39p03.14",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The speaker describes his own opening to attack, not a collective attack."
+     },
+     {
+      "id": "ep39p04.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "The school is Chaosah, not Keiosa or Chaos."
+     },
+     {
+      "id": "ep39p04.12",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "One woman ignored the advice; 'they' suggests the noisy adventurers."
+     },
+     {
+      "id": "ep39p07.3",
+      "wrong": "both",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Reverses the wish: he regrets legends aren't true."
+     },
+     {
+      "id": "ep39p07.10",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "Cayenne addresses Pepper directly, not a third party about her."
+     },
+     {
+      "id": "ep39p07.10",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Generic mana replaces the named resource Rea."
+     },
+     {
+      "id": "ep39p07.11",
+      "wrong": "Y",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The person who asked to rest is the listener, not 'she'."
+     },
+     {
+      "id": "ep39p07.12",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Rea is again replaced with mana."
+     },
+     {
+      "id": "ep39p07.15",
+      "wrong": "X",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Cayenne calls this even worse than the show, not equally bad."
+     },
+     {
+      "id": "ep39p09.1",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "A fellow customer retorts about brewing; neither speaker is the brewer or server."
+     },
+     {
+      "id": "ep39p09.2",
+      "wrong": "Y",
+      "category": "meaning",
+      "needs_earlier_pages": false,
+      "note": "Not knowing how beer is made becomes dismissing the other person's opinion."
+     },
+     {
+      "id": "ep39p10.6",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": false,
+      "note": "The adventurers fought multiple banshees, not one."
+     },
+     {
+      "id": "ep39p11.5",
+      "wrong": "both",
+      "category": "who",
+      "needs_earlier_pages": true,
+      "note": "The story was about several banshees, not one."
+     },
+     {
+      "id": "ep39p11.6",
+      "wrong": "both",
+      "category": "term",
+      "needs_earlier_pages": false,
+      "note": "Master Cayenne becomes Master Kaien."
+     }
+    ],
+    "chapters": {
+     "ep06_The-Potion-Contest": {
+      "prefer": "Y",
+      "why": "Y keeps the single mystery potion straight and gets Saffron's interruption right."
+     },
+     "ep11_The-Witches-of-Chaosah": {
+      "prefer": "Y",
+      "why": "Y names Acren correctly and makes the king's intended transformation clearer."
+     },
+     "ep21_The-Magic-Contest": {
+      "prefer": "X",
+      "why": "X handles Spirulina's guest appearance more coherently and gets Hereva and Shichimi right."
+     },
+     "ep28_The-Festivities": {
+      "prefer": "X",
+      "why": "X keeps Pepper's sadness connected to her subsequent comparison with her friends."
+     },
+     "ep31_The-Fight": {
+      "prefer": "X",
+      "why": "X keeps the school name consistent and makes the barely passing grade intelligible."
+     },
+     "ep33_Spell-of-War": {
+      "prefer": "Y",
+      "why": "Y distinguishes Pepper's role as spellcaster from the soldiers' task of fighting."
+     },
+     "ep34_The-Knighting-of-Shichimi": {
+      "prefer": "Y",
+      "why": "Y preserves Shichimi's deference and Pepper's warning about what full Rea would allow."
+     },
+     "ep35_The-Reflection": {
+      "prefer": "X",
+      "why": "X keeps Wasabi's gender straight and correctly limits how far Pepper may wander."
+     },
+     "ep36_The-Surprise-Attack": {
+      "prefer": "X",
+      "why": "X preserves Pepper's personal responsibility for the chain reaction and the danger to Torreya."
+     },
+     "ep38_The-Healer": {
+      "prefer": "X",
+      "why": "X better preserves the direct exchanges with Brasic and the Healer."
+     },
+     "ep39_The-Tavern": {
+      "prefer": "tie",
+      "why": "Both reverse the joke about legends and shift awkwardly between addressing Pepper and discussing her."
      }
     }
    }
