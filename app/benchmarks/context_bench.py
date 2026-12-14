@@ -10,7 +10,9 @@ to out/context_bench/ (git-ignored).
   .venv/bin/python -I benchmarks/context_bench.py run TRANSLATE_PY NAME
       translates every episode with that translate.py (another revision: git show REV:app/translate.py > FILE)
       -> runs/NAME.json; a translate.py without earlier() gets the previous page's English, 12 lines, as before;
-      ABOUT=TEXT gives every page that series line (the pipeline's --about)
+      ABOUT=TEXT gives every page that series line (the pipeline's --about); SERIES=1 runs the episodes one after
+      another, in order, each starting with the names the ones before it used (what a series' memory would do);
+      SERIES=glossary hands those names on as the glossary instead (sent whole, as a names glossary is)
   .venv/bin/python -I benchmarks/context_bench.py pair OLD NEW N
       judge/pairN.md: the two runs as X and Y, in a random order per episode; the key goes to keys/pairN.json
   .venv/bin/python -I benchmarks/context_bench.py unblind N...
@@ -143,14 +145,17 @@ def run(module, name):
     tr.BACKEND["name"] = "deepseek"
     chapters = json.loads((OUT / "chapters_ja.json").read_text())
     about = os.environ.get("ABOUT", "")
+    series = {} if os.environ.get("SERIES") else None  # the names of the episodes before, with SERIES=1
 
     def chapter(ep):  # as pipeline.py's translation lane
-        done, previous, names, pages = [], [], {}, []
+        as_glossary = os.environ.get("SERIES") == "glossary"
+        glossary = dict(series or {}) if as_glossary else {}
+        done, previous, names, pages = [], [], {} if as_glossary else dict(series or {}), []
         for p in chapters[ep]:
             blocks = [{"src": b["src"]} for b in p["blocks"]]
             todo = {str(i + 1): i for i in range(len(blocks))}
             t = time.time()
-            eng, found = tr.ds_translate(p["stem"], blocks, todo, {}, about,
+            eng, found = tr.ds_translate(p["stem"], blocks, todo, glossary, about,
                                          tr.earlier(done) if hasattr(tr, "earlier") else previous, names)
             dt = time.time() - t
             for k, i in todo.items():
@@ -161,9 +166,12 @@ def run(module, name):
             tr.remember(names, entry)
             pages.append({"stem": p["stem"], "seconds": round(dt, 2), "names": found,
                           "blocks": [{**b, "en": blocks[i]["text"]} for i, b in enumerate(p["blocks"])]})
+        if series is not None:
+            for k, v in names.items():
+                series.setdefault(k, v)
         return ep, {"pages": pages, "names": names}
     t0 = time.time()
-    with ThreadPoolExecutor(4) as ex:  # four episodes at a time
+    with ThreadPoolExecutor(1 if series is not None else 4) as ex:  # four episodes at a time, or in order
         res = dict(ex.map(chapter, chapters))
     (OUT / "runs").mkdir(parents=True, exist_ok=True)
     (OUT / "runs" / f"{name}.json").write_text(json.dumps(

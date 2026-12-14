@@ -265,6 +265,8 @@ class Chapter:
             run["skipped"] = s
         elif re.match(r"page \d+: kept untranslated", s):
             run["kept_lines"].append(s)
+        elif m := re.match(r"(\d+) new names? added to the names glossary", s):
+            run["names_added"] = int(m.group(1))
         elif s.startswith("s-translator:") or s.startswith("usage:") or "error:" in s:
             run.setdefault("error", s.removeprefix("s-translator:").strip().rstrip(":"))
         elif "error" in run and line.startswith("  ") and "error_lines" in run:  # the list under "nothing was started"
@@ -287,9 +289,12 @@ class Chapter:
             pages, mins, kept = (m.group(1), m.group(2), int(m.group(3) or 0)) if m else ("?", "?", 0)
             which = [re.sub(r"^page (\d+): kept untranslated \((.*)\)$", r"page \1 (\2)", ln)
                      for ln in run["kept_lines"]]
+            n = run.get("names_added", 0)
             self.note = f"{pages} page{'' if pages == '1' else 's'} in {mins} min, finished at " \
                         f"{time.strftime('%H:%M')}" + (
-                f"; {kept} page{'s' if kept > 1 else ''} kept untranslated: " + ", ".join(which) if kept else "")
+                f"; {kept} page{'s' if kept > 1 else ''} kept untranslated: " + ", ".join(which) if kept else "") + (
+                f"; {n} new name{'s' if n > 1 else ''} added to the names glossary (check {'them' if n > 1 else 'it'}"
+                " there)" if n else "")
             self.state, self.force, self.frac, self.kept = DONE, False, 1.0, kept
         elif not crashed and code == 0 and run.get("skipped") and self.out.exists():
             self.state, self.note = EXISTS, ""

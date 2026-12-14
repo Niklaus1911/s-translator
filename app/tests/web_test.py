@@ -275,6 +275,19 @@ def main(argv):
     assert json.loads((home / "glossaries" / "My series.json").read_text()) == {"小辣椒": "Pepper"}
     assert "Names glossary" in got["state"]["chapters"][0]["chips"]
     assert f"--names={lib.own_names / 'My series.json'}" in lib.chapters[0].command(jobs)
+    # a chapter added a name while the editor was open (translate.learn): saving what it showed is refused
+    opened = b.get("/api/glossary/own/My%20series")
+    (home / "glossaries" / "My series.json").write_text(json.dumps({"小辣椒": "Pepper", "萝卜头": "Carrot"}, ensure_ascii=False))
+    code, data, _ = b.ask("POST", "/api/glossary", {"name": "My series", "names": {"小辣椒": "Pepper!"}, "use": True,
+                                                    "version": opened["version"]})
+    assert code == 409 and "changed since you opened it" in data["error"], data
+    assert "萝卜头" in json.loads((home / "glossaries" / "My series.json").read_text())
+    again = b.get("/api/glossary/own/My%20series")
+    assert list(again["names"]) == ["小辣椒", "萝卜头"]  # (in the file's order: names a chapter added come last)
+    got = b.post("/api/glossary", {"name": "My series", "names": {**again["names"], "小辣椒": "Pepper!"}, "use": True,
+                                   "version": again["version"]})
+    assert json.loads((home / "glossaries" / "My series.json").read_text()) == {"小辣椒": "Pepper!", "萝卜头": "Carrot"}
+    got = b.post("/api/glossary", {"name": "My series", "names": {"小辣椒": "Pepper"}, "use": True})  # (as before)
     lib.chapters[0].log.append("(as if it had run with this glossary)")
     code, data, _ = b.ask("DELETE", "/api/glossary/own/My%20series")
     assert code == 409 and "Used by ch1.cbz, which has run with it" in data["error"], data

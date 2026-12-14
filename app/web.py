@@ -79,6 +79,14 @@ class Refused(Exception):
         self.code = code
 
 
+def file_version(path):
+    """A short digest of a file's bytes ("" if it can't be read): what a page opened, to tell a change since."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return ""
+
+
 def write_whole(path, text, mode=0o644):
     """Written whole or not at all."""
     tmp = path.with_name(path.name + ".tmp")
@@ -434,13 +442,19 @@ class Library:
             names = None
         if not isinstance(names, dict):
             raise Refused("That glossary can't be read")
-        return {"id": gid, "name": f.stem, "own": f.parent == self.own_names,
+        return {"id": gid, "name": f.stem, "own": f.parent == self.own_names, "version": file_version(f),
                 "names": {str(k): str(v) for k, v in names.items()}}
 
-    def save_glossary(self, name, names):
+    def save_glossary(self, name, names, version=None):
+        """version: the file's as it was opened, when it is saved under the same name. A chapter may have added
+        names to it since (translate.learn): those would be lost, so it is refused."""
         name = safe_name(str(name).removesuffix(".json"), "").strip()
         if not name or "/" in name:
             raise Refused("Give the glossary a name")
+        f = self.own_names / f"{name}.json"
+        if version and f.is_file() and file_version(f) != version:
+            raise Refused("This glossary changed since you opened it (a chapter added the names it found). Open it "
+                          "again to see them, then make your change")
         if not isinstance(names, dict) or len(names) > MAX_NAMES or not all(
                 isinstance(k, str) and isinstance(v, str) and plain(k) and plain(v) and len(k) + len(v) < 400
                 for k, v in names.items()):
@@ -1309,7 +1323,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def glossary_save(self):
         data = self.body_json()
         with self.lib.lock:
-            gid = self.lib.save_glossary(data.get("name", ""), data.get("names"))
+            gid = self.lib.save_glossary(data.get("name", ""), data.get("names"), data.get("version"))
             if data.get("use"):
                 self.lib.set_options({"names": gid})
         self.said(id=gid)

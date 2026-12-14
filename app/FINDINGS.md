@@ -2720,6 +2720,139 @@ show the gain the SVG bench measured, or its absence.
   Wasabi's title or pronoun for the later side, against 2 and 3. Made side by side, the same comparison gave 10
   against 9. **Compare only runs made side by side, alternated.**
 
+## Names from chapter to chapter (2026-12-14)
+
+**The question:** within a chapter a name keeps its spelling, but each chapter starts afresh. 11 Pepper&Carrot
+episodes translated as separate chapters, 3 runs: 9 of 30 names that recur in 2 or more episodes got 2 or more
+spellings (Komona/Comona, Cayen/Kaien, Heleva/Helleva, Qualicity/Qualisity, Chaoser/Chaosor/Kaiosa).
+
+**Measured first** (`context_bench.py run` with `SERIES=1`: the episodes in order, each starting with the names the
+ones before it used): 0 of 25. With the names handed on as the glossary instead (`SERIES=glossary`, sent whole on
+every page as a glossary is): 0 of 25, and with 31–36 names learned by the end, about 250 prompt tokens more per
+page (1721 → 1967).
+
+**The owner's choice:** of a new "Series" setting, chapters in one list, or nothing, the names go into the names
+glossary chosen for the chapter.
+
+**Change:**
+- `translate.learn`: after a chapter is translated, the names it used (the chapter's list, as "Names within a
+  chapter" keeps it) that its glossary doesn't hold yet are added to the file. `pipeline.py` does it when the
+  translation lane ends; `translate.py --glossary` on its own does the same.
+- **What the glossary holds is never changed.** The owner's spelling wins, and a wrong one is fixed in the file:
+  the first spelling otherwise sticks for the series (here "Kaien", where the official English is Cayenne).
+- **Not learned:** a name with an honorific (様, さま, さん, ちゃん, くん, 先生, 先輩, 님, 씨; not 君, 殿 or 氏,
+  which end ordinary names too). Of 71 source names listed over all the runs, 4 have one, and each is better left
+  out:
+  - ワサビ様 was "Wasabi", "Wasabi-sama", "Master Wasabi" or "Lord Wasabi" from run to run; learned, one pick would
+    hold for the series;
+  - 王様 is "the king", not a name;
+  - 教母様, 精霊様.
+- **Left alone:** the glossaries that ship with the app (`app/glossaries`), and a file that isn't a glossary (a JSON
+  object of strings): a settings file chosen by mistake was only read before, and stays so. The web app can only
+  point a chapter at a glossary in its own folder or at a shipped one.
+- **A file that can't be written:** one line ("the new names were not added to the names glossary
+  (PermissionError)"); the chapter goes on, and the file is as it was.
+- **Resume:** `job.json` keeps the glossary's checksum, and a changed glossary meant "translate again". The job now
+  also records the glossary it was translated with (`names_glossary`, with the names it added).
+  - It records digests of the names, not the names: with `--private`, `job.json` holds no page text.
+  - On resume, a glossary that only gained names since counts as unchanged: the job's own additions, another
+    chapter's learned into the same file while this one was stopped, or a hand's.
+  - Not when an added name is in a page already translated: that page spelled it its own way, and the rest would
+    follow the glossary, so it translates again.
+  - A name changed or removed still means translating again. A job from before records none, and any change
+    translates it again, as before.
+- **`--private`:** the console gets the count only.
+
+**Checked in the pipeline**, with DeepSeek, on the code before the digests and the count below (no GPU job: a copy
+of the edit fixture outside `app/out`, `--private`, a glossary with one name). Killed after page 2
+(`PIPELINE_KILL_AT=translate:p002:after`, exit 137), then resumed:
+- the resume translated the rest and added the 1 new name;
+- the console said "1 new name added to the names glossary";
+- `job.json` recorded the glossary with it;
+- a second `--resume` found 4/4 translated and translated nothing again;
+- no GPU server started.
+
+**Harm check** (judged blind, in one session, alternated: the names handed on as the glossary against none, pair 9;
+the bench hands on every name, honorifics included, where `learn` leaves those out). The judge scores each chapter
+on its own, so it can't see what this is for (the same spelling between chapters); it can only show harm.
+- **Errors:** 84 against 74, of them "term" 34 against 22. The carried names were preferred in 4 episodes, the
+  other side in 5, with 2 ties.
+- **Why, by reading the one-sided term flags:** an early wrong guess, learned, is repeated by every later chapter.
+  - ヘレヴァ learned as "Helva" (official: Hereva): 5 flags;
+  - リア as "rei" (official: Rea): 4;
+  - クアリシティ as "Quality" (official: Qualicity): 2.
+
+  Without the carry some chapters got these right by chance, or wrong another way ("Ria").
+
+**Is that the rule, or that run's luck?** Replayed without the API on the 16 runs translated without the carry: each
+chapter's own spelling of each name, the episodes in order, and the official English for 20 recurring names.
+- Each name used as that chapter spelled it: 64.2% of the uses right, 45 of 156 recurring names spelled 2 or more
+  ways between chapters.
+- The first spelling kept (what `learn` does): 65.4% right, 0 of 156.
+- A spelling kept only once two chapters agree on it: 64.4% right, 38 of 156.
+
+The same count on the runs made with the carry, against the runs without it from the same session: 62.0% of the uses
+right (the product's setting, the glossary: 62.8%) against 63.0%, and 0 of 79 recurring names spelled 2 or more ways
+against 18 of 63. On average keeping the first spelling costs nothing in rightness, and it makes every chapter
+agree. Pair 9 was likely one run's unlucky early guesses: its carried run got 60.5% right, below the carried runs'
+62.8%, and its partner 64.1%, above the 63.0% of the runs without. (The 20 official spellings were each checked
+against the English of the balloons whose source holds the name. Scripts and data, git-ignored:
+`app/out/names_bench/replay.py`, `vote.py` with its results, `stub_pipeline.py`.)
+
+**Two kinds of names:**
+- **Ones the model knows** (Pepper, Shichimi, Saffron, Komona, Cumin, Qualicity): most chapters spell them right,
+  and an unlucky first chapter can lock a rarer wrong spelling (Comona in 6 of 30, Quaricity in 4 of 16).
+- **Ones it doesn't** (カイエン Cayenne, ヘレヴァ Hereva, ケイオサー Chaosah, リア Rea, ゾンビア Zombiah, タイム
+  Thyme): most chapters get them wrong anyway ("Kaien", "Heleva", "Chaos"). Only a hand fixes these.
+
+**Tried and dropped: a vote for new names.**
+- When a chapter brings new names, ask three times, in a short request of their own, how an official English
+  edition spells each, and keep the majority with the chapter's own spelling.
+- Shown the chapter's English, it repeats that (all three votes, for 27 of 33 names in one run). Shown only the
+  source lines, over 10 runs (every name got its 3 votes): 98 of 170 first-learned names with a checked spelling
+  right, against 94 for the chapter's own spelling.
+- It fixed 9 (Comona to Komona 4 times, Qualicity twice, Cayenne, Chaosah, Hereva) and broke 5 that the first guess
+  had right (Qualicity twice, Hereva, Rea, Thyme): noise, for three more requests a chapter.
+
+**So, to make a wrong name easy to catch:**
+- **The command line:** outside `--private`, `pipeline.py` says which names it added ("2 new names added to the
+  names glossary: コモナ = Komona, カイエン = Kaien").
+- **The apps:** `timing.json` counts the run's (`names_added`, a count: no page text), `cli.py` says "2 new names
+  added to the names glossary" under the chapter's "done", and the desktop and web apps add it to the chapter's
+  note, "(check them there)". They are added at the end of the file, so the web app's glossary editor shows them
+  last.
+- Fixing one in the file fixes every chapter after.
+- **The web editor won't lose them:** it saved the rows it showed, so names learned while it was open were dropped.
+  Now it sends back the version it opened (a digest of the file), and a save under the same name is refused if the
+  file changed since: "This glossary changed since you opened it (a chapter added the names it found). Open it again
+  to see them, then make your change".
+
+**Checked end to end without DeepSeek** (out of credit by then; `stub_pipeline.py`): the real `pipeline.py` on a copy
+of the edit fixture, `--private`, with a stand-in that names one word per page.
+- The glossary got 3 names, the console said "3 new names added to the names glossary", `timing.json` counted 3,
+  and `job.json`'s `names_glossary` held only digests.
+- `cli.py`'s line and the apps' note are checked by the test.
+- Resumed again, nothing new: no line, and a count of 0.
+
+**`translate.py` on its own, like the lane:** a page whose translation failed in part (a balloon left out) is no
+source of names, and teaches the glossary nothing.
+
+**Not covered:**
+- **The web app's glossary editor** refuses a glossary of more than 2000 names, which learning doesn't stop at.
+- **Size:** a long series' glossary grows, and all of it goes into every request: about 12 prompt tokens a
+  name (246 more per page for 21 names on average). 300 names would be about 3,500 more per page.
+- **Removing a learned name doesn't stick:** the next chapter that uses it adds it back. Correcting its English does
+  (the editor's hint and the README say so).
+- **Hy-MT2** returns no names, so offline chapters learn none.
+
+**Tests:**
+- `tests/series_names_test.py`, 24 checks (no GPU, no network, a few seconds). It covers learning (at the end of
+  the file, and nothing from a page that failed in part), files left alone, two chapters through `translate.py`,
+  resuming with a glossary the same, grown, grown by a name the pages hold, changed or shorn, and the count
+  reaching the apps' note. The chapter-to-chapter checks fail with `learn`
+  turned off, the "grown" one without the resume rule, and the "held" one without its condition.
+- `tests/web_test.py`: a save refused after the file changed under the editor, then accepted once opened again.
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:
