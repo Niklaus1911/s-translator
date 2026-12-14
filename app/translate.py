@@ -476,6 +476,13 @@ def translate_page(stem, glossary, about, previous, names=None):
                 blocks[i]["text"] = out[k]
         print(f"{stem:<20} {len(todo):>2} blocks translated ({mode}) in {time.time() - t:.1f}s", flush=True)
     fix_cjk(stem, blocks, glossary, about, previous, names)
+    for b in blocks:  # English that came out empty (source characters stripped by fix_cjk, a blank reply from
+        if "text" in b and not b["text"].strip():  # Hy-MT2) would be lettered as nothing over erased text: a failure
+            del b["text"]
+            b["skip"] = "translation failed: no English was left"
+            print(f"{stem}: no English left for {b['files']}", flush=True)
+    said = " ".join(b["text"] for b in blocks if "text" in b)
+    found = {k: v for k, v in found.items() if says(said, v)}  # (a line fix_cjk rewrote may have lost its name)
     name = (os.environ.get("MODEL", "deepseek-flash") + (" thinking" if os.environ.get("DS_THINK") else "")
             if BACKEND["name"] == "deepseek" else "Hy-MT2-7B")
     entry = {"lang": "en", "source": f"machine translation ({name}) of {stem}", "translator": name,

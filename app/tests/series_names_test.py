@@ -164,7 +164,7 @@ def resume_checks():
             Image.new("RGB", (64, 64), "white").save(pages / "001.png")
             g = tmp / "g.json"
 
-            def resume(name, recorded, now, record=True, translated=""):
+            def resume(name, recorded, now, record=True, translated="", alt=""):
                 j = tmp / name
                 (j / "progress").mkdir(parents=True)
                 (j / ".pipeline-job").touch()
@@ -176,7 +176,8 @@ def resume_checks():
                 if record:
                     meta["names_glossary"] = pipeline.name_digests(recorded)
                 (j / "translation.json").write_text(json.dumps(
-                    {"001": {"blocks": [{"src": translated or "ペッパー！", "text": "Pepper!"}]}}, ensure_ascii=False))
+                    {"001": {"blocks": [{"src": translated or "ペッパー！", "text": "Pepper!",
+                                         **({"alt": alt} if alt else {})}]}}, ensure_ascii=False))
                 (j / "job.json").write_text(json.dumps(meta, ensure_ascii=False))
                 g.write_text(json.dumps(now, ensure_ascii=False))
                 forgot.clear()
@@ -198,6 +199,9 @@ def resume_checks():
                               translated="カイエン様、ありがとう")
             expect("a name added that the pages already translated hold: translated again (they spelled it their way)",
                    again)
+            again, _ = resume("added_in_alt", {"コモナ": "Komona"}, {"コモナ": "Komona", "카이엔": "Cayenne"},
+                              translated="카이언 님", alt="카이엔 님")
+            expect("...also when only the second OCR reading holds it (the request sends both readings)", again)
             again, _ = resume("removed", {"コモナ": "Komona", "カイエン": "Cayenne"}, {"コモナ": "Komona"})
             expect("a name removed from it: translated again", again)
             again, _ = resume("old", {"コモナ": "Komona"}, {"コモナ": "Komona", "カイエン": "Cayenne"}, record=False)

@@ -2853,6 +2853,41 @@ source of names, and teaches the glossary nothing.
   turned off, the "grown" one without the resume rule, and the "held" one without its condition.
 - `tests/web_test.py`: a save refused after the file changed under the editor, then accepted once opened again.
 
+## Three fixes from a review of the translation (2026-12-14)
+
+GPT-6.3 Astra (on Codex) went through the translation's code and the bench data for what could still be improved
+(no API call: the DeepSeek account was out of credit). Three of its findings were bugs, each checked in the code and
+fixed:
+
+- **A balloon could still come out empty.**
+  - `fix_cjk` translates again a line whose English keeps Chinese, Japanese or Korean characters, and if they
+    remain it strips them. A line that was nothing but such characters became `""`.
+  - Hy-MT2's block-by-block answer could be blank too.
+  - Either way the balloon was lettered as nothing over its erased text, and the page didn't count as failed.
+  - Now English that came out empty is a failed balloon, and the page fails as a whole and is kept untranslated, as
+    for a balloon DeepSeek left out.
+  - DeepSeek left no such character in any bench run, so the case is rare there; it is Hy-MT2's (offline) more.
+- **Resume read only the first OCR reading.** Whether a name added to the glossary is in a page already translated
+  ("Names from chapter to chapter") was checked against each balloon's `src`. The request also sends `alt`, the
+  second reading, which every one of the 192 OCR'd balloons on the bench has. A name only that reading held
+  didn't make the chapter translate again. It now checks both readings.
+- **A name could outlive its line.** The names a reply lists are checked against its English, but `fix_cjk` may
+  rewrite a line afterwards ("Kaien 魔法" asked again: "Cayenne's magic"). The old name stayed in the page's list,
+  and with the series glossary it would have been learned. Now the page's names are checked again against the
+  final English.
+
+**Tests:**
+- `tests/translate_guards_test.py`, 6 checks: the four for these bugs fail on the code before.
+- `tests/series_names_test.py`: a resume where only the second reading holds the added name.
+
+**Its two improvement candidates** wait for a decision and for credit:
+- **Review new names with the lines they came from:** 48 of the carried names' occurrences in three runs repeated
+  an early wrong spelling, 46 of them from four names: Chaosah 25, Cayenne 9, Hereva 8, Qualicity 4.
+- **Send a learned name only to a page that holds it:** 96% of the learned entries sent had no match on their page,
+  about 240 prompt tokens a page. A DeepSeek A/B has to show it doesn't hurt.
+
+Its script: `app/out/astra_review/audit.py` (git-ignored).
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:
