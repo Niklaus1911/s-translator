@@ -5,11 +5,13 @@ Usage: .venv/bin/python -I erase.py [stem ...]
 Needs out/detect/<stem>.{json,masks.npz,glyphs.png} from detect.py.
 Writes out/erase/<stem>.ours.png and <stem>.regions.json (and .orig.png, .ours_<art>.png, .ours_mask.png to look at).
 """
+import io
 import json
 import os
 import re
 import sys
 import time
+import zlib
 from pathlib import Path
 
 os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")  # skip MIOpen's exhaustive per-shape kernel search on AMD
@@ -1007,6 +1009,28 @@ def skipped_region(box, skipped, read):
     return best > 0 and not any(match(b) > max(0.5, best) for b in read)
 
 
+def cache_png_options(rgb):
+    """Choose lossless compression for the Fast eraser's internal RGB PNG, never the delivered page.
+    Prefer Pillow's default on small pages, long strips, very large frames or limited palettes.
+    On colourful pages compare eight spaced strips: Z_RLE can be much quicker to write, but
+    avoid it when the sample grows by over 2%. This is a heuristic, not a file size guarantee."""
+    h, w = rgb.shape[:2]
+    if min(h, w) < 256 or rgb.nbytes > 192 * 2**20:
+        return {}
+    if Image.fromarray(rgb[::16, ::16] >> 3).getcolors(512) is not None:
+        return {}
+    rows = [h * i // 16 for i in range(1, 16, 2)]
+    sample = Image.fromarray(np.concatenate([rgb[y - 4:y + 4] for y in rows]))
+
+    def size(**options):
+        buf = io.BytesIO()
+        sample.save(buf, format="PNG", **options)
+        return buf.tell()
+
+    rle = {"compress_type": zlib.Z_RLE}
+    return rle if size(**rle) <= size() * 1.02 else {}
+
+
 def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     """Erase one page: out/erase/<stem>.ours.png and .regions.json (what the letterer and translator read);
     extras: also .orig.png, .ours_<art>.png and .ours_mask.png for looking at. Returns a one-line summary."""
@@ -1043,7 +1067,8 @@ def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     to = time.time() - t
     if extras:
         Image.fromarray(rgb).save(OUT / f"{stem}.orig.png")
-    Image.fromarray(o).save(OUT / f"{stem}.ours.png")
+    options = cache_png_options(o) if art == "lama" and not extras else {}
+    Image.fromarray(o).save(OUT / f"{stem}.ours.png", **options)
     if extras:
         Image.fromarray(o).save(OUT / f"{stem}.ours_{art}.png")  # kept per eraser for side-by-side comparison
         Image.fromarray((om * 255).astype(np.uint8)).save(OUT / f"{stem}.ours_mask.png")

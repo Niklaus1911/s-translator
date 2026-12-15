@@ -49,6 +49,28 @@ def dilate(m, r):
     return cv2.dilate(m.astype(np.uint8), disk(r)) > 0 if r > 0 else m.copy()
 
 
+def fill_holes(mask):
+    """Fill cavities not connected to the outside by a four-neighbour path. A one-pixel frame joins all exterior seeds in one flood."""
+    h, w = mask.shape
+    if max(h, w) > 32765:  # very long strips: avoid large coordinates in OpenCV's flood fill
+        from scipy.ndimage import binary_fill_holes
+        return binary_fill_holes(mask)
+    work = np.zeros((h + 2, w + 2), np.uint8)
+    work[1:-1, 1:-1] = mask
+    cv2.floodFill(work, None, (0, 0), 2, flags=4)
+    return work[1:-1, 1:-1] != 2
+
+
+def near_colour(rgb, colour, tolerance):
+    """8-bit RGB pixels strictly within an integer tolerance of a median in every channel.
+    inRange is inclusive; the median can be a half step. Widen only the colour, not the page."""
+    colour = np.asarray(colour, np.float64)
+    if not rgb.size or not np.isfinite(colour).all():
+        return np.zeros(rgb.shape[:2], bool)
+    span = tolerance - 1
+    return cv2.inRange(rgb, np.floor(colour) - span, np.ceil(colour) + span) > 0
+
+
 def background_pixels(page, region):
     """Same pixels, in row order, as page[region], without walking the whole RGB page per balloon."""
     bb = mask_box(region)
@@ -601,7 +623,7 @@ def fit(R, words, size, cx, cy, hyphenate=False, *, compact=False):
 
 
 # ------------------------------------------------------------------ page
-def load_blocks(stem, script):
+def load_blocks(stem, script, *, masks=None):
     """Text blocks of a page. Boxes are grouped automatically (group.py: one block per utterance); each block
     takes the script text of the crops it contains. With LETTER_GROUPS=hand the script's own grouping is used."""
     boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text())}
@@ -609,7 +631,7 @@ def load_blocks(stem, script):
         groups = [{"files": blk["files"]} for blk in script["blocks"]]
     else:
         from group import group_blocks
-        groups = group_blocks(stem)
+        groups = group_blocks(stem, masks=masks)
     f2b = {}
     for k, blk in enumerate(script["blocks"]):
         for f in blk["files"]:
@@ -715,14 +737,13 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     det = json.loads((DET / f"{stem}.json").read_text())
     orig = np.asarray(Image.open(PAGES / det["page"]).convert("RGB"))
     erased = np.asarray(Image.open(ERASE / f"{stem}.ours.png").convert("RGB"))
-    glyph = np.asarray(Image.open(DET / f"{stem}.glyphs.png")) > 0
-    npz = np.load(DET / f"{stem}.masks.npz")
+    from group import read_masks
+    glyph, bubbles = read_masks(DET, stem, det)
     H, W = glyph.shape
     min_size = min(MIN_SIZE, max(6, int(H / 110)))
-    bubbles = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
     panels = [x["box"] for x in det["koharu"] if x["cls"] == "panel"]
     ogk_bubbles = [x["box"] for x in det["ogkalu"] if x["cls"] == "bubble"]
-    blocks = load_blocks(stem, script)
+    blocks = load_blocks(stem, script, masks=(glyph, bubbles))
     boxes_all = {x["file"]: x["box"] for x in json.loads((CROPS / stem / "boxes.json").read_text())}
 
     # 1) which bubble each block belongs to; measure the source characters and colours
@@ -848,7 +869,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             col = np.median(erased[y0:y1, x0:x1].reshape(-1, 3), 0).astype(np.int16)
             like = np.zeros(comp.shape, bool)
             like[wy0 - C[0]:wy1 - C[0], wx0 - C[2]:wx1 - C[2]] = \
-                np.abs(erased[wy0:wy1, wx0:wx1].astype(np.int16) - col).max(2) < 16
+                near_colour(erased[wy0:wy1, wx0:wx1], col, 16)
             lab = cv2.connectedComponents(like.astype(np.uint8), connectivity=4)[1]
             inner = lab[max(y0, C[0]) - C[0]:min(y1, C[1]) - C[0], max(x0, C[2]) - C[2]:min(x1, C[3]) - C[2]]
             vals, cnt = np.unique(inner[inner > 0], return_counts=True)
@@ -887,7 +908,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         sub = erased[y:u, x:r]
         box = np.s_[y0 - y:y1 - y, x0 - x:x1 - x]
         col = np.median(sub[box].reshape(-1, 3), 0).astype(np.int16)
-        like = np.abs(sub.astype(np.int16) - col).max(2) < 20
+        like = near_colour(sub, col, 20)
         _, lab, stats, _ = cv2.connectedComponentsWithStats(like.astype(np.uint8), connectivity=4)
         k = lab[cy - y, cx - x]
         if not k:
@@ -927,7 +948,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         col = np.median(sub, 0)
         if lum(col) > 200 or (np.abs(sub - col).max(1) < 25).mean() < 0.9:
             return None  # paper, or not one colour (art): the box-based region stays
-        like = (np.abs(erased.astype(np.int16) - col.astype(np.int16)).max(2) < 25)
+        like = near_colour(erased, col.astype(np.int16), 25)
         there = glyph & ~like  # source text that is still on the erased page: never read, or kept (a sound effect)
         if pan:
             p = min(pan, key=lambda p: (p[2] - p[0]) * (p[3] - p[1]))
@@ -939,7 +960,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         cnt, ids = cnt[ids > 0], ids[ids > 0]
         if not len(ids):
             return None
-        band = binary_fill_holes(lab == ids[np.argmax(cnt)])
+        band = fill_holes(lab == ids[np.argmax(cnt)])
         if band.sum() > 0.25 * H * W:
             return None  # the colour is all over the page: where the band ends can't be told from it
         # the band or panel itself is the rectangle of that colour around the text: as wide as the colour runs
@@ -1026,7 +1047,6 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
                 R = R2
         return R
 
-    from scipy.ndimage import binary_fill_holes
     bub_box = {}
     for i, b in enumerate(blocks):
         label = printed_label(i, b) if cards and b["bubble"] is None else None
@@ -1069,14 +1089,14 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
                 if inner.sum() > 50 and gt.any():
                     ew = erased[V[0]:V[1], V[2]:V[3]]
                     col = np.median(ew[inner], 0).astype(np.float32)
-                    like = np.abs(ew.astype(np.float32) - col).max(2) < 30
+                    like = near_colour(ew, col, 30)
                     # grow only through balloon-coloured pixels connected to the detected shape: never across
                     # the outline into a neighbouring balloon
                     cand = (bmw | (dilate(gt, m + 4) & like)).astype(np.uint8)
                     n2, lab2 = cv2.connectedComponents(cand, connectivity=4)
                     keep = np.unique(lab2[bmw])
                     bm = np.zeros((H, W), bool)
-                    bm[V[0]:V[1], V[2]:V[3]] = binary_fill_holes(np.isin(lab2, keep[keep > 0]))
+                    bm[V[0]:V[1], V[2]:V[3]] = fill_holes(np.isin(lab2, keep[keep > 0]))
                     bb = mask_box(bm)
                 # ...and can miss part of the balloon itself (a lobe that runs into the page margin): the traced
                 # interior (flood fill inside the second detector's box) completes it when the two agree

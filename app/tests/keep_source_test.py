@@ -67,9 +67,12 @@ def main():
         script = {"lang": "en", "skipped": [], "blocks": [
             {"files": ["00.png"], "src": "字" * 10, "text": "Hello there, my friend."},
             {"files": ["01.png"], "src": "字" * 10, "text": "", "no_english": True}]}
-        _, size = letter.letter_page("p1", script, measure_only=True)
-        expect("the measuring pass still finds the page's size (from the balloon with English)", size is not None)
-        canvas, layout = letter.letter_page("p1", script)
+        with patch.object(group, "read_masks", wraps=group.read_masks) as masks:
+            _, size = letter.letter_page("p1", script, measure_only=True)
+            expect("the measuring pass still finds the page's size (from the balloon with English)", size is not None)
+            expect("only one mask decode in the measuring pass", masks.call_count == 1)
+            canvas, layout = letter.letter_page("p1", script)
+            expect("one fresh decode in the final pass, not a persistent cache", masks.call_count == 2)
         out = np.asarray(canvas.convert("RGB"))
         kinds = [(e["kind"], e.get("why")) for e in layout]
         print("     layout:", kinds)
@@ -95,7 +98,7 @@ def main():
         # a group that holds both script blocks (the script grouped otherwise, e.g. before a change to group.py):
         # the one without English is a block of its own, and gets its original text back
         real = group.group_blocks
-        group.group_blocks = lambda stem: [{"files": ["00.png", "01.png"]}]
+        group.group_blocks = lambda stem, **kwargs: [{"files": ["00.png", "01.png"]}]
         script["blocks"][0]["text"], script["blocks"][1]["text"] = "Hello there, my friend.", ""
         canvas, layout = letter.letter_page("p1", script)
         group.group_blocks = real
