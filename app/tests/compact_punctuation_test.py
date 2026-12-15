@@ -80,6 +80,26 @@ def main():
         calls, _, result = run(np.asarray(img))
         assert result["method"] == "lama" and result["grow_px"] == 16 and len(calls) == 1, result
 
+    # A thin clipped hook still looks like a valid pair, but its edge can fall outside
+    # a narrow mask. Recover it with the original wide mask rather than leave black pixels.
+    clipped_hook = core.copy()
+    clipped_hook[:y + 3] = False
+    calls, mask, result = run(src, glyph=clipped_hook)
+    assert result["method"] == "lama" and result["grow_px"] == 16 and len(calls) == 1, result
+    assert mask[ink].all()
+
+    # With a tiny offset there may be too little exposed shadow on the dot for
+    # a shape match. Connected ink-coloured spill still must not be left behind.
+    for (dx, dy), colour, opacity in (((2, 2), "#141414", 120), ((2, 1), "#141414", 120),
+                                     ((2, 2), "#1e1e1e", 140)):
+        shade = Image.new("L", (384, 384))
+        ImageDraw.Draw(shade).text((192 + dx, 192 + dy), "?", anchor="mm", font=font, fill=opacity)
+        img = Image.composite(Image.new("RGB", shade.size, colour), Image.fromarray(original), shade)
+        ImageDraw.Draw(img).text((192, 192), "?", anchor="mm", font=font, fill="#202735")
+        calls, mask, result = run(np.asarray(img))
+        strong = np.abs(np.asarray(img).astype(np.int16) - original).max(2) >= 64
+        assert result["method"] == "lama" and len(calls) == 1 and mask[strong].all(), result
+
     for (dx, dy), opacity, blur, colour in (
         ((4, 1), 90, 2.4, (140, 72, 56)),
         ((0, 10), 90, 1.3, (218, 201, 125)),
@@ -94,7 +114,7 @@ def main():
             calls, _, result = run(np.asarray(img), glyph=glyph)
             assert result["method"] == "lama" and result["grow_px"] == 16 and len(calls) == 1, result
 
-    print("ok compact isolated punctuation, OCR, uncertain masks, coloured outlines, shadows and alternate eraser")
+    print("ok compact punctuation, clipped hooks, OCR fallback, outlines, short and long shadows, alternate eraser")
 
 
 if __name__ == "__main__":

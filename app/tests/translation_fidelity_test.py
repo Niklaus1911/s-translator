@@ -94,6 +94,25 @@ class TranslationFidelity(unittest.TestCase):
         self.assertEqual(out, {"1": "A", "2": "B", "3": "C"})
         self.assertNotIn("一", chat.call_args.args[0])
 
+    def test_partial_offline_reply_contains_a_lone_surrogate(self):
+        # An escaped pair is an ordinary supplementary character. A lone surrogate is
+        # not, even though json.loads accepts it: persisting the entry would then crash.
+        def raw(text):
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": text}}]}).encode())
+        page = r'{"1":"Go \ud83d","2":null,"3":"Cheers \ud83d\ude00!"}'
+        blocks, todo = [{"src": s} for s in ("一", "二", "三")], {"1": 0, "2": 1, "3": 2}
+        with patch.object(tr.urllib.request, "urlopen", side_effect=[raw(page), raw("Go!"),
+                          raw("Wait \udc00!"), raw("Wait!")]) as request, patch.object(tr.time, "sleep"):
+            out, mode = tr.hy_translate("p", blocks, todo, {}, "", [])
+        self.assertEqual(out, {"1": "Go!", "2": "Wait!", "3": "Cheers 😀!"})
+        self.assertEqual(mode, "per block")
+        self.assertEqual(request.call_count, 4)
+        later = json.loads(request.call_args.args[0].data)["messages"][0]["content"]
+        self.assertIn("Go!", later)
+        self.assertNotIn("Cheers", later)
+        data = json.dumps(out, ensure_ascii=False).encode()
+        self.assertEqual(json.loads(data), out)
+
     def test_duplicate_keys_cannot_silently_replace_a_balloon(self):
         reply = '{"1":"One.", "2":null, "1":"Wrong."}'
         self.assertIsNone(tr.parse_json_reply(reply, ["1", "2"]))
@@ -162,7 +181,16 @@ class TranslationFidelity(unittest.TestCase):
                     ("ar", "خصم اليوم هو ١٢٫٥٪", "خصم ١٢٫٥٪", True),
                     ("ar", "خصم اليوم هو ١٢٫٥٪", "خصم ١٢٥٪", False),
                     ("ja", "到着は１２時３０分です", "12時30分着", True),
-                    ("ja", "到着は１２時３０分です", "12時着", False)):
+                    ("ja", "到着は１２時３０分です", "12時着", False),
+                    ("ja", "預金は１００万円です。", "100円です。", False),
+                    ("ja", "預金は１００万円です。", "100万円。", True),
+                    ("zh", "他总共欠我3 亿元。", "他欠3元。", False),
+                    ("zh", "他总共欠我3 亿元。", "他欠3亿元。", True),
+                    ("zh-Hant", "他總共欠我3億元。", "欠3萬元。", False),
+                    ("ko", "그때 100만원을 정말 냈어.", "100원 냈어.", False),
+                    ("ko", "그때 100만원을 정말 냈어.", "100만 원 냈어.", True),
+                    ("ko", "남은 것 중에 5만 가져가.", "5 가져가.", True),
+                    ("en", "You can just wait here.", "Wait \ud83d!", False)):
                 with self.subTest(model=model, lang=lang, reply=reply):
                     self.shorter({"lang": lang, "translator": model,
                                   "blocks": [{"files": ["a"], "src": "x", "text": old}]}, reply, accept)

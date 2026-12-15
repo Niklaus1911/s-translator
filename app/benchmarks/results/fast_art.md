@@ -6,7 +6,11 @@ They account for most of the drop in error; typical improvements are much smalle
 
 ![Four CPU erasing comparisons: v10 preserves the thumb outline; Korean sky text remains](../../../docs/images/fast-art-proof.png)
 
-The image uses current PR #11 output ([Fast v10 at e5694ae](https://github.com/Niklaus1911/s-translator/commit/e5694ae313d61e34382c33254593924d09f45f00)). All 32 cases were rerun with the original input artwork, glyph cores, LaMa weights and scoring regions. The benchmark supplies the known isolated punctuation labels to both arms; it does not run OCR.
+The image was generated from PR #11's output ([Fast v10 at e5694ae](https://github.com/Niklaus1911/s-translator/commit/e5694ae313d61e34382c33254593924d09f45f00)). All 32 cases were rerun with the original input artwork, glyph cores, LaMa weights and scoring regions. The benchmark supplies the known isolated punctuation labels to both arms; it does not run OCR.
+
+The later mask safeguards were verified on the same 32 cases: all routes, printed
+scores, and visible tiles in the proof reproduced. Relative to the v10 run, 18 full
+outputs matched exactly; the other 14 differed by at most one RGB level at scattered pixels.
 
 Each test starts with a known 384 × 384 background. We score the full overlay including
 its outline, plus a 16 px rim of surrounding art. **Area MAE** is the mean absolute
@@ -49,8 +53,10 @@ the same eight pages, not new books or detector outputs.
 
 Rerun on CPU with PyTorch 2.13.0+cpu and OpenCV 5.0.0. This measures erasing, not
 detection, OCR, translation, chapter throughput or GPU performance. V10 can add
-CPU work on eligible marks without a second inference call. It does not invalidate
-existing cached erasures; use a fresh job to compare.
+CPU work on eligible marks without a second inference call. The reviewed follow-up
+raises the eraser revision to 7: an existing job with up-to-date reader results
+keeps them, but resumes by erasing and translating again. Use a fresh job when comparing the
+output without changing a cache.
 
 [**Pepper&Carrot**](https://www.peppercarrot.com/) by David Revoy, [episode 6](../../../samples/zh/LICENSE.txt)
 and [episodes 31 and 37](../../../samples/color/LICENSE.txt), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

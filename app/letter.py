@@ -729,6 +729,55 @@ def block_owners(shape, boxes):
     return owner
 
 
+def kept_stroke_tips(glyph, box, bounds, translated, disputed):
+    """The nearest box can lose a stroke just outside a clipped detection. Attribute disputed ink to
+    actual glyphs inside the boxes, never to the rectangle edge alone."""
+    x0, y0, x1, y1 = box
+    X0, Y0, X1, Y1 = bounds
+    if not (disputed & glyph[Y0:Y1, X0:X1]).any():
+        return False
+
+    # Inspect only the local neighbourhood, also on the far side of the restoration margin.
+    reach = 12
+    h, w = glyph.shape
+    L, T, R, B = max(0, X0 - reach), max(0, Y0 - reach), min(w, X1 + reach), min(h, Y1 + reach)
+    ink = glyph[T:B, L:R]
+    crop = np.s_[Y0 - T:Y1 - T, X0 - L:X1 - L]
+    ours = np.zeros_like(ink)
+    ours[y0 - T:y1 - T, x0 - L:x1 - L] = ink[y0 - T:y1 - T, x0 - L:x1 - L]
+    if not ours.any():
+        return False
+
+    theirs = np.zeros_like(ink)
+    for a, b, c, d in translated:
+        if a < R and L < c and b < B and T < d:
+            theirs[max(0, b - T):d - T, max(0, a - L):c - L] = True
+    consider = disputed & ink[crop] & ~theirs[crop]
+    if not consider.any():
+        return False
+
+    theirs_ink = theirs & ink
+    n, labels = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
+    ids = labels[crop][consider]
+    ours_ids, theirs_ids = np.unique(labels[ours]), np.unique(labels[theirs_ink])
+
+    # A severed stroke (e.g. the top bar of 三) may not connect to any other pixels.
+    # Require nearby evidence inside the kept box, distinctly closer than any translated ink.
+    distances = []
+    for support in (ours, theirs_ink):
+        closest = np.full(n, np.inf, np.float32)
+        d = cv2.distanceTransform((~support).astype(np.uint8), cv2.DIST_L2, 5)
+        np.minimum.at(closest, ids, d[crop][consider])
+        distances.append(closest)
+    to_ours, to_theirs = distances
+    selected = (to_ours <= reach) & (to_ours + 1 <= to_theirs)
+    selected[ours_ids] = True
+    selected[theirs_ids] = False
+    selected[0] = False
+    # The ink mask may exclude antialiased edge pixels. Recover that fringe only outside other boxes.
+    return dilate(selected[labels], 1)[crop] & disputed & ~theirs[crop]
+
+
 def letter_page(stem, script, page_size_override=None, measured=None, measure_only=False):
     """Letter one page. measured: a dict shared by the two passes of a chapter run, holding each block's largest
     fitting size (the expensive search) so the second pass reuses it. measure_only: stop once the page size is
@@ -745,6 +794,21 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     ogk_bubbles = [x["box"] for x in det["ogkalu"] if x["cls"] == "bubble"]
     blocks = load_blocks(stem, script, masks=(glyph, bubbles))
     boxes_all = {x["file"]: x["box"] for x in json.loads((CROPS / stem / "boxes.json").read_text())}
+    from ocr_route import load_json
+    protected = []
+    for key in load_json(CROPS / stem / "skip.json", default=[]):
+        if key not in boxes_all:
+            continue
+        x0, y0, x1, y1 = map(round, boxes_all[key])
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+        if x0 < x1 and y0 < y1:
+            protected.append((x0, y0, x1, y1))
+
+    def leave_protected(region):
+        # A manual skip reserves space even when it is not one of the translated blocks.
+        for x0, y0, x1, y1 in protected:
+            region[y0:y1, x0:x1] = False
+        return region
 
     # 1) which bubble each block belongs to; measure the source characters and colours
     for b in blocks:
@@ -1037,7 +1101,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         # the detector's box only covers the source letters ("そう" in a band as wide as the panel)
         cb = caption_box(b, pan)
         if cb is not None and (cb & (owner == i)).sum() > R.sum():
-            return cb & (owner == i)
+            return leave_protected(cb & (owner == i))
         # on plain paper, keep clear of drawings (ink that survived erasing); over art the outline handles it
         sub = background_pixels(erased, R)
         if len(sub) and lum(np.median(sub, 0)) > 215 and float(lum(sub).std()) < 40:
@@ -1045,7 +1109,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             R2 = R & ~dilate(ink, 7)
             if R2.sum() >= 0.5 * R.sum():  # if drawings fill the area, use it anyway (with an outline)
                 R = R2
-        return R
+        return leave_protected(R)
 
     bub_box = {}
     for i, b in enumerate(blocks):
@@ -1114,6 +1178,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         else:
             b["R"] = free_region(i, b)
             b["kind"] = "free"
+        leave_protected(b["R"])
         # shouting: a burst balloon, or a short exclamation; it is set bigger and bolder
         b["spikes"] = spike_count(bm) if bm is not None else 0
         b["spiky"] = b["spikes"] >= 6
@@ -1150,8 +1215,29 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         # slight embolden for large sizes (1 px from ~34 px), more for shouts; small text stays crisp
         return max(1, int(round(0.03 * size))) if b["shout"] else int(0.03 * size)
 
+    def fits_protection(b, lay, size):
+        if not protected:
+            return True
+        # The fitting interval covers advances, not every accent or possible outline. Check the
+        # maximum stroke before drawing, so restoring the protected pixels cannot cut a translation.
+        style = dict(anchor="ls", stroke_width=stroke_width(b, size, True), **kw())
+        for text, x, y, fnt in positions(lay, b["cx"]):
+            l, t, r, d = fnt.getbbox(text, **style)
+            x0, y0, x1, y1 = math.floor(x) + l, math.floor(y) + t, math.ceil(x) + r, math.ceil(y) + d
+            if b["rot"]:
+                centre, angle = b["rot"]
+                mat = cv2.getRotationMatrix2D(centre, angle, 1.0)
+                corners = np.array([[x0, y0, 1], [x0, y1, 1], [x1, y0, 1], [x1, y1, 1]]) @ mat.T
+                x0, y0 = corners.min(0) - 2  # bicubic raster fringe
+                x1, y1 = corners.max(0) + 2
+            if any(x0 < c and a < x1 and y0 < d and t < y1 for a, t, c, d in protected):
+                return False
+        return True
+
     def do_fit(b, size, lv):
         lay = fit(b["R"], b["words"], size, b["cx"], b["cy"], hyphenate=lv)
+        if lay and not fits_protection(b, lay, size):
+            return None
         if lay and b["kind"] == "card":
             # On a small label a single accent, italic overhang or stroke can cross the frame even when its
             # advance fits. Try the actual ink in this small window; take a smaller size rather than clip it.
@@ -1239,7 +1325,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         R, paper = b["R"], lum(bg)
         for sz in range(min(round(page_size), size + 4), size + 1, -1):
             alt = fit(R, b["words"], sz, b["cx"], b["cy"], compact=True)
-            if not alt or len(alt["lines"]) < 2:
+            if not alt or len(alt["lines"]) < 2 or not fits_protection(b, alt, sz):
                 continue
             if alt["lines"][-1][2] < 0.35 * max(line[2] for line in alt["lines"]):
                 continue  # no tiny last word
@@ -1380,6 +1466,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     # One layout entry per block, in owner order. Keep the original box, plus a 6 px margin for stroke
     # tips, but not the erased ends of a neighbouring translation. Preserve pixels changed by lettering.
     kept = np.array([e["kind"] == "source-kept" for e in layout], bool)
+    translated = [e["box"] for e, keep in zip(layout, kept) if not keep]
     for i in np.flatnonzero(kept):
         x0, y0, x1, y1 = layout[i]["box"]
         X0, Y0, X1, Y1 = max(0, x0 - 6), max(0, y0 - 6), min(W, x1 + 6), min(H, y1 + 6)
@@ -1387,9 +1474,16 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         restore = kept[owner[Y0:Y1, X0:X1]]
         restore[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] = True
         patch = np.asarray(canvas.crop((X0, Y0, X1, Y1))).copy()
-        restore &= (o != e).any(-1) & (patch == e).all(-1)
+        erased_ink = (o != e).any(-1) & (patch == e).all(-1)
+        if translated:
+            restore |= kept_stroke_tips(glyph, layout[i]["box"], (X0, Y0, X1, Y1), translated,
+                                        erased_ink & ~restore)
+        restore &= erased_ink
         patch[restore] = o[restore]
         canvas.paste(Image.fromarray(patch), (X0, Y0))
+    # Keep manual skips exact after the final composite too, including antialiasing and rotation.
+    for x0, y0, x1, y1 in protected:
+        canvas.paste(Image.fromarray(orig[y0:y1, x0:x1]), (x0, y0))
     return canvas, layout
 
 

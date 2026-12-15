@@ -432,8 +432,9 @@ def punctuation_shadow(img, glyph, tight):
     for dy in range(-radius, radius + 1):
         for dx in range(-radius, radius + 1):
             distance = max(abs(dx), abs(dy))
-            if distance < 4:
+            if distance == 0:
                 continue
+            # Even a short shadow can exceed the tight mask where the glyph was undersized.
             # Compare the exposed translated shape with pixels three pixels
             # farther in the same direction, not with the original ink.
             jx, jy = round(edge * dx / distance), round(edge * dy / distance)
@@ -499,6 +500,24 @@ def punctuation_shadow(img, glyph, tight):
     return False
 
 
+def punctuation_spill(img, glyph, tight, colour):
+    """Reject a narrow mask if a connected stroke or almost ink-coloured shadow extends past it.
+
+    A few pixels on one side of the hook can be obvious yet too sparse for the whole-ring
+    test. Restrict connectivity to the immediate vicinity so unrelated dark art is not a veto.
+    """
+    x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+    pad = 8
+    win = np.s_[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad]
+    g = glyph[win]
+    near_ink = np.abs(img[win].astype(np.int16) - colour).max(2) <= 28
+    spill = near_ink & ~tight[win]
+    if not spill.any():
+        return False
+    _, labels = cv2.connectedComponents((near_ink | g).astype(np.uint8), connectivity=8)
+    return np.isin(labels[spill], np.unique(labels[g])).any()
+
+
 def compact_punctuation_mask(img, glyph, outline, ocr, box):
     """Use a tight LaMa mask only for a clean, dark, isolated ?/! over art.
 
@@ -542,9 +561,9 @@ def compact_punctuation_mask(img, glyph, outline, ocr, box):
         glyph = clean
 
     tight = dilate(glyph, 3)
-    if (outline & ~tight).any():  # known contrasting border
+    if (outline & ~tight).any() or punctuation_spill(img, glyph, tight, colour):
         return None
-    # Reject same-colour spill, coloured outlines and uniform surroundings.
+    # Reject diffuse same-colour spill, coloured outlines and uniform surroundings.
     # An outline forms a uniform ring even when its colour is neither black nor white.
     distance = cv2.distanceTransform((~glyph).astype(np.uint8), cv2.DIST_L2, 5)
     for lower, upper in ((2.4, 3.2), (3, 4.6), (4.6, 6.1), (6.1, 8)):
@@ -571,16 +590,21 @@ def lama_opacity(mask):
     return np.rint(255 * a * a * (3 - 2 * a)).astype(np.uint8)
 
 
-def restore_kept(rgb, out, mask, log, skipped):
+def restore_kept(rgb, out, mask, log, skipped, protected):
     """The safety margin around a letter (and the search for stray punctuation) can swallow a
-    neighbouring logo, sound effect or skipped crop. Keep its original pixels, except where an
-    actual text box to erase overlaps it. Do this last: inpainting must still see the wide mask."""
+    neighbouring logo or sound effect. Prefer a confirmed text box over an automatic rejection,
+    but always honour a crop the reader explicitly protected. Inpainting still sees the wide mask."""
     kept, erased = list(skipped), []
     for e in log:
         boxes = kept if e["method"] in ("skip-english", "keep-sfx", "keep-no-ink") else erased
         boxes.append(e["box"])
     if not erased:
         return
+    for box in protected:
+        x0, y0, x1, y1 = [max(0, round(v)) for v in box]
+        win = (slice(y0, y1), slice(x0, x1))
+        out[win] = rgb[win]
+        mask[win] = False
     for box in kept:
         x0, y0, x1, y1 = [max(0, round(v)) for v in box]
         win = (slice(y0, y1), slice(x0, x1))
@@ -625,7 +649,8 @@ def queue_region(pending, shape, win, mask, index):
     pending.append((region, [index], area))
 
 
-def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None, *, skipped=()):
+def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None, *,
+         skipped=(), protected=()):
     glyph_full, fallbacks, failed = glyph, [], []
     H, W = glyph.shape
     out = rgb.copy()
@@ -1027,7 +1052,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
         log[li]["verify"] = "redrawn-text->lama"
     for li in failed:
         log[li]["verify"] = "art-eraser-failed->lama"
-    restore_kept(rgb, out, full_mask, log, skipped)
+    restore_kept(rgb, out, full_mask, log, skipped, protected)
     return out, full_mask, log
 
 
@@ -1280,14 +1305,18 @@ def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     npz = np.load(DET / f"{stem}.masks.npz")
     bubbles = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
     regions = merged_boxes(det, union=True, glyph=glyph)
-    from ocr_route import not_text_crops
-    skip = not_text_crops(OUT_ROOT / "crops" / stem)  # not dialogue (marked by hand), or nothing the OCR could read
-    skipped = []
+    from ocr_route import load_json, not_text_crops
+    crops = OUT_ROOT / "crops" / stem
+    skip = not_text_crops(crops)  # manually protected, or nothing the OCR could read
+    skipped, protected = [], []
     if skip:
-        cb = {b["file"]: b["box"] for b in json.loads((OUT_ROOT / "crops" / stem / "boxes.json").read_text())}
-        skipped = [cb[f] for f in skip if f in cb]
+        manual = set(load_json(crops / "skip.json", default=[]))
+        cb = {b["file"]: b["box"] for b in json.loads((crops / "boxes.json").read_text())}
+        skipped = [b for f, b in cb.items() if f in skip and f not in manual]
+        protected = [b for f, b in cb.items() if f in manual]
         read = [b for f, b in cb.items() if f not in skip]
-        regions = [r for r in regions if not skipped_region(r["box"], skipped, read)]
+        rejected = skipped + protected
+        regions = [r for r in regions if not skipped_region(r["box"], rejected, read)]
     for r in regions:
         x0, y0, x1, y1 = [int(round(v)) for v in r["box"]]
         # Keep the centre on-page too: sweep_punctuation indexes balloon masks with it.
@@ -1301,7 +1330,8 @@ def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
         hs = [q for q in ogk_b if q[0] <= cxr <= q[2] and q[1] <= cyr <= q[3]]
         r["hint"] = [int(v) for v in min(hs, key=lambda q: (q[2] - q[0]) * (q[3] - q[1]))] if hs else None
     t = time.time()
-    o, om, log = ours(rgb, regions, glyph, bubbles, lama, flux, glyph_check, skipped=skipped)
+    o, om, log = ours(rgb, regions, glyph, bubbles, lama, flux, glyph_check,
+                      skipped=skipped, protected=protected)
     to = time.time() - t
     if extras:
         Image.fromarray(rgb).save(OUT / f"{stem}.orig.png")

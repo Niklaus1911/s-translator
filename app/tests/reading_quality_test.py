@@ -101,6 +101,18 @@ class ReadingQuality(unittest.TestCase):
                 self.assertEqual(self.groups(mask.T, columns), [(["0", "1"], True)])
                 self.assertEqual(self.groups(mask, boxes, lobes=boxes), [(["0"], False), (["1"], False)])
 
+    def test_tall_stack_of_short_rows(self):
+        # A narrow horizontal utterance, like five two-syllable Korean lines. The detector
+        # put the last three rows in a tall box; their vertical gaps are not character gaps.
+        mask = np.zeros((137, 44), bool)
+        for y in (0, 25, 53, 85, 117):
+            mask[y:y + 20, :20] = mask[y:y + 20, 24:] = True
+        mask[34:38] = False  # with a broken glyph in the first crop; no axis-count tie
+        boxes = [(0, 0, 44, 45), (0, 53, 44, 137)]
+        self.assertEqual(self.groups(mask, boxes), [(["0", "1"], False)])
+        rotated = [(y, x, b, r) for x, y, r, b in boxes[::-1]]
+        self.assertEqual(self.groups(mask.T, rotated), [(["0", "1"], True)])
+
     def test_stacked_lobes_share_one_balloon(self):
         # The lower utterance extends farther right. Moving the balloon over a page-row
         # boundary must not swap the speakers, even for a stack of three lobes.

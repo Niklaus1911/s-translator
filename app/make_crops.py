@@ -78,6 +78,29 @@ def unread_line(box, hits, held, sfx, glyph):
     return None
 
 
+def stop_at_neighbours(old, grown, existing, overlaps):
+    """Keep the original box and as much of the extension as fits between separate readings."""
+    clipped = list(grown)
+    for other in existing:
+        if inter(clipped, other) <= inter(old, other) or overlaps(old, other):
+            continue
+        choices = []
+        for lo, hi in ((0, 2), (1, 3)):
+            candidate = list(clipped)
+            if old[hi] <= other[lo]:
+                candidate[hi] = other[lo]
+            elif other[hi] <= old[lo]:
+                candidate[lo] = other[hi]
+            else:
+                continue
+            choices.append(candidate)
+        if not choices:  # Existing partial intersection: there is no clean cut that keeps the original box.
+            return old
+        # A diagonal neighbour admits two cuts. Discard the smaller part of the extension.
+        clipped = max(choices, key=area)
+    return clipped
+
+
 def merged_boxes(det, union=False, glyph=None):
     """union=False: koharu boxes plus ogkalu boxes nobody covers (used for OCR crops).
     union=True: grow overlapping boxes to their union (for erasing), without growing into
@@ -106,24 +129,13 @@ def merged_boxes(det, union=False, glyph=None):
                 old = b["box"]
                 grown = [min(old[0], x["box"][0]), min(old[1], x["box"][1]),
                          max(old[2], x["box"][2]), max(old[3], x["box"][3])]
-                # A wide box can cover distinct readings, e.g. a logo and dialogue. Growing
-                # even partway into another crop erases its letters or lends its sound-effect
-                # flag to the dialogue. Still merge duplicate hits and check for unread text.
-                for other in existing:
-                    if inter(grown, other) <= inter(old, other) or overlaps(old, other):
-                        continue
-                    # A near-touch (same <2 px tolerance as deduplication below) must not
-                    # cost the whole extension. Stop at the neighbour, in either axis.
-                    for lo, hi in ((0, 2), (1, 3)):
-                        if old[hi] <= other[lo] and grown[hi] - other[lo] < 2:
-                            grown[hi] = other[lo]
-                        elif other[hi] <= old[lo] and other[hi] - grown[lo] < 2:
-                            grown[lo] = other[hi]
-                    if inter(grown, other):
-                        break  # more than a near-touch: retain the original reading
-                else:
-                    b["box"] = grown
-                    b["src"] = "union"
+                # Clip an extension at a separate reading, rather than dropping its punctuation
+                # solely because the second detector crossed the neighbour's box.
+                clipped = stop_at_neighbours(old, grown, existing, overlaps)
+                if clipped == old:
+                    continue
+                b["box"] = clipped
+                b["src"] = "union"
         line = glyph is not None and unread_line(x["box"], [b["box"] for b in hits], [b["box"] for b in boxes],
                                                  ono, glyph)
         if line:

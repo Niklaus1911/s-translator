@@ -70,13 +70,18 @@ def orientation(glyph_box):
             return False
         # Several rows. CJK letters are roughly square, even with tight, regular spacing.
         heights = [b - a for a, b in across]
+        char_gap = median(c - b for (_, b), (c, _) in zip(along, along[1:]))
+        line_gaps = [c - b for (_, b), (c, _) in zip(across, across[1:])]
+        # A tall stack of two-character rows can also be long and made of square runs.
+        # If even the widest gap across is clearly smaller, the runs along this axis are lines.
+        widest = max(line_gaps)
+        if char_gap > max(1.5 * widest, widest + 2):
+            return False
         if length >= 1.8 * thick and median(widths) >= 0.75 * median(heights):
             return True
         # For a shorter or irregular block, require clear whitespace between *all* rows,
         # at least twice the typical gap between neighbouring letters.
-        char_gap = median(c - b for (_, b), (c, _) in zip(along, along[1:]))
-        line_gap = min(c - b for (_, b), (c, _) in zip(across, across[1:]))
-        return line_gap >= max(2 * char_gap, 0.1 * max(heights))
+        return min(line_gaps) >= max(2 * char_gap, 0.1 * max(heights))
 
     h, w = glyph_box.shape
     if glyph_box.sum() >= 20:

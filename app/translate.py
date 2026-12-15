@@ -311,6 +311,14 @@ def unambiguous(pairs):
     return obj if len(obj) == len(pairs) else None
 
 
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def model_text(value):
+    """JSON parsers accept escaped lone surrogates, but saved translations must be valid UTF-8."""
+    return value.strip() if isinstance(value, str) and not _SURROGATE.search(value) else ""
+
+
 def reply_object(content):
     """A reply's JSON. JSON mode still sends some that don't parse, nearly always one slip: the balloons' object
     closed before "names" ('"12": "Splash"}, "names": {...}}', with "]" for "}", or "names" unquoted or in a
@@ -380,7 +388,7 @@ def ds_chat(messages, max_tokens=8192, tries=4):
                 raise RuntimeError(f"DeepSeek rejected the request (HTTP {e.code}): "
                                    f"{e.read().decode(errors='replace')[:200]}") from None
             last = e
-        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError,
+        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError, UnicodeError,
                 KeyError, IndexError, TypeError, AttributeError) as e:
             last = e
         if k < tries - 1:
@@ -459,9 +467,7 @@ def used_names(found, text, english):
     said = " ".join(english.values())
     out = {}
     for k, v in found.items():
-        if not (isinstance(k, str) and isinstance(v, str)):
-            continue
-        k, v = k.strip(), v.strip()
+        k, v = model_text(k), model_text(v)
         if k and v and len(k) <= 24 and len(v) <= 48 and CJK.search(k) and k in text and says(said, v):
             out[k] = v
     return out
@@ -600,7 +606,7 @@ def ds_translate(stem, blocks, todo, glossary, about, previous, names=None):
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
     for _ in range(2):
         d = ds_chat(msgs)
-        out = {k: d[k].strip() for k in todo if isinstance(d.get(k), str) and d[k].strip()}
+        out = {k: line for k in todo if (line := model_text(d.get(k)))}
         if len(out) == len(todo):
             break
     else:
@@ -620,13 +626,16 @@ def chat(prompt, max_tokens=2048, tries=3):
             req = urllib.request.Request(URL + "/v1/chat/completions", data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=300) as r:
-                return json.load(r)["choices"][0]["message"]["content"].strip()
+                content = json.load(r)["choices"][0]["message"]["content"]
+                if isinstance(content, str) and _SURROGATE.search(content):
+                    raise UnicodeError("completion contains a lone surrogate")
+                return content.strip()
         except urllib.error.HTTPError as e:
             if 400 <= e.code < 500:
                 raise RuntimeError(f"translation request rejected (HTTP {e.code}): "
                                    f"{e.read().decode(errors='replace')[:200]}") from None
             last = e
-        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError,
+        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError, UnicodeError,
                 KeyError, IndexError, TypeError, AttributeError) as e:
             last = e
         if k < tries - 1:
@@ -699,7 +708,7 @@ def parse_json_reply(reply, keys):
         return None
     if not isinstance(d, dict) or set(d) != set(keys):
         return None
-    return {k: d[k].strip() for k in keys if isinstance(d[k], str) and d[k].strip()}
+    return {k: text for k in keys if (text := model_text(d[k]))}
 
 
 def hy_translate(stem, blocks, todo, glossary, about, previous):
@@ -881,8 +890,8 @@ def shorten(script_path, layout_dir):
         print(f"DeepSeek: {USAGE['requests']} requests, {USAGE['prompt']} prompt tokens, {USAGE['completion']} completion tokens")
 
 
-def figures(line):
-    """Digits, separators within numbers and signs to keep when rewording a line in the same language.
+def figures(line, code=None):
+    """Digits, separators, signs and certain numeric scale suffixes to keep when rewording a line.
     Match full-width forms and a typographical minus too, without changing the text we actually letter."""
     # Normalize width only. Whole-line NFKC turns 2² into 22, and 1½ into 11⁄2.
     line = re.sub(r"[\uff01-\uffef]+", lambda m: unicodedata.normalize("NFKC", m[0]), line).replace("−", "-")
@@ -895,8 +904,13 @@ def figures(line):
         return tail[:1].isnumeric() or (tail.startswith((".", ",", "٫")) and tail[1:2].isdecimal())
 
     # Also keep literal numerals (Ⅳ, ½, ²), currency and maths symbols in any script.
-    parts = re.finditer(r"\d+|[.,٫](?=\d)|(?<=\d)[:/٬⁄](?=\d)|[%‰٪]|(\S)", line)
-    return [m[0] for m in parts if not m[1] or unicodedata.category(m[1]) in ("Nl", "No", "Sc", "Sm")
+    # In Japanese and Chinese, 100万円 is not 100円. In Korean, only protect these
+    # suffixes before 원 (currency), since standalone 만 also means "only".
+    scale = (r"(?<=\d)[^\S\r\n]*[万萬亿億兆]+|" if code in ("ja", "zh", "zh-Hant", "yue") else
+             r"(?<=\d)[^\S\r\n]*[만억조]+(?=[^\S\r\n]*원)|" if code == "ko" else "")
+    parts = re.finditer(r"\d+|[.,٫](?=\d)|(?<=\d)[:/٬⁄](?=\d)|[%‰٪]|" + scale + r"(\S)", line)
+    return [m[0].strip().replace("萬", "万").replace("億", "亿") for m in parts
+            if not m[1] or unicodedata.category(m[1]) in ("Nl", "No", "Sc", "Sm")
             or (m[1] in "-–" and starts_number(line[m.end():]))]
 
 
@@ -955,14 +969,14 @@ def shorten_page(stem, entry, layout, keep=()):
         except RuntimeError as e:  # keep the longer line rather than lose the run
             print(f"{stem}: shortening failed ({e})")
             continue
-        if not isinstance(new, str) or not any(c.isalpha() for c in new):
+        new = model_text(new)
+        if not any(c.isalpha() for c in new):
             continue  # neither a blank nor a model's "..." in place of speech
-        new = new.strip()
         if not all(says(new, v, lg.code) for v in named):
             print(f"{stem}: the shorter line lost a name: {old!r} stays, not {new!r}")
             continue
-        numbers = figures(old)
-        if any(part.isnumeric() for part in numbers) and numbers != figures(new):
+        numbers = figures(old, lg.code)
+        if any(part.isnumeric() for part in numbers) and numbers != figures(new, lg.code):
             print(f"{stem}: the shorter line changed a number: {old!r} stays, not {new!r}")
             continue
         if leak_re(lg.code).search(new) and not leak_re(lg.code).search(old):  # (a source word copied in: the font

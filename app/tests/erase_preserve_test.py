@@ -83,6 +83,24 @@ def skipped():
         assert (out[TEXT] == 255).all() and mask[TEXT].all()
         assert (out[LOGO] == 10).all() and not mask[LOGO].any()
 
+        # An explicit manual selection still wins where its bounding box overlaps the read line;
+        # the automatic not_text fallback below must not veto an otherwise valid reading.
+        adjacent = [92, 54, 118, 94]
+        det["koharu"] = [{"cls": "text", "box": b} for b in (BOX, adjacent)]
+        (erase.DET / "p.json").write_text(json.dumps(det))
+        (crops / "boxes.json").write_text(json.dumps([{"file": "0", "box": BOX}, {"file": "1", "box": adjacent}]))
+        (crops / "ocr_routed.json").write_text(json.dumps({"0": {"lang": "zh", "text": "你好世界"},
+                                                           "1": {"lang": "en", "text": "OFF"}}))
+        page = np.full((*TEXT.shape, 3), 255, np.uint8)
+        page[TEXT | LOGO] = 10
+        Image.fromarray(page).save(erase.PAGES / "p.png")
+        erase.erase_page("p", None, "lama", None, None, None)
+        out = np.asarray(Image.open(erase.OUT / "p.ours.png"))
+        mask = np.asarray(Image.open(erase.OUT / "p.ours_mask.png")) > 0
+        win = np.s_[54:94, 92:118]
+        assert np.array_equal(page[win], out[win]) and not mask[win].any()
+        assert (out[56:92, 75:82] == 255).all() and mask[56:92, 75:82].all()
+
         # A tiny false detection *inside* the dialogue was rejected. Its own box stays out, but
         # the matching valid line must still be erased, with only the line's reading in the log.
         tiny = [73, 58, 84, 70]
@@ -105,7 +123,8 @@ def skipped():
         assert erase.skipped_region(BOX, [BOX], [BOX])
         assert not erase.skipped_region(BOX, [tiny], [BOX])
     print("  ok   skip.json and OCR not_text both protect nearby drawings in the saved page and mask")
-    print("  ok   a rejected sub-box does not suppress its dialogue or contribute to the reading")
+    print("  ok   a manual selection wins inside an overlapping read box")
+    print("  ok   an automatically rejected sub-box does not suppress its dialogue or contribute to the reading")
 
 
 def punctuation():
@@ -164,7 +183,8 @@ def distinct_readings():
                     log = json.loads((erase.OUT / "p.regions.json").read_text())
                     assert (out[left] == 10).all() and not mask[left].any()
                     assert (out[right] == 255).all() and mask[right].all()
-                    assert [(r["box"], r["ocr"]) for r in log if r["method"] == "flat"] == [(line, "你好世界")]
+                    assert [(r["box"], r["ocr"]) for r in log if r["method"] == "flat"] == [
+                        ([logo[2], *line[1:]], "你好世界")]
     # The same reading boxed twice can still grow into a neighbouring missed letter.
     nested = {"koharu": [{"cls": "text", "box": b} for b in (line, [112, 70, 236, 98])],
               "ogkalu": [{"cls": "text_free", "box": [93, 69, 241, 99]}]}
@@ -174,25 +194,34 @@ def distinct_readings():
 
 def close_readings():
     # The second detector picked up trailing punctuation 16 px beyond the first
-    # crop. A fractional box overlap must neither drop it nor reassign a logo.
+    # crop. Fractional and larger box intersections must neither drop it nor reassign a logo.
     line, logo = [28, 49, 146, 78], [175, 49, 295, 78]
     glyph = np.zeros((160, 310), bool)
     glyph[52:75, 35:145:10] = True
     glyph[52:68, 162:168] = glyph[71:75, 162:168] = True
-    glyph[52:75, 176:185] = True
+    glyph[52:75, 176:185] = glyph[52:75, 193:202] = True
     page = np.where(glyph[:, :, None], 10, 255).astype(np.uint8).repeat(3, 2)
-    for stop in (175, 175.01, 176):
-        for order in ((line, logo), (logo, line)):
-            det = {"koharu": [{"cls": "text", "box": b} for b in order],
-                   "ogkalu": [{"cls": "text_free", "box": [28, 49, stop, 78]}]}
-            regions = erase.merged_boxes(det, union=True, glyph=glyph)
-            for r in regions:
-                r["box_i"] = list(map(round, r["box"]))
-                r["latin"] = r["box"] == logo
-            out, mask, _ = erase.ours(page, regions, glyph, [], None)
-            assert (out[:, :175] == 255).all() and mask[glyph & (np.arange(310) < 175)].all()
-            assert np.array_equal(page[:, 175:], out[:, 175:]) and not mask[49:78, 175:295].any()
-    print("  ok   a near-touch keeps the missed mark, not a single pixel of the next reading")
+    from make_crops import area, inter
+    for vertical in (False, True):
+        # The same boxes and ink on the other axis exercise vertical lettering.
+        def orient(b):
+            return [b[1], b[0], b[3], b[2]] if vertical else b
+        src, ink = (page.transpose(1, 0, 2).copy(), glyph.T.copy()) if vertical else (page, glyph)
+        owned = orient(logo)
+        for stop in (175, 175.01, 176, 177, 178, 185, 202, 240):
+            for order in ((line, logo), (logo, line)):
+                det = {"koharu": [{"cls": "text", "box": orient(b)} for b in order],
+                       "ogkalu": [{"cls": "text_free", "box": orient([28, 49, stop, 78])}]}
+                regions = erase.merged_boxes(det, union=True, glyph=ink)
+                for r in regions:
+                    r["box_i"] = list(map(round, r["box"]))
+                    r["latin"] = inter(r["box"], owned) >= 0.5 * area(owned)
+                out, mask, _ = erase.ours(src, regions, ink, [], None)
+                if vertical:
+                    out, mask = out.transpose(1, 0, 2), mask.T
+                assert (out[:, :175] == 255).all() and mask[glyph & (np.arange(310) < 175)].all(), (stop, order)
+                assert np.array_equal(page[:, 175:], out[:, 175:]) and not mask[49:78, 175:295].any(), (stop, order)
+    print("  ok   clipping at a neighbour erases a missed mark without touching the next reading")
 
 
 def no_ink():

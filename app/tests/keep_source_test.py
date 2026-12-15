@@ -144,6 +144,25 @@ def main():
         expect("the same English layout and pixels when the kept line comes first",
                other == layout[::-1] and np.array_equal(np.asarray(reverse), out))
 
+        # A clipped 三 below an English balloon. Its upper stroke is detached and closer to
+        # the upper *box*, but the original ink points to the bottom balloon. A side-by-side
+        # fragment of the upper balloon really does attach to the translated original.
+        close = [[30, 50, 195, 90], [34, 96, 74, 124]]
+        _, erased = page(tmp, "clipped", close)
+        orig = erased.copy()
+        for x, y, r, b in [(40, 61, 190, 79), (42, 91, 64, 93), (44, 100, 62, 102),
+                           (40, 111, 66, 113), (75, 76, 79, 93)]:
+            orig[y:b, x:r] = 0
+        Image.fromarray(orig).save(tmp / "pages/clipped.png")
+        Image.fromarray(orig[:, :, 0] == 0).save(tmp / "detect/clipped.glyphs.png")
+        with patch.object(group, "group_blocks", return_value=script["blocks"]):
+            canvas, layout = letter.letter_page("clipped", script)
+        out = np.asarray(canvas)
+        expect("a clipped, detached stroke uses glyph evidence and comes back, not the nearby translated stroke",
+               layout[1]["kind"] == "source-kept"
+               and np.array_equal(out[90:114, 40:66], orig[90:114, 40:66])
+               and np.array_equal(out[90:93, 75:79], erased[90:93, 75:79]))
+
         # A tiny overlapping crop at the page edge: both kept, including ink beyond their boxes.
         script["blocks"][0]["text"] = ""
         orig, _ = page(tmp, "corner", [[0, 0, 300, 40], [295, 32, 304, 43]], [(295, 38, 309, 48)])

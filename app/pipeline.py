@@ -111,7 +111,11 @@ def durable_write(path, data):
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
-    fd = os.open(path.parent, os.O_RDONLY)
+    sync_directory(path.parent)
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY)
     try:
         os.fsync(fd)
     finally:
@@ -208,7 +212,8 @@ class Progress:
     def interrupted(self):
         """At a resume: the steps the lanes were in when the last run stopped -> [(step, stem, times)]."""
         out = []
-        for f in sorted(self.d.glob("_current.*")):
+        lanes = sorted(self.d.glob("_current.*"))
+        for f in lanes:
             try:
                 step, stem = f.read_text().split(" ", 1)
             except (OSError, ValueError):
@@ -224,6 +229,9 @@ class Progress:
                 durable_write(self.d / f"{stem}.left-out", f"{step}: stopped the job {times} times")
             f.unlink(missing_ok=True)
             out.append((step, stem, times))
+        if lanes:
+            # The caller may invalidate the marks that proved a lane completed. Persist its removal first.
+            sync_directory(self.d)
         return out
 
 
@@ -232,8 +240,9 @@ class Progress:
 # 3: big sound effects that don't repeat are kept (erase.big_sound)
 # 4: LaMa no longer sees a mirror image of the text it erases; 5: a line that starts with its speaker's name is
 # not a repeated sound. read 2: a crop with nothing to read is not text; 3: a line of which only a piece was
-# boxed is read whole (make_crops.unread_line)
-STEP_REVS = {"read": 4, "erase": 6}
+# boxed is read whole (make_crops.unread_line). Erase 7: preserve protected regions and reject unsafe tight
+# punctuation masks. Resume a revision-6 job from erasing, retaining its read results.
+STEP_REVS = {"read": 4, "erase": 7}
 IMAGE_OPTS = ("art", "flux_steps", "private")  # what reading and erasing depend on: a change starts the job over
 LETTER_OPTS = ("format",)        # what only the lettered pages depend on: a change letters them again
 # every other option is the translation's: a change translates again, keeping the pages read and erased
@@ -1040,17 +1049,21 @@ def main(argv):
     stale = []
     if meta is not None:
         stale = [st for st in Progress.STEPS[:2] if meta.get("revs", {}).get(st, 1) != STEP_REVS[st]]
+        if stale or retranslate:
+            # A reset drops the old translation attempts, including the network lane, as before.
+            kept = forget_translation(job, prog)
+        # A GPU lane can be left behind just after its durable mark. Reconcile while those marks still
+        # exist; removing one first would turn a completed attempt into another crash for that page.
+        prog.interrupted()
     if stale:  # reading or erasing changed since this job ran: redo from the earliest such step
         for pg in meta["pages"]:
             prog.redo(pg["stem"], stale[0])
-        forget_translation(job, prog)
         meta["revs"], meta["options"], meta["names_glossary"] = dict(STEP_REVS), opts, names_digest
         durable_write(job / "job.json", json.dumps(meta, indent=1))
         say(f"the {'reader' if stale[0] == 'read' else 'eraser'} changed since this job ran: "
             + ("reading" if stale[0] == "read" else "erasing (the pages read are kept)") + " and translating again")
         retranslate, reletter = None, False
-    if retranslate:
-        kept = forget_translation(job, prog)
+    elif retranslate:
         say(f"{retranslate}: the {kept} pages already read and erased are kept; translating again")
     elif reletter:
         forget_lettering(job, prog)
@@ -1073,12 +1086,8 @@ def main(argv):
     stems = [p["stem"] for p in pages]
     by_stem = {p["stem"]: p for p in pages}
     n = len(pages)
-    failed = dict(prog.left_out())
+    failed = prog.left_out()
     if resumed:
-        for step, stem, times in prog.interrupted():
-            if times >= 2:
-                failed[stem] = f"{step}: stopped the job {times} times, left out"
-        failed.update(prog.left_out())
         said = {st: sum(prog.done(s, st) for s in stems) for st in Progress.STEPS}
         say(f"resuming: {said['read']}/{n} read, {said['erase']}/{n} erased, {said['translate']}/{n} translated"
             + (f"; {len(failed)} pages left out (they stopped the job twice)" if failed else ""))
