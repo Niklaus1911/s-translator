@@ -118,7 +118,10 @@ def reader(get):
             for i in range(0, len(todo), step):
                 part = todo[i:i + step]
                 ims = [Image.open(CROPS / stem / x).convert("RGB") for x in part]
-                for x, text in zip(part, many(ims) if many else [eng(ims[0])]):
+                readings = many(ims) if many else [eng(ims[0])]
+                if len(readings) != len(part):
+                    raise ValueError(f"OCR engine {name!r} returned {len(readings)} readings for {len(part)} crops")
+                for x, text in zip(part, readings):
                     eng_c[key[x]] = text.strip()
                 write_json(f, cache)  # the readings kept as they arrive
         return {x: eng_c[key[x]] for x in files}

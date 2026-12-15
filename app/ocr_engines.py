@@ -19,7 +19,16 @@ def eng_manga_ocr():
 def eng_cpt_flex():
     from manga_ocr_cpt import MangaOcrCPT
     m = MangaOcrCPT(str(MODELS / "muscgab__manga-ocr-base-CPT-flex"), backend="plain")
-    return lambda im: m(im)
+
+    def f(im):
+        return m(im)
+
+    # CPT-flex already accepts a list of images and runs its encoder/decoder in
+    # one batch.  Expose that API to ocr_route.reader, which otherwise falls
+    # back to one model call per crop.  Keep the single-image callable for the
+    # benchmark and the rest of the OCR engine interface.
+    f.batch = m
+    return f
 
 
 def eng_nar_small():
