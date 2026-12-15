@@ -7,13 +7,16 @@ and no model: the engines are stand-ins. Run from app/:
 import json
 import sys
 import tempfile
+import types
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import ocr_route  # noqa: E402
+import ocr_engines  # noqa: E402
 import pipeline  # noqa: E402
 
 fails = []
@@ -26,6 +29,28 @@ def expect(name, ok):
 
 
 def main():
+    # The production CPT-flex wrapper must expose the model's list interface
+    # so reader() can batch Japanese crops. Keep this check model-free.
+    seen = []
+
+    class FakeCpt:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __call__(self, images):
+            seen.append(images)
+            if isinstance(images, list):
+                return [f"text {im.width}" for im in images]
+            return f"text {images.width}"
+
+    with patch.dict(sys.modules, {"manga_ocr_cpt": types.SimpleNamespace(MangaOcrCPT=FakeCpt)}):
+        cpt = ocr_engines.eng_cpt_flex()
+        im = Image.new("RGB", (12, 8))
+        expect("CPT-flex keeps the single-image interface", cpt(im) == "text 12")
+        expect("CPT-flex exposes list inference",
+               cpt.batch([im, Image.new("RGB", (13, 8))]) == ["text 12", "text 13"])
+        expect("CPT-flex batch reaches the model", isinstance(seen[-1], list) and len(seen[-1]) == 2)
+
     with tempfile.TemporaryDirectory() as tmp:
         ocr_route.CROPS = Path(tmp)
         n = 2 * ocr_route.BATCH + 5
@@ -66,6 +91,14 @@ def main():
         plain = lambda im: calls.append(1) or f"crop {im.width - 10}"
         got3 = ocr_route.reader(lambda name: plain)("page", "cpt-flex", files[:4], boxes)
         expect("an engine without .batch reads crop by crop", calls == [1, 1, 1, 1] and got3["03.png"] == "crop 3")
+        short = lambda ims: ["only one"]
+        try:
+            ocr_route.reader(lambda name: types.SimpleNamespace(batch=short))("page", "broken", files[:2], boxes)
+        except ValueError as e:
+            expect("a short batch result raises a clear error", str(e) ==
+                   "OCR engine 'broken' returned 1 readings for 2 crops")
+        else:
+            expect("a short batch result raises a clear error", False)
     # the pipeline's timer: a batch counts as that many calls, and only a model with .batch has one
     prof = {}
     timed = pipeline.Timed(one, "read: ocr hayai", prof)

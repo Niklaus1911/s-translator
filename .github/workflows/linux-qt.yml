@@ -10,6 +10,9 @@ on:
       - app/gui*.py
       - app/tests/gui*.py
       - app/tests/qt_wheels.py
+      - app/ocr_engines.py
+      - app/ocr_route.py
+      - app/tests/ocr_batch_test.py
       - app/cli.py
       - app/runner.py
       - app/runtime_os.py
@@ -42,6 +45,8 @@ jobs:
           python -m venv .venv
           python -I tests/qt_wheels.py > test-versions.txt
           .venv/bin/python -m pip install --only-binary=:all: --no-deps --require-hashes -r test-versions.txt
+      - name: Verify OCR batching
+        run: .venv/bin/python -I tests/ocr_batch_test.py
       - name: Verify the desktop, second launch, queue, cancellation and resume
         run: |
           .venv/bin/python -I tests/gui_portable_test.py

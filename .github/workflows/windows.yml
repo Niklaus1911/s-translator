@@ -95,7 +95,7 @@ jobs:
             'model_runtime', 'web_windows', 'web', 'web_pending_upload', 'web_page_cache', 'web_picture_colors',
             'step_revisions', 'fast_unpack', 'manual_skip_letter', 'normalized', 'zip_members',
             'chapter_context', 'translation_fidelity', 'compact_punctuation', 'erase_cache', 'input_limits',
-            'review_regression', 'series_names', 'names_review', 'runner_queue_entries'
+            'review_regression', 'series_names', 'names_review', 'runner_queue_entries', 'ocr_batch'
           )) {
             Write-Host "Running ${test}_test.py"
             .\.venv\Scripts\python.exe -I -X utf8 "tests\${test}_test.py"
