@@ -57,6 +57,7 @@ VALID = {"mode": lambda v: v in ("fast", "quality"), "flux_steps": lambda v: typ
 
 
 def log(root, msg):
+    msg = msg.encode("utf-8", "backslashreplace").decode("utf-8")
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
     print(line, flush=True)
     with open(root / "runner.log", "a") as f:
@@ -70,7 +71,7 @@ def die_with_parent():
 
 def write_whole(path, text):
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", errors="surrogateescape") as f:  # (an inbox name that isn't UTF-8 is written as it is)
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:  # (an inbox name that isn't UTF-8 is written as it is)
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
@@ -242,7 +243,7 @@ def report(root, cbz, work, out, code, s, attempts):
     lines = [f"{cbz.name}", f"settings: mode {mode}, translator {s['translator']}, private {s['private']}"
                             + (f", into {languages.lang(s['to']).name}" if s["to"] != "en" else "")]
     t = work / "timing.json"
-    if t.exists():
+    if t.exists() and isinstance(code, int):
         sm = json.loads(t.read_text())["summary"]
         pages = json.loads((work / "job.json").read_text())["pages"]
         num = {p["stem"]: i for i, p in enumerate(pages, 1)}
@@ -253,7 +254,8 @@ def report(root, cbz, work, out, code, s, attempts):
         for stem, why in sorted(sm["failed"].items(), key=lambda kv: num.get(kv[0], 0)):
             why = ": ".join(why.split(": ")[:2]) if s["private"] else why
             lines.append(f"  page {num.get(stem, '?')}: kept untranslated ({why})")
-    if isinstance(code, str) and code.startswith("refused"):  # (a file there is someone else's, not an output)
+    if isinstance(code, str) and (code.startswith("refused") or code == "gave up"):
+        # An output at the reserved path may belong to a prior attempt.
         lines.append(f"no output ({code})")
     else:
         lines.append(f"output: {out.name}" if out.exists() else f"no output ({code})" if isinstance(code, str) else
@@ -270,6 +272,15 @@ def report_of(out, to):
 
 
 
+def output_stamp(path):
+    """Publication atomically replaces the CBZ; a pre-existing archive isn't proof of this run's success."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 def run_job(root, cbz):
     s = settings(root, cbz)
     jid = job_id(cbz, s["private"], s["to"])
@@ -281,11 +292,12 @@ def run_job(root, cbz):
     out_f = work / "output_name"  # chosen once, so a resumed job writes the same file
     end = languages.suffix(s["to"]) + ".cbz"
     # (with another "to" since, the job starts over, named anew)
-    out = root / "outbox" / out_f.read_text() if out_f.exists() and out_f.read_text().endswith(end) else None
+    name = out_f.read_text(encoding="utf-8", errors="surrogateescape") if out_f.exists() else ""
+    out = root / "outbox" / name if name.endswith(end) else None
     if out is not None:  # (resumed: the names are still this job's if its reservation names it)
         rep = report_of(out, s["to"])
         try:
-            mine = rep.exists() and f"job: {jid}" in rep.read_text().splitlines()
+            mine = rep.exists() and f"job: {jid}" in rep.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
         except (OSError, ValueError):  # (unreadable, or not text: someone else's)
             mine = False
         if not mine and (rep.exists() or out.exists()):  # (another job's, or from before reservations: named anew)
@@ -328,6 +340,7 @@ def run_job(root, cbz):
         cmd += ["--to", s["to"]]
     if s["workers"]:
         cmd += ["--workers", str(s["workers"])]
+    before = output_stamp(out)
     log(root, f"{jid}: start {attempts} ({s['mode']}, {s['translator']})")
     sysl = subprocess.Popen(["bash", str(ROOT / "sys_log.sh"), str(work / f"sys{attempts}")],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=die_with_parent)
@@ -356,7 +369,8 @@ def run_job(root, cbz):
     if STOP["now"]:
         log(root, f"{jid}: stopped (exit {code}); it resumes on the next start")
         return
-    if code in (0, 1) and out.exists():
+    published = output_stamp(out) if code in (0, 1) else None
+    if published is not None and published != before:
         rep = report(root, cbz, work / "job", out, code, s, attempts)
         log(root, f"{jid}: finished (exit {code})" + ("" if s["private"] else f" -> {out.name}, {rep.name}"))
         move_aside(cbz, root / "done")
@@ -367,7 +381,8 @@ def run_job(root, cbz):
         log(root, f"{jid}: refused (exit {code}); moved to failed/")
         move_aside(cbz, root / "failed")
     else:
-        log(root, f"{jid}: stopped (exit {code}); next attempt resumes it")
+        reason = "no new archive published" if code in (0, 1) else "stopped"
+        log(root, f"{jid}: {reason} (exit {code}); next attempt resumes it")
 
 
 def main(argv):

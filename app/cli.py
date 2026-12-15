@@ -446,11 +446,21 @@ def main(argv):
     if args.out and len(todo) > 1:
         sys.exit("s-translator: -o names one output file; with several chapters use --out-dir")
     plan, outs, clash, over = [], {}, [], []
-    # (one of these chapters' own translation given again, *.cbz --force: not a chapter, never "written over")
-    made = {output_path(stem, folder, args.out, args.out_dir, args.to).resolve() for _, _, stem, folder in todo}
-    for c in [c for c in todo if len(c[1]) == 1 and Path(c[1][0]).resolve() in made and languages.own_code(c[1][0])]:
-        print(f"skipped {'an input' if args.private else c[0]}: it is the translation of another chapter given")
-        todo.remove(c)
+    # Only a marked output of another chapter may be ignored in a forced batch. A suffix alone (including
+    # legacy unmarked English outputs) isn't proof that an explicitly supplied input can be replaced.
+    made = {}
+    for i, (_, _, stem, folder) in enumerate(todo):
+        out = output_path(stem, folder, args.out, args.out_dir, args.to).resolve()
+        made.setdefault(out, set()).add(i)
+    kept = []
+    for i, c in enumerate(todo):
+        label, paths, _, _ = c
+        source = Path(paths[0]).resolve() if len(paths) == 1 else None
+        if source is not None and made.get(source, set()) - {i} and languages.owns_output(source, args.to):
+            print(f"skipped {'an input' if args.private else label}: it is the translation of another chapter given")
+        else:
+            kept.append(c)
+    todo = kept
     given = {Path(p).resolve(): k for k, (_, paths, _, _) in enumerate(todo, 1) for p in paths}
     for k, (label, paths, stem, folder) in enumerate(todo, 1):
         name = f"chapter {k}" if args.private else label

@@ -165,7 +165,7 @@ def sha256_of(paths):
         files = sorted((f for f in inp.rglob("*") if f.is_file()), key=lambda f: natural(str(f))) if inp.is_dir() \
             else [inp]
         for f in files:
-            h.update(str(f.relative_to(inp) if inp.is_dir() else f.name).encode())
+            h.update(str(f.relative_to(inp) if inp.is_dir() else f.name).encode("utf-8", "surrogateescape"))
             with open(f, "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
@@ -1448,7 +1448,7 @@ def main(argv):
                "usage": dict(translate.USAGE), "output": str(out_cbz),
                "names_added": len(added)}  # (this run's, a count: the names are page text)
     durable_write(job / "timing.json", json.dumps({"summary": summary, "spans": clock.spans}, indent=1))
-    durable_write(job / "progress" / "_complete", str(out_cbz))
+    durable_write(job / "progress" / "_complete", str(out_cbz).encode("utf-8", "surrogateescape"))
     status.close()
     say(f"\n{n} pages in {total:.1f} s ({total / max(1, n):.1f} s/page){' (resumed)' if resumed else ''}; "
         f"{len(failed)} failed, {kept} kept untranslated; wrote {shown if a.private else out_cbz}")

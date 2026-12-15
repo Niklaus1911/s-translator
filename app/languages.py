@@ -166,6 +166,16 @@ def ours(path):
         return False
 
 
+def owns_output(path, code):
+    """Require the exact target marker before treating an explicit input as a replaceable output."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.comment == MARK + b" " + code.encode("ascii")
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return False
+
+
 def stranger(path, code):
     """A file where a translation into a language the app reads would go, and that isn't one of ours: someone's raw
     named ch.ja.cbz beside ch.cbz. Never written over, never taken for the translation."""
@@ -233,8 +243,11 @@ def probe(folder):
         return (f"the output folder can't take the translation safely ({e.strerror or e}): choose another output "
                 "folder")
     finally:
-        a.unlink(missing_ok=True)
-        b.unlink(missing_ok=True)
+        for path in (a, b):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # don't mask the filesystem error already reported above
 
 
 def publish(tmp, out, code, shown=None, kept="the translation is kept in its .part file"):
@@ -299,6 +312,9 @@ def _aside(tmp, stage, out, shown, kept):
         os.rename(out, aside)
     except FileNotFoundError:  # (gone meanwhile)
         aside = None
+    except OSError:
+        os.rename(stage, tmp)
+        raise
     if aside is not None and not ours(aside):
         os.rename(stage, tmp)
         try:
@@ -311,9 +327,17 @@ def _aside(tmp, stage, out, shown, kept):
         _noreplace(stage, out)
     except OSError as e:
         os.rename(stage, tmp)
-        raise FileExistsError(f"another file turned up as {shown} meanwhile; it was left as it is"
-                              + (f", and our earlier translation is {aside.name} in the same folder" if aside else "")
-                              + kept) from e
+        if e.errno == errno.EEXIST:
+            raise FileExistsError(f"another file turned up as {shown} meanwhile; it was left as it is"
+                                  + (f", and our earlier translation is {aside.name} in the same folder" if aside else "")
+                                  + kept) from e
+        if aside is not None:
+            try:
+                _noreplace(aside, out)
+            except OSError as restore:
+                raise OSError(e.errno, f"{e.strerror or e}; couldn't restore the previous translation "
+                              f"({restore.strerror or restore}); it is still at {aside.name}{kept}") from e
+        raise
     if aside is not None:
         os.unlink(aside)  # (our earlier translation)
 

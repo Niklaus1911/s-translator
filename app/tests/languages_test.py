@@ -431,17 +431,24 @@ def strangers(tmp):
 
     def unsupported(x, y, flag):
         raise OSError(errno.EINVAL, "Invalid argument")
+    from unittest.mock import patch
     ours_zip(tmp_cbz, b"ours")
-    languages._renameat2 = unsupported
-    try:
-        languages.publish(tmp_cbz, tmp / "fresh.ja.cbz", "ja")
-        refused = False
-    except FileExistsError:
-        refused = True
-    finally:
-        languages._renameat2 = real
-    expect("...and on a file system without these renames nothing is replaced: refused, ours kept at its temp name",
-           refused and what(tmp_cbz) == b"ours" and not (tmp / "fresh.ja.cbz").exists())
+    fresh = tmp / "fresh.ja.cbz"
+    with patch.object(languages, "_renameat2", unsupported):
+        languages.publish(tmp_cbz, fresh, "ja")
+    expect("a hard link can publish when rename flags are unavailable",
+           what(fresh) == b"ours" and not tmp_cbz.exists())
+    ours_zip(tmp_cbz, b"ours")
+    blocked = tmp / "blocked.ja.cbz"
+    with patch.object(languages, "_renameat2", unsupported), \
+         patch.object(os, "link", side_effect=OSError(errno.EOPNOTSUPP, "no hard links")):
+        try:
+            languages.publish(tmp_cbz, blocked, "ja")
+            refused = False
+        except FileExistsError:
+            refused = True
+    expect("without rename flags or hard links, publishing keeps the temp archive",
+           refused and what(tmp_cbz) == b"ours" and not blocked.exists())
     long_out = tmp / ("x" * 240 + ".ja.cbz")
     languages.publish(tmp_cbz, long_out, "ja")
     expect("...a name near the file system's limit is published too (the staging name is short)", what(long_out) == b"ours")
@@ -464,9 +471,9 @@ def runner_jobs(tmp):
             bad.append(text)
         except ValueError:
             pass
-    (tmp / "runner.json").write_text('{"mode": "quality", "to": "fr", "private": true, "workers": 4}')
+    (tmp / "runner.json").write_text('{"mode": "quality", "to": "en", "private": true, "workers": 4}')
     expect("the runner refuses settings it can't use, of any type, with a ValueError; good ones pass",
-           not bad and runner.settings(tmp)["to"] == "fr")
+           not bad and runner.settings(tmp)["to"] == "en")
     # a job from before reports were taken at once resumes after another file's job took its report's name: it is
     # named anew, and the other report stays; a refused job (exit 5) gets its report
     import subprocess as sp
@@ -585,7 +592,9 @@ def main():
         shortening(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         resuming(Path(tmp))
-    with tempfile.TemporaryDirectory() as tmp:
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as tmp, patch.object(languages.Lang, "fonts_present", return_value=True):
+        # The runner fixture mocks the pipeline and requires no font files.
         runner_jobs(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         strangers(Path(tmp))

@@ -410,7 +410,8 @@ def parse_words(text: str):
         for w, st in words:
             if out and out[-1][0] in ("«", "‹"):
                 out[-1] = (out[-1][0] + " " + w, st)
-            elif out and all(c in "?!:;»›…‽" for c in w):
+            elif out and (all(c in "?!:;»›…‽" for c in w)
+                          or (w.startswith(("»", "›")) and all(c in "?!:;»›…‽,." for c in w))):
                 out[-1] = (out[-1][0] + " " + w, out[-1][1])
             else:
                 out.append((w, st))
