@@ -11,6 +11,7 @@ translating and lettering run (in quality mode, minutes instead of most of the t
 are kept apart, and so are quality jobs with --flux-steps 3 and jobs into each language. Inputs named *.en.cbz
 (or *.fr.cbz, ...: any language but those it reads from) are taken for earlier outputs and skipped."""
 import argparse
+import glob
 import json
 import os
 import shutil
@@ -25,9 +26,10 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from pipeline import IMAGE_EXT, sha256_of  # noqa: E402
 import languages  # noqa: E402
-from runner import GpuLock, die_with_parent, last_refusal  # noqa: E402
+import runtime_os  # noqa: E402
+from runner import GpuLock, Stopped, die_with_parent, last_refusal, system_log  # noqa: E402
 
-PY = ROOT / ".venv" / "bin" / "python"
+PY = runtime_os.PYTHON
 # tests: a stand-in for pipeline.py that needs no GPU (tests/fake_pipeline.py, used by tests/gui_test.py)
 PIPELINE = Path(os.environ.get("S_TRANSLATOR_PIPELINE") or ROOT / "pipeline.py")
 EXAMPLES = """examples:
@@ -102,6 +104,15 @@ def parse(argv):
     a.add_argument("--jobs-dir", metavar="DIR", default="~/s-translator-jobs/cli",
                    help="where the jobs are kept (default: ~/s-translator-jobs/cli)")
     args = ap.parse_args(argv)
+    if runtime_os.WINDOWS:  # cmd.exe and PowerShell pass wildcards to native programs verbatim
+        expanded = []
+        for x in args.inputs:
+            if "*" in x or "?" in x:
+                matches = glob.glob(os.path.expanduser(x).replace("[", "[[]"))
+                expanded.extend(sorted(matches, key=os.path.normcase) or [x])
+            else:
+                expanded.append(x)
+        args.inputs = expanded
     if args.out and args.out_dir:
         ap.error("use -o or --out-dir, not both")
     if args.think and args.offline:
@@ -187,7 +198,7 @@ def read_status(job, since):
     """The pipeline's status.json for this run (written after `since`), or None (not written yet, or left by an
     earlier run of the same job)."""
     try:
-        st = json.loads((job / "status.json").read_text())
+        st = json.loads((job / "status.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
     return st if st.get("t0", 0) >= since else None
@@ -263,7 +274,9 @@ class ProgressLine:
         width = shutil.get_terminal_size((100, 20)).columns
         bar = int(round(16 * min(1.0, frac)))
         line = f"  {'█' * bar}{'░' * (16 - bar)} {int(100 * min(1.0, frac)):3d}%  {text}"
-        print("\r" + line[:width - 1] + "\x1b[K", end="" if not final else "\n", flush=True)
+        line = line[:width - 1]
+        line = line.ljust(width - 1) if runtime_os.WINDOWS else line + "\x1b[K"
+        print("\r" + line, end="" if not final else "\n", flush=True)
 
     def newline(self):  # before a message, so it doesn't land on the progress line
         if self.tty:
@@ -278,8 +291,8 @@ def names_line(n):
 
 def summary(job):
     try:
-        sm = json.loads((job / "timing.json").read_text())["summary"]
-        pages = json.loads((job / "job.json").read_text())["pages"]
+        sm = json.loads((job / "timing.json").read_text(encoding="utf-8-sig"))["summary"]
+        pages = json.loads((job / "job.json").read_text(encoding="utf-8-sig"))["pages"]
     except (OSError, ValueError, KeyError):
         return None, []
     num = {p["stem"]: i for i, p in enumerate(pages, 1)}
@@ -289,6 +302,7 @@ def summary(job):
 
 
 def run_chapter(i, total, label, paths, out, args, say):
+    cancelled = getattr(args, "cancelled", lambda: False)
     mode = "quality" if args.quality else "fast"
     translator = "hymt" if args.offline else "deepseek"
     jobs = Path(args.jobs_dir).expanduser().resolve()  # the pipeline runs in app/: never a relative path
@@ -296,7 +310,7 @@ def run_chapter(i, total, label, paths, out, args, say):
     shown = f"chapter {i}" if args.private else label  # private: no file or folder names on screen
     how = "Hy-MT2, offline" if args.offline else "DeepSeek, thinking" if args.think else "DeepSeek"
     say(f"[{i}/{total}] {shown} ({mode} mode{', FLUX in 3 steps' if args.flux_steps == 3 else ''}, {how})")
-    cmd = [str(PY), "-I", str(PIPELINE), *map(str, paths), "--job", str(job), "-o", str(out),
+    cmd = [str(PY), *runtime_os.PY_FLAGS, str(PIPELINE), *map(str, paths), "--job", str(job), "-o", str(out),
            "--mode", mode, "--translator", translator, "--vram", str(args.vram)]
     cmd += ["--flux-steps", str(args.flux_steps)] if args.flux_steps != 4 else []
     cmd += ["--think"] if args.think else []
@@ -311,14 +325,18 @@ def run_chapter(i, total, label, paths, out, args, say):
     def run(c):
         """The pipeline in its own session (Ctrl-C reaches only this command, which then stops it; its servers
         and workers die with it), watched until it exits. It makes, or without --resume clears, its folder."""
-        with open(log, "a") as con:
+        if cancelled():
+            raise Stop()
+        with open(log, "a", encoding="utf-8") as con:
             con.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(x for x in c if x.startswith('--re'))}\n")
             con.flush()
             kw = {} if args.verbose else {"stdout": con, "stderr": subprocess.STDOUT}
-            proc = subprocess.Popen(c, cwd=ROOT, preexec_fn=die_with_parent, start_new_session=True, **kw)
+            proc = runtime_os.popen(c, cwd=ROOT, preexec_fn=die_with_parent, start_new_session=True, **kw)
             bar = None if args.verbose else ProgressLine(shown, job, mode, args.offline, args.think)
             try:
                 while proc.poll() is None:
+                    if cancelled():
+                        raise Stop()
                     if bar:
                         bar.draw()
                     time.sleep(0.5)
@@ -328,6 +346,7 @@ def run_chapter(i, total, label, paths, out, args, say):
                     proc.wait(30)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    proc.wait()
                 if bar:
                     bar.newline()
                 raise
@@ -335,7 +354,7 @@ def run_chapter(i, total, label, paths, out, args, say):
                 bar.draw(final=True)
             return proc.returncode
 
-    with GpuLock(say):
+    with GpuLock(say, stopped=cancelled):
         # decided only now: while this command waited for the GPU, another may have made or finished this job
         resume = (job / "job.json").exists()
         finished = (job / "progress" / "_complete").exists()
@@ -344,21 +363,12 @@ def run_chapter(i, total, label, paths, out, args, say):
             say(f"  reusing the pages read and erased on {when}; translating again")
         elif resume:
             say("  resuming where it stopped")
-        sysl = subprocess.Popen(["bash", str(ROOT / "sys_log.sh"), str(jobs / f"{job.name}.sys")],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=die_with_parent)
-        try:
+        with system_log(jobs / f"{job.name}.sys"):
             # a finished chapter run again gets a new translation (--retranslate)
             code = run(cmd + (["--resume"] if resume else []) + (["--retranslate"] if finished else []))
             if code == 3:  # the job folder holds another eraser or private setting: this chapter starts over
                 say("  the job folder holds other settings: starting this chapter over")
                 code = run(cmd)
-        finally:
-            (jobs / f"{job.name}.sys").mkdir(parents=True, exist_ok=True)
-            (jobs / f"{job.name}.sys" / "stop").touch()
-            try:
-                sysl.wait(10)
-            except subprocess.TimeoutExpired:
-                sysl.kill()
     sm, fails = summary(job)
     if code in (0, 1) and out.exists():
         kept = sm["kept_untranslated"] if sm else 0
@@ -374,7 +384,7 @@ def run_chapter(i, total, label, paths, out, args, say):
             discard(job)
         return 1 if kept or code == 1 else 0
     if code == 5:  # over pipeline.LIMITS (a ZIP bomb, a giant page...): retrying won't help
-        reason = next((ln for ln in reversed(log.read_text(errors="replace").splitlines())
+        reason = next((ln for ln in reversed(log.read_text(encoding="utf-8", errors="replace").splitlines())
                        if ln.startswith("INPUT REFUSED")), "INPUT REFUSED") if log.exists() else "INPUT REFUSED"
         say(f"  REFUSED: {reason.removeprefix('INPUT REFUSED: ')}. Nothing was translated.")
         return 2
@@ -383,7 +393,7 @@ def run_chapter(i, total, label, paths, out, args, say):
         return 2
     say(f"  FAILED (pipeline exit {code}); run the same command again to retry from where it stopped. Log: {log}")
     if not args.private and log.exists():
-        for line in log.read_text(errors="replace").splitlines()[-8:]:
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]:
             say(f"    | {line}")
     return 2
 
@@ -437,7 +447,17 @@ def prune(jobs):
 
 
 def main(argv):
+    try:
+        with runtime_os.stop_event() as cancelled:
+            return _main(argv, cancelled)
+    except (Stop, Stopped):
+        print("stopped. Run the same command again to continue where it stopped.", flush=True)
+        return 130
+
+
+def _main(argv, cancelled):
     args = parse(argv)
+    args.cancelled = cancelled
     gone = prune(Path(args.jobs_dir).expanduser().resolve())
     if gone:
         print(f"removed {gone} old job folder{'s' if gone > 1 else ''} (finished more than {KEEP_DAYS} days ago, "
@@ -502,14 +522,14 @@ def main(argv):
         raise Stop()
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
+    if runtime_os.WINDOWS:
+        signal.signal(signal.SIGBREAK, stop)
     worst = 0
-    try:
-        for i, (label, paths, out) in enumerate(plan, 1):
-            out.parent.mkdir(parents=True, exist_ok=True)
-            worst = max(worst, run_chapter(i, len(plan), label, paths, out, args, say))
-    except Stop:
-        say("stopped. Run the same command again to continue where it stopped.")
-        return 130
+    for i, (label, paths, out) in enumerate(plan, 1):
+        if cancelled():
+            raise Stop()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        worst = max(worst, run_chapter(i, len(plan), label, paths, out, args, say))
     if len(plan) > 1:
         say(f"{len(plan)} chapters: " + ("all translated" if worst == 0 else
                                          "some pages kept untranslated" if worst == 1 else "some chapters failed"))
@@ -517,4 +537,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    runtime_os.configure_utf8()
+    runtime_os.protect_children()
     sys.exit(main(sys.argv[1:]))

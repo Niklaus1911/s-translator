@@ -60,7 +60,8 @@ import time
 import traceback
 import zipfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from pathlib import Path
+from contextlib import ExitStack
+from pathlib import Path, PurePosixPath
 
 # At most 2 ROCm hardware queues per process (set before torch loads; the servers inherit it). The card gives ROCm
 # 8 compute queues; PyTorch and a HIP sd-server at the default 4 each filled them, the GPU then time-sliced the
@@ -68,6 +69,9 @@ from pathlib import Path
 os.environ.setdefault("GPU_MAX_HW_QUEUES", "2")
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))  # -I drops the script's own folder; also needed in spawned workers
+import runtime_os  # noqa: E402
+
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 PADDLE = ROOT / "models/PaddlePaddle__PaddleOCR-VL-1.6-GGUF"
 HYMT = ROOT / "models/tencent__Hy-MT2-7B-GGUF/HY-MT2-7B-Q8_0.gguf"
@@ -87,9 +91,14 @@ def auto_workers():
     and the servers need ~5 GB beside them. A browser left open must not push the PC out of memory."""
     cores = max(1, (os.cpu_count() or 4) - 2)
     try:
-        avail = next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("MemAvailable")) / 2**20
+        if runtime_os.WINDOWS:
+            cores = min(61, cores)  # ProcessPoolExecutor's Windows limit
+            avail = runtime_os.win_native.available_gb()
+        else:
+            with open("/proc/meminfo", encoding="ascii") as info:
+                avail = next(int(l.split()[1]) for l in info if l.startswith("MemAvailable")) / 2**20
     except (OSError, StopIteration, ValueError):
-        return cores
+        return 1 if runtime_os.WINDOWS else cores
     return max(1, min(cores, int((avail - 5.0) / 0.8)))
 
 
@@ -97,6 +106,8 @@ def die_with_parent():
     """preexec_fn for a child server: the kernel stops it when the job dies (even by SIGKILL or a crash), so it
     can't stay behind holding VRAM. SIGKILL, not SIGTERM: llama-server ignores a SIGTERM while it is still
     loading its model and stayed behind with ~8.5 GB (2026-11-07); the servers and workers keep nothing."""
+    if runtime_os.WINDOWS:  # processes inherit a kill-on-close job at creation
+        return
     import ctypes
     ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
 
@@ -110,21 +121,19 @@ def durable_write(path, data):
         f.write(data.encode() if isinstance(data, str) else data)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    runtime_os.replace(tmp, path)
     sync_directory(path.parent)
 
 
 def sync_directory(path):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    runtime_os.sync_directory(path)
 
 
 def checkpoint(name):
     """Test hook for the resume tests: PIPELINE_KILL_AT=<name> kills the job right here, as a crash would."""
     if os.environ.get("PIPELINE_KILL_AT") == name:
+        if runtime_os.WINDOWS:
+            os._exit(137)  # no SIGKILL; bypass cleanup just as a crash would
         os.kill(os.getpid(), signal.SIGKILL)
 
 
@@ -151,7 +160,7 @@ def record_learned(job, names, glossary, added, glossary_too=True):
     names_learned, which this chapter added, by the glossary's path, for the apps' Review names
     (chapters.learned_names), and, once they are written (glossary_too), names_glossary holds them too (a resume
     compares the file with it). Digests only: with --private, job.json holds no page text."""
-    meta = json.loads((job / "job.json").read_text())
+    meta = json.loads((job / "job.json").read_text(encoding="utf-8-sig"))
     if glossary_too:
         was = meta.get("names_glossary")
         meta["names_glossary"] = {**(was if isinstance(was, dict) and was else name_digests(glossary)),
@@ -166,10 +175,10 @@ def sha256_of(paths):
     """One checksum over the input files (for a folder: every image in it, in name order)."""
     h = hashlib.sha256()
     for inp in map(Path, paths):
-        files = sorted((f for f in inp.rglob("*") if f.is_file()), key=lambda f: natural(str(f))) if inp.is_dir() \
+        files = sorted((f for f in inp.rglob("*") if f.is_file()), key=lambda f: natural(f.as_posix())) if inp.is_dir() \
             else [inp]
         for f in files:
-            h.update(str(f.relative_to(inp) if inp.is_dir() else f.name).encode("utf-8", "surrogateescape"))
+            h.update((f.relative_to(inp).as_posix() if inp.is_dir() else f.name).encode("utf-8", "surrogateescape"))
             with open(f, "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
@@ -178,7 +187,7 @@ def sha256_of(paths):
 
 class Progress:
     """Which page finished which step (read: detection, crops, OCR; erase; translate), kept in <job>/progress
-    so an interrupted job resumes where it stopped. A step's mark is written only after os.sync(): a mark
+    so an interrupted job resumes where it stopped. A step's mark is written only after flushing its outputs: a mark
     means the step's files are on disk. Files without one (written when a crash, a kill or a hang came, and
     after a hang often empty) are redone. Each lane also records the step it is in; a page that was in the same
     step when the job stopped twice is left out from then on (kept untranslated), so a page that hangs the PC
@@ -196,8 +205,19 @@ class Progress:
         for s in self.STEPS[self.STEPS.index(step):]:
             (self.d / f"{stem}.{s}").unlink(missing_ok=True)
 
+    def _outputs(self, stem, step):
+        # Windows has no sync(2). Enumerate just this page's cache, not files other lanes are still writing.
+        # Translation already uses durable_write() before its mark.
+        job = self.d.parent
+        if step == "read":
+            yield from (job / "detect").glob(f"{stem}.*")
+            yield from (f for f in (job / "crops" / stem).glob("*") if f.name != "skip.json")
+        elif step == "erase":
+            yield job / "erase" / f"{stem}.ours.png"
+            yield job / "erase" / f"{stem}.regions.json"
+
     def mark(self, stem, step):
-        os.sync()
+        runtime_os.sync_files(self._outputs(stem, step))
         durable_write(self.d / f"{stem}.{step}", "")
 
     def enter(self, lane, stem, step):
@@ -207,7 +227,7 @@ class Progress:
         (self.d / f"_current.{lane}").unlink(missing_ok=True)
 
     def left_out(self):
-        return {f.name[:-len(".left-out")]: f.read_text() for f in self.d.glob("*.left-out")}
+        return {f.name[:-len(".left-out")]: f.read_text(encoding="utf-8-sig") for f in self.d.glob("*.left-out")}
 
     def interrupted(self):
         """At a resume: the steps the lanes were in when the last run stopped -> [(step, stem, times)]."""
@@ -215,7 +235,7 @@ class Progress:
         lanes = sorted(self.d.glob("_current.*"))
         for f in lanes:
             try:
-                step, stem = f.read_text().split(" ", 1)
+                step, stem = f.read_text(encoding="utf-8-sig").split(" ", 1)
             except (OSError, ValueError):
                 f.unlink(missing_ok=True)
                 continue
@@ -223,7 +243,7 @@ class Progress:
                 f.unlink(missing_ok=True)
                 continue
             c = self.d / f"{stem}.{step}.stops"
-            times = (int(c.read_text() or 0) if c.exists() else 0) + 1
+            times = (int(c.read_text(encoding="utf-8-sig") or 0) if c.exists() else 0) + 1
             durable_write(c, str(times))
             if times >= 2:
                 durable_write(self.d / f"{stem}.left-out", f"{step}: stopped the job {times} times")
@@ -262,13 +282,13 @@ def forget_translation(job, prog):
     for f in list(prog.d.glob("*.translate")) + list(prog.d.glob("*.translate.stops")):
         f.unlink(missing_ok=True)
     for f in prog.d.glob("*.left-out"):  # a page left out while translating gets its chance with the new ones
-        if f.read_text().startswith("translate:"):
+        if f.read_text(encoding="utf-8-sig").startswith("translate:"):
             f.unlink(missing_ok=True)
     (prog.d / "_current.net").unlink(missing_ok=True)
     for f in ("translation.json", "translation_final.json"):
         (job / f).unlink(missing_ok=True)
     forget_lettering(job, prog)
-    os.sync()
+    runtime_os.sync_files()
     return len(list(prog.d.glob("*.erase")))
 
 
@@ -302,8 +322,8 @@ class Status:
                     "failed": len(self.failed)}
             try:
                 tmp = self.f.with_name("status.json.tmp")
-                tmp.write_text(json.dumps(data))
-                os.replace(tmp, self.f)
+                tmp.write_text(json.dumps(data), encoding="utf-8")
+                runtime_os.replace(tmp, self.f)
             except OSError:
                 pass
 
@@ -359,7 +379,7 @@ def check_inputs(inputs):
         elif inp.suffix.lower() in (".cbz", ".zip"):
             with zipfile.ZipFile(inp) as z:
                 total += check_archive(z)
-                pages += sum(1 for n in z.namelist() if Path(n).suffix.lower() in IMAGE_EXT and "__MACOSX" not in n)
+                pages += sum(1 for n in z.namelist() if PurePosixPath(n).suffix.lower() in IMAGE_EXT and "__MACOSX" not in n)
             continue
         else:
             sizes = [inp.stat().st_size]
@@ -393,18 +413,23 @@ def unpack(inputs, pages_dir, numbered=False):
     p001, p002... (numbered). Returns the pages [{"stem", "name", "ext"}] and the archive's other entries
     (ComicInfo.xml...) as [(name, bytes)]. Raises InputRefused for inputs over LIMITS."""
     check_inputs(inputs)
+    with ExitStack() as archives:
+        return _unpack(inputs, pages_dir, numbered, archives)
+
+
+def _unpack(inputs, pages_dir, numbered, archives):
     found, other = [], []
     for inp in map(Path, inputs):
         if inp.is_dir():
-            found += [(str(p.relative_to(inp)), p.read_bytes) for p in inp.rglob("*")
+            found += [(p.relative_to(inp).as_posix(), p.read_bytes) for p in inp.rglob("*")
                       if p.is_file() and p.suffix.lower() in IMAGE_EXT]
         elif inp.suffix.lower() in (".cbz", ".zip"):
-            z = zipfile.ZipFile(inp)
+            z = archives.enter_context(zipfile.ZipFile(inp))
             for info in z.infolist():
                 n = info.filename
                 if n.endswith("/") or "__MACOSX" in n:
                     continue
-                if Path(n).suffix.lower() in IMAGE_EXT:
+                if PurePosixPath(n).suffix.lower() in IMAGE_EXT:
                     found.append((n, lambda info=info, z=z: z.read(info)))
                 else:
                     other.append((n, z.read(info)))
@@ -416,12 +441,17 @@ def unpack(inputs, pages_dir, numbered=False):
         if numbered:
             stem = f"p{i:03d}"
         else:
-            stem = re.sub(r"[^A-Za-z0-9_-]+", "_", str(Path(name).with_suffix(""))).strip("_") or "page"
+            stem = re.sub(r"[^A-Za-z0-9_-]+", "_", str(PurePosixPath(name).with_suffix(""))).strip("_") or "page"
+        # Only the on-disk cache is renamed. ZIP member names remain as supplied, including case.
+        if runtime_os.WINDOWS:
+            stem = stem[:80]  # leave headroom for nested cache files, e.g. crops/<stem>/ocr_routed.json
+            if re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", stem, re.I):
+                stem = "_" + stem
         base, k = stem, 2
-        while stem in seen:
+        while (stem.lower() if runtime_os.WINDOWS else stem) in seen:
             stem, k = f"{base}_{k}", k + 1
-        seen.add(stem)
-        ext = Path(name).suffix.lower()
+        seen.add(stem.lower() if runtime_os.WINDOWS else stem)
+        ext = PurePosixPath(name).suffix.lower()
         data = read()
         check_page(data)
         page = {"stem": stem, "name": name, "ext": ext, "file": f"{stem}{ext}"}
@@ -495,11 +525,11 @@ def unpack_others(inputs):
     out = []
     for inp in map(Path, inputs):
         if inp.is_file() and inp.suffix.lower() in (".cbz", ".zip"):
-            z = zipfile.ZipFile(inp)
-            check_archive(z)
-            out += [(info.filename, z.read(info)) for info in z.infolist()
-                    if not info.is_dir() and "__MACOSX" not in info.filename
-                    and Path(info.filename).suffix.lower() not in IMAGE_EXT]
+            with zipfile.ZipFile(inp) as z:
+                check_archive(z)
+                out += [(info.filename, z.read(info)) for info in z.infolist()
+                        if not info.is_dir() and "__MACOSX" not in info.filename
+                        and PurePosixPath(info.filename).suffix.lower() not in IMAGE_EXT]
     return out
 
 
@@ -583,7 +613,7 @@ HANDOVER_S = 2.0  # the pause at each switch between PyTorch and llama-server wo
 def vram_used_mb():
     for f in sorted(Path("/sys/class/drm").glob("card*/device/mem_info_vram_used")):
         try:
-            return int(f.read_text()) // 2**20
+            return int(f.read_text(encoding="utf-8-sig")) // 2**20
         except (OSError, ValueError):
             pass
     return 0
@@ -809,7 +839,20 @@ class GpuLane:
 
 
 # ---------------------------------------------------------------- lettering (runs in the CPU pool's processes)
-def _worker_init():
+def _redirect_private(log):
+    """Cover native output as well as Python: a Windows console stream can retain its original handle."""
+    plog = open(log, "a", encoding="utf-8", errors="backslashreplace", buffering=1)
+    sys.stdout.flush(), sys.stderr.flush()
+    os.dup2(plog.fileno(), 1), os.dup2(plog.fileno(), 2)
+    if runtime_os.WINDOWS:
+        sys.stdout = sys.stderr = plog
+    else:
+        plog.close()
+
+
+def _worker_init(private_log=None):
+    if private_log:  # spawn is not fork: Windows does not inherit the parent's Python stream objects
+        _redirect_private(private_log)
     die_with_parent()  # a lettering process ends with its job
     import cv2
     cv2.setNumThreads(1)  # one page per process: OpenCV's own threads would only fight the other workers
@@ -817,6 +860,11 @@ def _worker_init():
 
 
 def _rss_gb():
+    if runtime_os.WINDOWS:
+        try:
+            return runtime_os.win_native.peak_rss_gb()
+        except OSError:
+            return 0.0  # an unavailable diagnostic is not a failed page
     import resource
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 2)  # the process's peak RAM, GB
 
@@ -848,8 +896,8 @@ def letter_final(stem, entry, size, measured, out_path):
         img.save(tmp, quality=92)
     else:
         img.save(tmp)
-    os.replace(tmp, out_path)
-    (letter.OUT / f"{stem}.layout.json").write_text(json.dumps(layout, indent=1))
+    runtime_os.replace(tmp, out_path)
+    (letter.OUT / f"{stem}.layout.json").write_text(json.dumps(layout, indent=1), encoding="utf-8")
     return {"stem": stem, "layout": layout, "measured": measured, "t": (t, time.time()), "rss": _rss_gb()}
 
 
@@ -877,6 +925,11 @@ class Inline:
 
 # ---------------------------------------------------------------- the job
 def main(argv):
+    with ExitStack() as stack:
+        return _main(argv, stack)
+
+
+def _main(argv, stack):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("inputs", nargs="+", help="a CBZ/ZIP, a folder of page images or image files: one chapter")
     ap.add_argument("-o", "--out", help="the output CBZ (default: <job>/<name>.en.cbz)")
@@ -910,7 +963,6 @@ def main(argv):
     ap.add_argument("--job", help="the job folder (default: app/out/jobs/<name>)")
     ap.add_argument("--vram", type=float, default=10.0, help="PyTorch's VRAM ceiling in GB (default: 10)")
     a = ap.parse_args(argv)
-    sys.path.insert(0, str(ROOT))  # (-I drops the script's own folder)
     import languages
     try:
         target = languages.lang(a.to)
@@ -931,6 +983,10 @@ def main(argv):
         os.environ.pop("DS_THINK", None)  # a DS_THINK in the shell means nothing to Hy-MT2
     if a.workers is None:
         a.workers = auto_workers()
+    elif a.workers <= 0:
+        ap.error("--workers must be positive")
+    elif runtime_os.WINDOWS:
+        a.workers = min(61, a.workers)
     art = a.art or {"fast": "lama", "quality": "flux"}[a.mode]
     if a.flux_steps != 4 and art != "flux":
         ap.error("--flux-steps is FLUX's setting; it applies to --mode quality (or --art flux)")
@@ -943,7 +999,7 @@ def main(argv):
     shown = "the output file" if a.private else out_cbz.name  # (--private: no chapter's name in the console)
     if a.script:  # (a finished translation in another language would be lettered and marked as this one)
         try:
-            langs = {e.get("lang", "en") for e in json.loads(Path(a.script).read_text()).values() if isinstance(e, dict)}
+            langs = {e.get("lang", "en") for e in json.loads(Path(a.script).read_text(encoding="utf-8-sig")).values() if isinstance(e, dict)}
         except (OSError, ValueError, AttributeError) as e:
             ap.error(f"--script can't be read ({type(e).__name__})")
         if langs - {target.code}:
@@ -957,10 +1013,9 @@ def main(argv):
         sys.exit(2)
     # one run at a time on a job folder: reletter.py (the owner's fixes, desktop app) takes the same lock, so a
     # page is never lettered again while this run deletes, writes or packs the pages (held until the run ends)
-    import fcntl
     job.parent.mkdir(parents=True, exist_ok=True)
-    job_lock = open(job.with_name(job.name + ".lock"), "w")
-    fcntl.flock(job_lock, fcntl.LOCK_EX)
+    job_lock = stack.enter_context(open(job.with_name(job.name + ".lock"), "a+b"))
+    runtime_os.lock(job_lock)
     # what the output depends on. Reading and erasing depend only on the pages, the eraser and --private (it
     # names the pages); the other settings only on translating and lettering, so a change there keeps them
     opts = {"art": art, "flux_steps": a.flux_steps if art == "flux" else None,
@@ -970,14 +1025,14 @@ def main(argv):
             "script": sha256_of([a.script]) if a.script else None}
     sha = sha256_of(a.inputs)
     try:  # the glossary as it is now: the job records it, and on resume a glossary that only gained names since
-        names_now = json.loads(Path(a.names).read_text()) if a.names else None  # (learned) is no other setting
+        names_now = json.loads(Path(a.names).read_text(encoding="utf-8-sig")) if a.names else None  # (learned) is no other setting
     except (OSError, ValueError):
         names_now = None
     names_digest = name_digests(names_now) if isinstance(names_now, dict) else None
     meta, retranslate, reletter = None, None, False
     if a.resume and (job / "job.json").exists():
         try:
-            meta = json.loads((job / "job.json").read_text())
+            meta = json.loads((job / "job.json").read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             meta = None
         old = dict(meta.get("options", {})) if meta else {}
@@ -995,7 +1050,7 @@ def main(argv):
             added = [k for k in names_now if digest(k) not in was]
             try:  # the source text of the pages already translated, as the requests had it (DeepSeek's also sends
                 done = json.loads((job / ("translation_final.json" if (job / "translation_final.json").exists()
-                                          else "translation.json")).read_text())  # the second OCR reading, alt)
+                                          else "translation.json")).read_text(encoding="utf-8-sig"))  # the second OCR reading, alt)
                 alt = opts["translator"] == "deepseek"
                 src = " ".join(f"{b.get('src', '')} {b.get('alt', '') if alt else ''}" for e in done.values()
                                for b in e.get("blocks", []))
@@ -1023,10 +1078,8 @@ def main(argv):
     # --private: everything the stages print (and the pool's processes, which inherit the descriptors) goes to
     # the job's private.log; the console gets say() only
     if a.private:
-        console = os.fdopen(os.dup(1), "w", buffering=1)
-        plog = open(job / "private.log", "a", buffering=1)
-        sys.stdout.flush(), sys.stderr.flush()
-        os.dup2(plog.fileno(), 1), os.dup2(plog.fileno(), 2)
+        console = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="backslashreplace", buffering=1)
+        _redirect_private(job / "private.log")
     else:
         console = sys.stdout
 
@@ -1077,7 +1130,8 @@ def main(argv):
         except InputRefused as e:
             print(f"INPUT REFUSED: {e}", flush=True)
             sys.exit(5)
-        os.sync()  # the pages are on disk before job.json says they are there
+        # Commit the staged pages before job.json says they are there.
+        runtime_os.sync_files(f for folder in ("pages", "source") for f in (job / folder).glob("*"))
         durable_write(job / "job.json", json.dumps({"sha256": sha, "options": opts, "revs": STEP_REVS, "pages": pages,
                                                     "names_glossary": names_digest}, indent=1))
         resumed = False
@@ -1106,7 +1160,9 @@ def main(argv):
     if a.sequential:
         pool = Inline()
     else:
-        pool = ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn"), initializer=_worker_init)
+        private_log = job / "private.log" if a.private and runtime_os.WINDOWS else None
+        pool = ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn"), initializer=_worker_init,
+                                   initargs=(private_log,))
         warm = [pool.submit(_warm) for _ in range(a.workers)]
     gpu = None
     if need_gpu:
@@ -1123,8 +1179,8 @@ def main(argv):
     translate.TARGET["code"] = target.code
     if names_unused:
         say(f"  the names glossary is for English: not used for {target.name}")
-    glossary = json.loads(Path(a.names).read_text()) if a.names else {}
-    given = json.loads(Path(a.script).read_text()) if a.script else None
+    glossary = json.loads(Path(a.names).read_text(encoding="utf-8-sig")) if a.names else {}
+    given = json.loads(Path(a.script).read_text(encoding="utf-8-sig")) if a.script else None
     # translations so far; after the shortening step, translation_final.json holds the finished script
     final_f = job / "translation_final.json"
     shortened = final_f.exists()
@@ -1194,7 +1250,8 @@ def main(argv):
         if step == "read" and isinstance(e, torch.OutOfMemoryError) and not p.get("scaled"):
             from PIL import Image
             src = job / "pages" / p.get("file", f"{p['stem']}{p['ext']}")
-            im = Image.open(src).convert("RGB")
+            with Image.open(src) as original:
+                im = original.convert("RGB")
             k = min(0.7, (8e6 / (im.width * im.height)) ** 0.5)
             if not p.get("source"):
                 (job / "source").mkdir(exist_ok=True)
@@ -1203,7 +1260,7 @@ def main(argv):
             im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS).save(
                 job / "pages" / f"{p['stem']}.png")
             p["file"], p["scaled"] = f"{p['stem']}.png", True
-            os.sync()
+            runtime_os.sync_files((job / "pages" / p["file"], job / "source" / p["source"]))
             durable_write(job / "job.json", json.dumps({"sha256": sha, "options": opts, "revs": STEP_REVS,
                                                         "pages": pages}, indent=1))
             return f"at {round(im.width * k)}x{round(im.height * k)} px"
@@ -1370,7 +1427,7 @@ def main(argv):
         return res
 
     from letter import chapter_sizes
-    dims = {s: tuple(json.loads((job / "detect" / f"{s}.json").read_text())["size"]) for s in stems
+    dims = {s: tuple(json.loads((job / "detect" / f"{s}.json").read_text(encoding="utf-8-sig"))["size"]) for s in stems
             if (job / "detect" / f"{s}.json").exists()}
 
     def sizes_now():  # one dialogue size for the chapter, scaled for pages at another resolution
@@ -1438,7 +1495,7 @@ def main(argv):
         for p in pages:
             f = final_path(p)
             if p["stem"] in done and p["stem"] not in failed and f.exists():
-                z.write(f, str(Path(p["name"]).with_suffix(f.suffix)))
+                z.write(f, str(PurePosixPath(p["name"]).with_suffix(f.suffix)))
             else:
                 z.write(job / "source" / p["source"] if p.get("source") else
                         job / "pages" / p.get("file", f"{p['stem']}{p['ext']}"), p["name"])
@@ -1447,7 +1504,7 @@ def main(argv):
             z.writestr(nm, data)
         if target.code != "en":  # (marked ours: a translation into a language the app reads is told from a raw)
             z.comment = languages.MARK + b" " + target.code.encode()
-    with open(tmp_cbz, "rb") as f:
+    with open(tmp_cbz, "rb+") as f:  # Windows _commit needs a writable handle
         os.fsync(f.fileno())
     if target.code in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
         try:
@@ -1456,7 +1513,7 @@ def main(argv):
             say(f"REFUSED: {e}")  # (the console, private or not: cli.py and the runner say why)
             sys.exit(2)
     else:
-        os.replace(tmp_cbz, out_cbz)
+        runtime_os.replace(tmp_cbz, out_cbz)
     clock.add("main", "write cbz", "-", t, time.time())
 
     total = time.time() - clock.t0
@@ -1502,4 +1559,6 @@ def main(argv):
     return 0 if not failed else 1
 
 if __name__ == "__main__":
+    runtime_os.configure_utf8()
+    runtime_os.protect_children()
     sys.exit(main(sys.argv[1:]))

@@ -11,6 +11,8 @@ import os
 import errno
 from pathlib import Path
 
+import runtime_os
+
 ROOT = Path(__file__).resolve().parent
 NOTO = ROOT / "models" / "fonts_noto"  # fetched by setup.sh (models.json, group "fonts")
 SHAPED = ("arabic", "hebrew", "indic", "tibetan")  # scripts set only with Pillow's raqm layout (right to left, shaping)
@@ -207,18 +209,22 @@ def stranger(path, code):
 
 
 def too_long(path):
-    """Whether a translation's file name, or the temp file written beside it (.part), passes 255 bytes."""
-    return len(os.fsencode(Path(path).name + ".part")) > 255
+    """Allow space for the staging suffix within the filesystem's component limit."""
+    return runtime_os.name_length(Path(path).name + ".part") > 255
 
 
 def _renameat2(old, new, flags):
     """Linux's renameat2 (glibc >= 2.28): flags 1 = RENAME_NOREPLACE (fails if new exists), 2 = RENAME_EXCHANGE (swaps
     the two names). OSError as the system gives it, or ENOSYS/EINVAL where the file system can't."""
+    if runtime_os.WINDOWS:
+        if flags == 1:  # Unlike POSIX rename, Windows rename always refuses an occupied destination.
+            os.rename(old, new)
+            return
+        raise OSError(errno.ENOSYS, "atomic exchange not available")
     import ctypes
-    import os
     libc = ctypes.CDLL(None, use_errno=True)
     if not hasattr(libc, "renameat2"):
-        raise OSError(38, "renameat2 not available")
+        raise OSError(errno.ENOSYS, "renameat2 not available")
     if libc.renameat2(-100, os.fsencode(old), -100, os.fsencode(new), flags) != 0:  # (-100: AT_FDCWD)
         e = ctypes.get_errno()
         raise OSError(e, os.strerror(e))
