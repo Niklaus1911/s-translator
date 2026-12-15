@@ -924,7 +924,28 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 # glyph pixels, where it can be an outline or anti-aliased fringe. The later
                 # safety margin still gives LaMa enough context without painting the whole box.
                 if g.any() and (ink & g).sum() < g.sum():
-                    ink |= (diff & dilate(g, 12))
+                    nearby = diff & dilate(g, 12)
+                    # A sharp line or drawing close to the text can also be part of that
+                    # residual. It is protected unless it touches the glyph core itself. The
+                    # normal eight-pixel write margin still covers a text outline around g.
+                    colour = np.median(img[g], 0).astype(np.float32)
+                    same_ink = np.abs(img.astype(np.float32) - colour).max(2) <= 80
+                    edge = diff & dilate(g, 4) & ~g
+                    outline = np.zeros_like(g)
+                    if edge.any():
+                        ep = img[edge].astype(np.int32)
+                        bins = (ep // 16) @ np.array([256, 16, 1])
+                        colours = np.unique(bins)
+                        medians = np.array([np.median(ep[bins == b], 0) for b in colours])
+                        # The outline is a contrasting colour beside the glyph. A residual
+                        # from the fitted background is usually close to the sampled background,
+                        # even when its absolute error is large.
+                        distance = np.abs(medians - np.median(px, 0)).max(1)
+                        edge_colour = medians[np.argmax(distance)]
+                        if distance.max() > 40:
+                            outline = np.abs(img.astype(np.float32) - edge_colour).max(2) <= 40
+                    nearby &= same_ink | outline | dilate(g, 3)
+                    ink |= nearby
                     ink |= g
             # punctuation the detector's box missed (a leading "…", a trailing "!"): inside a balloon that the
             # second detector found, small marks of the text's colour within about one character of the box
