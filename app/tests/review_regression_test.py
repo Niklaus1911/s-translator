@@ -34,7 +34,7 @@ class ReviewRegressions(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()  # (Windows: TEMP may be a short 8.3 path; cli resolves to the long one)
 
     def test_force_preserves_unmarked_explicit_input(self):
         for code in ("en", "fr"):
