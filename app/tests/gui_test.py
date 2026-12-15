@@ -266,8 +266,9 @@ def main():
 
     # Translate, then Stop part-way through the first chapter; its pages show how far each has come
     win.select(a)
-    win.start()
-    wait(app, "ch1 reading", lambda: a.st is not None and a.st["read"] >= 3)
+    with patch.dict(os.environ, FAKE_HOLD_BEFORE_READ=str(N)):
+        win.start()
+        wait(app, "ch1 reading", lambda: a.st is not None and a.st["read"] >= 3)
     wait(app, "ch1's pages, live", lambda: win.pages.count() == N and any(
         t.endswith(("erased", "…")) for t in texts_of(win)))
     assert any(win.pages.item(r).data(gui.KIND) == "working" for r in range(N))  # (outlined: the page in work)

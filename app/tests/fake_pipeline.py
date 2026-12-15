@@ -127,6 +127,11 @@ def main(argv):
     for i, p in enumerate(pages, 1):
         if not prog.done(p["stem"], "read"):
             prog.enter("gpu", p["stem"], "read")
+            # Stop/Resume tests inspect several real previews over HTTP or Qt. Hold the final read
+            # while the controls are exercised instead of racing image encoding on a loaded host.
+            if os.environ.get("FAKE_HOLD_BEFORE_READ") == str(i):
+                time.sleep(90)  # the real CLI must terminate this process, not release a test latch
+                raise TimeoutError("test did not stop the fake pipeline during the last read")
             time.sleep(s)
             prog.mark(p["stem"], "read")
             if os.environ.get("FAKE_CRASH"):

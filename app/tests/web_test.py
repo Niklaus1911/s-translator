@@ -27,6 +27,7 @@ import time
 import urllib.parse
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 APP = Path(__file__).resolve().parent.parent
 os.environ["S_TRANSLATOR_PIPELINE"] = str(APP / "tests" / "fake_pipeline.py")
@@ -406,9 +407,10 @@ def main(argv):
     assert b.ask("GET", f"/api/chapter/{one['id']}/view/1/original?w=%C2%B2", raw=True)[0] == 200
 
     # --- Translate, then Stop part-way through the first chapter
-    st = b.post("/api/start")["state"]
-    assert st["active"] and st["current"] == one["id"], st["current"]
-    wait("ch1 reading", lambda: (b.chapter(one["id"])["counts"] or [0, 0])[1] >= 3)
+    with patch.dict(os.environ, FAKE_HOLD_BEFORE_READ=str(N)):
+        st = b.post("/api/start")["state"]
+        assert st["active"] and st["current"] == one["id"], st["current"]
+        wait("ch1 reading", lambda: (b.chapter(one["id"])["counts"] or [0, 0])[1] >= 3)
     c1 = b.chapter(one["id"])
     assert c1["state"] == "running" and c1["live"] and c1["started"] and 0 < c1["frac"] < 1, c1
     assert c1["badge"][0] == "run" and c1["badge"][2].startswith("Translating · "), c1["badge"]
