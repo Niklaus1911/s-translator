@@ -91,6 +91,14 @@ def main():
         plain = lambda im: calls.append(1) or f"crop {im.width - 10}"
         got3 = ocr_route.reader(lambda name: plain)("page", "cpt-flex", files[:4], boxes)
         expect("an engine without .batch reads crop by crop", calls == [1, 1, 1, 1] and got3["03.png"] == "crop 3")
+        short = lambda ims: ["only one"]
+        try:
+            ocr_route.reader(lambda name: types.SimpleNamespace(batch=short))("page", "broken", files[:2], boxes)
+        except ValueError as e:
+            expect("a short batch result raises a clear error", str(e) ==
+                   "OCR engine 'broken' returned 1 readings for 2 crops")
+        else:
+            expect("a short batch result raises a clear error", False)
     # the pipeline's timer: a batch counts as that many calls, and only a model with .batch has one
     prof = {}
     timed = pipeline.Timed(one, "read: ocr hayai", prof)
