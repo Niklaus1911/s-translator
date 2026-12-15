@@ -501,6 +501,8 @@ def learn(path, names):
     JSON object of strings).
     -> the names added {source: English}; OSError if the file can't be written (it is then as it was)"""
     p = Path(path).expanduser().resolve()
+    if p.parent == (ROOT / "glossaries").resolve():  # (never locked either: on Windows the lock is a file there)
+        return {}
     with glossary_lock(p):
         have = learnable(p)  # read again: it may have been edited while the chapter ran
         new = {k: v for k, v in names.items() if have is not None and k not in have and not k.endswith(HONORIFICS)}
