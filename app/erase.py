@@ -940,7 +940,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                             outline = np.abs(img.astype(np.float32) - edge_colour).max(2) <= 40
                     if outline.any():
                         outline &= diff & dilate(g, 12)
-                        n_outline, outline_labels = cv2.connectedComponents(outline.astype(np.uint8))
+                        _, outline_labels = cv2.connectedComponents(outline.astype(np.uint8))
                         touching = np.unique(outline_labels[dilate(g, 1)])
                         outline = np.isin(outline_labels, touching[touching > 0])
                     ink |= outline
