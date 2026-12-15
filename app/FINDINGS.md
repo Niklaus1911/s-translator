@@ -3770,6 +3770,49 @@ unused by the product; it was removed on 2026-11-12 as dead code.
   - Japanese-only engines must never see Korean (they output garbage). Everything else
 (detection, plain/paper/tag fills, translation, lettering) is the same in both modes.
 
+## Fast mode quality and CPU cost (2026-12-15)
+
+Comparison base: `4bb41ce`. These are CPU checks, not new chapter-wide ROCm timing or full-translation scores.
+The app still uses the same OCR engines, translation models and normal request count.
+
+- **Reader:** preserve horizontal dialogue and separate balloon lobes; retain the multilingual reading when
+  CPT-flex is empty or a Latin-heavy line contains CJK letters. On eight fixed, manually annotated
+  Pepper&Carrot balloons, shuffled line boxes with three glyph thresholds grouped 0/8 correctly on the base
+  and 8/8 on the new reader at each threshold (22 lines; grouping alone, not OCR recognition).
+  Archived OCR routing replay was identical on all 61 existing engine records (46 JA, 13 ZH, 2 KO).
+- **Translation:** retain names and figures during shortening and remove only strongly corroborated
+  overlapping duplicate reads. Offline Hy-MT2 retries only invalid lines in a structurally valid keyed
+  reply. On 32 aligned checked-in source/English lines, stubbed clean inputs used identical requests and
+  output. With one deliberate null in each of 32 runs, all repaired text matched while local completion
+  calls fell from 584 to 64. No live model or paid request was used for this test.
+- **Fast erasing:** pinned anime LaMa on CPU, 16 controlled text overlays on eight Pepper&Carrot pages
+  (David Revoy, CC BY 4.0). RGB MAE on the type and adjacent 16 px went from 27.701 to 15.461;
+  15 cases improved, one tied, and 5/6 false flat-card fills were fixed. Barely changed high-contrast ink
+  pixels fell from 16,407 to 2,044 of 57,103. The tradeoff: all-case rim MAE rose slightly (6.650→6.739)
+  because more missed outlines got inpainted. On the ten cases that used LaMa in both versions, rim MAE
+  improved (10.598→9.807), ink error was unchanged, and no pixels changed outside the evaluation rim.
+  This is known-background reconstruction, not end-to-end OCR or a subjective art score.
+  To replay from `app/`: extract `git show 4bb41ce:app/erase.py` to `out/before.py` and run
+  `.venv/bin/python -I benchmarks/fast_art.py --before out/before.py` with the pinned LaMa checkpoint.
+  The eraser also protects nearby non-text/SFX/English regions and sizes complete components before
+  recovering missed punctuation, rather than counting a clipped bit of line art as punctuation.
+- **Lettering quality:** on the previously reported demo, 5/5 translated name labels fit within their cards,
+  with outside-face edits falling from 1,682 pixels to none across the five hand-annotated faces.
+  Names kept their ink colour rather than taking colour from the frame. The test used the real CPU detection
+  and erasing stack, with manually supplied text; it did not test translation accuracy. The nonredistributable
+  demo image and its derivatives are not included. The repository test uses synthetic cards.
+- **Unpack:** eight bundled 2481×3503 JPEGs went from a 1,260 ms CPU median to 28 ms, with identical
+  page records and bytes. This does not accelerate OCR itself: upright, opaque JPEG/WebP pages simply no
+  longer decode twice. Orientation, alpha and late PNG EXIF still take the normalization path. Broken JPEG
+  data still leaves the original bytes intact in the output on fresh and resumed jobs.
+- **Lettering CPU:** the nearest-box ownership map preserves OpenCV's distances and the earlier block's
+  priority in exact ties. Ten fixed boxes on a 2481×3503 page: median 675→525 ms (−22%); process peak RSS
+  through the kernel 241→142 MiB (−41%, not total chapter memory). Output labels are byte-exact after
+  conversion to a common dtype. Two detector-derived public pages also gave identical owner labels.
+  Both timing rows use the medians of six fresh subprocesses per arm (ABBA ×3), not a full chapter run.
+  From `app/`: `.venv/bin/python -I benchmarks/fast_speed.py /path/to/4bb41ce/app 3`.
+
+
 ## Open items
 1. Translation step (DeepSeek): per-block text from the automatic grouping, both OCR readings for ZH/KO, and
    a shorter rewrite for blocks flagged `tight`, with the space as a character budget. A one-word block
@@ -3784,8 +3827,8 @@ unused by the product; it was removed on 2026-11-12 as dead code.
    One more hang since, on ROCm with the PC in use (2026-11-13, "Fifth hard hang"): cause not known.
 7. ~~A sound effect the detector doesn't tag as onomatopoeia is erased and translated like dialogue~~ fixed
    for sound effects drawn as repetition (see "Sound effects the detector misses").
-8. From the look at every finished page (2026-11-13, "A look at every finished page"): text on a card (name
-   tags) is set larger than the card. (Fixed: the balloon with a soft edge, "A balloon with a soft edge"; a name
+8. ~~Text on a card (name tags) is set larger than the card~~ fixed for detected closed card faces (see
+   "Fast mode quality and CPU cost"). (Fixed: the balloon with a soft edge, "A balloon with a soft edge"; a name
    spelled two ways within a chapter and shortening that loses a name, "Names within a chapter".)
 9. A line that fits nowhere keeps its original text without being offered to the shortening step ("A subtitle
    strip under a dark picture").

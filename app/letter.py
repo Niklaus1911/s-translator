@@ -670,6 +670,30 @@ def source_char_size(stem, files, boxes):
     return math.sqrt(a / (1.4 * n))
 
 
+def block_owners(shape, boxes):
+    """The nearest text box at each pixel. Keep OpenCV's exact 3x3 distances and ties to the earlier box.
+    Reuse the scratch arrays across blocks and free them before the page's balloon masks are built."""
+    if not boxes:
+        return None
+    owner = np.zeros(shape, np.min_scalar_type(len(boxes) - 1))
+    if len(boxes) == 1:
+        return owner
+    mask = np.ones(shape, np.uint8)
+    distance = np.empty(shape, np.float32)
+    closer = np.empty(shape, bool)
+    for i, (x0, y0, x1, y1) in enumerate(boxes):
+        mask[y0:y1, x0:x1] = 0
+        if i == 0:
+            best = cv2.distanceTransform(mask, cv2.DIST_L2, 3)
+        else:
+            cv2.distanceTransform(mask, cv2.DIST_L2, 3, dst=distance)
+            np.less(distance, best, out=closer)
+            owner[closer] = i
+            np.minimum(best, distance, out=best)
+        mask[y0:y1, x0:x1] = 1
+    return owner
+
+
 def letter_page(stem, script, page_size_override=None, measured=None, measure_only=False):
     """Letter one page. measured: a dict shared by the two passes of a chapter run, holding each block's largest
     fitting size (the expensive search) so the second pass reuses it. measure_only: stop once the page size is
@@ -738,20 +762,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
 
     # space allocation: every page pixel belongs to the nearest text block (by distance to its original box),
     # so expanded regions of neighbouring blocks can never overlap
-    # (running minimum: same result as an argmin over a stack of all distance maps, ties to the earlier block,
-    # but memory for one map instead of one per block)
-    owner, best_d = None, None
-    for i, b in enumerate(blocks):
-        mk = np.ones((H, W), np.uint8)
-        x0, y0, x1, y1 = b["box"]
-        mk[y0:y1, x0:x1] = 0
-        d = cv2.distanceTransform(mk, cv2.DIST_L2, 3)
-        if owner is None:
-            owner, best_d = np.zeros((H, W), np.int64), d
-        else:
-            closer = d < best_d
-            owner[closer] = i
-            best_d = np.where(closer, d, best_d)
+    owner = block_owners((H, W), [b["box"] for b in blocks])
 
     # bubbles the detector missed: in the erased page, the plain area around the text enclosed by a drawn
     # outline (flood region bounded by edges) is a balloon if it is compact and uniform in colour
@@ -804,7 +815,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             # the inside is at least 80% of the text's box, or half of it for a balloon several letters across: a
             # balloon its text fills (vertical text in a thought cloud) has an inside smaller than the detector's
             # box, which reaches into the outline (0.67-0.73, ~150 px across, measured 2026-11-07). Small name
-            # labels trace to 0.51-0.66 of their box but are only one letter high and are better set as free text
+            # labels trace to 0.51-0.66 of their box too; look for their actual paper separately (printed_label)
             lo = 0.5 if min(cy1 - cy0, cx1 - cx0) >= 4 * base else 0.8
             if not (lo * area_box <= comp.sum() <= limit):
                 return None
@@ -844,6 +855,54 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         return filled
 
     # 2) the region each block may use
+    reg = ERASE / f"{stem}.regions.json"
+    regions = json.loads(reg.read_text()) if reg.exists() else []  # optional for old jobs and standalone lettering
+    cards = [r["box"] for r in regions if r.get("method") == "card" and not r.get("in_bubble")]
+
+    def printed_label(i, b):
+        """A name on a small, bordered card belongs inside the paper, not across the frame. The eraser's
+        'card' fill alone isn't enough (it works on open paper too): require a closed, nearly rectangular
+        patch of the erased colour, about the size of the text box. Leave the clip and folded corners out."""
+        x0, y0, x1, y1 = b["box"]
+        w, h = x1 - x0, y1 - y0
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        if not (0 < h < w and cx < W and cy < H):
+            return None
+        if not any(left <= cx < right and top <= cy < bottom for left, top, right, bottom in cards):
+            return None
+        y, u, x, r = window((H, W), [(y0, y1, x0, x1)], h + 2)
+        sub = erased[y:u, x:r]
+        box = np.s_[y0 - y:y1 - y, x0 - x:x1 - x]
+        col = np.median(sub[box].reshape(-1, 3), 0).astype(np.int16)
+        like = np.abs(sub.astype(np.int16) - col).max(2) < 20
+        _, lab, stats, _ = cv2.connectedComponentsWithStats(like.astype(np.uint8), connectivity=4)
+        k = lab[cy - y, cx - x]
+        if not k:
+            return None
+        a, t, width, height, area = (int(v) for v in stats[k])
+        if (not a or not t or a + width == sub.shape[1] or t + height == sub.shape[0]
+                or height > 3 * base or width < 1.5 * height or area < 0.9 * width * height or area > 3 * w * h):
+            return None
+        face = lab == k
+        if face[box].mean() < 0.5:
+            return None
+        # A detector can take the coloured frame for part of the name. Sample only strokes the eraser
+        # removed inside the card, favouring the solid stroke over its lighter antialiasing.
+        original = orig[y:u, x:r][box]
+        change = np.abs(original.astype(np.int16) - sub[box]).max(2)
+        ink = face[box] & (change > 20)
+        if ink.sum() < 12:
+            return None
+        b["color"] = np.median(original[ink & (change >= np.percentile(change[ink], 60))], 0)
+        b["ring"] = None  # the frame isn't an outline; add contrast only when the ink itself needs it
+        if abs(lum(col) - lum(b["color"])) < 90:
+            b["ring"] = (255, 255, 255) if lum(b["color"]) < 128 else (0, 0, 0)
+        face &= owner[y:u, x:r] == i
+        b["label"] = x, y, face
+        region = np.zeros((H, W), bool)
+        region[y:u, x:r] = erode(face, max(1, round(0.06 * height)))
+        return region
+
     def caption_box(b, pan):
         """The flat, non-paper area a free block's text sits in (its erased box is one uniform colour, not
         white): the rectangle of that colour around the text, inside the block's panel and clear of other
@@ -957,13 +1016,16 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     from scipy.ndimage import binary_fill_holes
     bub_box = {}
     for i, b in enumerate(blocks):
-        bm = bubbles[b["bubble"]] if b["bubble"] is not None else traced_balloon(b)
+        label = printed_label(i, b) if cards and b["bubble"] is None else None
         if b["bubble"] is not None:
+            bm = bubbles[b["bubble"]]
             if b["bubble"] not in bub_box:
                 bub_box[b["bubble"]] = mask_box(bm)
             bb = bub_box[b["bubble"]]
-        elif bm is not None:
-            bb = mask_box(bm)
+        else:
+            bm = traced_balloon(b) if label is None else None
+            if bm is not None:
+                bb = mask_box(bm)
         if bm is not None:
             # margin from the balloon's own thickness where the text sits (its inscribed radius there), not from
             # the mask's bounding box, which a tail or a connector to the next balloon can make much larger.
@@ -1013,6 +1075,9 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             b["R"] = np.zeros((H, W), bool)
             b["R"][E[0]:E[1], E[2]:E[3]] = erode(bm[E[0]:E[1], E[2]:E[3]], m) & (owner[E[0]:E[1], E[2]:E[3]] == i)
             b["kind"] = "bubble" if b["bubble"] is not None else "traced"
+        elif label is not None:
+            b["R"] = label
+            b["kind"] = "card"
         else:
             b["R"] = free_region(i, b)
             b["kind"] = "free"
@@ -1033,8 +1098,39 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             b["rot"] = (c0, b["tilt"])
 
     # 3) sizing in two passes: largest size each block can take, then one page size for all of them
+    def positions(lay, cx):
+        # one centre axis for all lines (as a letterer sets them): the balloon centre, shifted just enough that
+        # every line fits centred on it; only if no common axis exists is each line clamped on its own
+        lo = max(a + lw / 2 for _, (a, bb, _), lw in lay["lines"])
+        hi_ax = min(bb - lw / 2 for _, (a, bb, _), lw in lay["lines"])
+        axis = min(max(cx, lo), hi_ax) if lo <= hi_ax else cx
+        pos = []  # (text, x, y, font): runs of text on their baselines
+        for segs, (a, bb, base_y), lw in lay["lines"]:
+            xl = min(max(axis - lw / 2, a), bb - lw)  # line centred on the axis, inside its interval
+            for t, st, off in segs:
+                pos.append((t, xl + off, base_y, lay["fonts"][st]))
+        return pos
+
+    def stroke_width(b, size, outline):
+        if outline:
+            return max(2, int(round((0.16 if b["kind"] == "free" else 0.13) * size)))
+        # slight embolden for large sizes (1 px from ~34 px), more for shouts; small text stays crisp
+        return max(1, int(round(0.03 * size))) if b["shout"] else int(0.03 * size)
+
     def do_fit(b, size, lv):
-        return fit(b["R"], b["words"], size, b["cx"], b["cy"], hyphenate=lv)
+        lay = fit(b["R"], b["words"], size, b["cx"], b["cy"], hyphenate=lv)
+        if lay and b["kind"] == "card":
+            # On a small label a single accent, italic overhang or stroke can cross the frame even when its
+            # advance fits. Try the actual ink in this small window; take a smaller size rather than clip it.
+            left, top, face = b["label"]
+            ink = Image.new("L", (face.shape[1], face.shape[0]))
+            pen = ImageDraw.Draw(ink)
+            sw = stroke_width(b, size, b["ring"])
+            for text, x, y, fnt in positions(lay, b["cx"]):
+                pen.text((x - left, y - top), text, font=fnt, fill=255, anchor="ls", stroke_width=sw, **kw())
+            if np.asarray(ink)[~face].any():
+                return None
+        return lay
 
     def max_size(b, lv, hi, lo=None):
         lo = min_size if lo is None else lo
@@ -1094,7 +1190,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             if m0 is not None:
                 break  # level 2 is only for blocks that do not fit at all
     for i, b in enumerate(blocks):
-        if b["max"] is None and b["kind"] != "free" and b["words"]:  # nothing fits in the balloon even with hyphens
+        if b["max"] is None and b["kind"] in ("bubble", "traced") and b["words"]:  # not across a card's frame
             b["R"], b["kind"], b["hyph"] = free_region(i, b), "free", 0
             b["R_page"], b["rot"] = b["R"], None  # background and outline are judged on the region actually used
             b["max"] = max_size(b, 0, hi_b(b))
@@ -1146,7 +1242,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         if lay is None and size != b["max"]:  # the final size was never tested on its own; the max is known to fit
             size = b["max"]
             lay = final_layout(b, size)
-        if lay is None and b["kind"] != "free":  # its text is already erased: set it next to the balloon, not nowhere
+        if lay is None and b["kind"] in ("bubble", "traced"):  # its text is already erased: set it next to the balloon
             b["R"], b["kind"], b["hyph"] = free_region(i, b), "free", 0
             b["R_page"], b["rot"] = b["R"], None
             m = max_size(b, 0, hi_b(b))
@@ -1159,29 +1255,21 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             print(f"  ! no layout at {size} px: {b['text'][:40]!r} kind={b['kind']}; original text kept")
             keep_source(b)
             continue
-        cx = b["cx"]
         # colours: keep the original text colour; outline if the original had one or the text is over art
         tc = tuple(int(v) for v in b["color"])
         bgpx = erased[b["R_page"]]
         bg = np.median(bgpx, 0)
         busy = float(lum(bgpx).std())
         outline = None
-        if b["ring"] is not None and abs(lum(b["ring"]) - lum(tc)) > 80 and abs(lum(b["ring"]) - lum(bg)) > 18:
+        if b["kind"] == "card":
+            outline = b["ring"]
+        elif b["ring"] is not None and abs(lum(b["ring"]) - lum(tc)) > 80 and abs(lum(b["ring"]) - lum(bg)) > 18:
             outline = tuple(int(v) for v in b["ring"])
         elif b["kind"] == "free" and (busy > 22 or abs(lum(bg) - lum(tc)) < 90):
             outline = (255, 255, 255) if lum(tc) < 128 else (0, 0, 0)
         # where will the letters land? if drawn lines (panel art, speed lines, screentone) pass behind them,
         # give the text a white (or black) halo so it stays readable, the way scanlators do
-        pos = []  # (text, x, y, font): runs of text on their baselines
-        # one centre axis for all lines (as a letterer sets them): the balloon centre, shifted just enough that
-        # every line fits centred on it; only if no common axis exists is each line clamped on its own
-        lo = max(a + lw / 2 for _, (a, bb, _), lw in lay["lines"])
-        hi_ax = min(bb - lw / 2 for _, (a, bb, _), lw in lay["lines"])
-        axis = min(max(cx, lo), hi_ax) if lo <= hi_ax else cx
-        for segs, (a, bb, base_y), lw in lay["lines"]:
-            xl = min(max(axis - lw / 2, a), bb - lw)  # line centred on the axis, inside its interval
-            for t, st, off in segs:
-                pos.append((t, xl + off, base_y, lay["fonts"][st]))
+        pos = positions(lay, b["cx"])
         foot = Image.new("L", (W, H), 0)
         fd = ImageDraw.Draw(foot)
         for text, x, y, fnt in pos:
@@ -1189,18 +1277,15 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         if b["rot"]:  # footprint back in page coordinates
             foot = foot.rotate(b["rot"][1], center=b["rot"][0], resample=Image.NEAREST)
         text_box = foot.getbbox()  # where the letters are on the page (the desktop app outlines it in Edit text)
-        foot = dilate_local(np.asarray(foot) > 0, max(2, size // 6))
-        under = erased[foot]
-        crossing = int((np.abs(lum(under) - lum(bg)) > 60).sum()) if len(under) else 0  # line-art pixels
-        if outline is None and crossing > max(12, 0.002 * len(under)):
-            outline = (255, 255, 255) if lum(tc) < 128 else (0, 0, 0)
-        if outline:
-            sw = max(2, int(round((0.16 if b["kind"] == "free" else 0.13) * size)))
-            fill_stroke = outline
-        else:
-            # slight embolden for large sizes (1 px from ~34 px), more for shouts; small text stays crisp
-            sw = max(1, int(round(0.03 * size))) if b["shout"] else int(0.03 * size)
-            fill_stroke = tc
+        crossing = 0  # a label's ink is already checked against the paper; padding it would pick up the frame
+        if b["kind"] != "card":
+            foot = dilate_local(np.asarray(foot) > 0, max(2, size // 6))
+            under = erased[foot]
+            crossing = int((np.abs(lum(under) - lum(bg)) > 60).sum()) if len(under) else 0  # line-art pixels
+            if outline is None and crossing > max(12, 0.002 * len(under)):
+                outline = (255, 255, 255) if lum(tc) < 128 else (0, 0, 0)
+        sw = stroke_width(b, size, outline)
+        fill_stroke = outline or tc
         if b["rot"]:
             layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
             ld = ImageDraw.Draw(layer)

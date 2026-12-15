@@ -233,7 +233,7 @@ class Progress:
 # 4: LaMa no longer sees a mirror image of the text it erases; 5: a line that starts with its speaker's name is
 # not a repeated sound. read 2: a crop with nothing to read is not text; 3: a line of which only a piece was
 # boxed is read whole (make_crops.unread_line)
-STEP_REVS = {"read": 3, "erase": 5}
+STEP_REVS = {"read": 4, "erase": 6}
 IMAGE_OPTS = ("art", "flux_steps", "private")  # what reading and erasing depend on: a change starts the job over
 LETTER_OPTS = ("format",)        # what only the lettered pages depend on: a change letters them again
 # every other option is the translation's: a change translates again, keeping the pages read and erased
@@ -433,10 +433,14 @@ def normalized(data):
     (on white, the paper; converting to RGB would make it black), 16- and 32-bit pixels (to 8-bit; converting
     clips them to white). A file that can't be read is left alone: its page fails and is kept as it was."""
     import io
-    import numpy as np
     from PIL import Image, ImageOps
     try:
         im = Image.open(io.BytesIO(data))
+        # JPEG and WebP expose orientation (including XMP) and alpha in the header. Don't spend a whole
+        # decode just to return the same bytes. PNG can have EXIF *after* the pixels: let Pillow load it.
+        if (im.format in ("JPEG", "WEBP") and im.mode in ("L", "RGB", "CMYK")
+                and "transparency" not in im.info and im.getexif().get(0x0112, 1) in (0, 1)):
+            return None
         im.load()
     except Exception:
         return None
@@ -447,7 +451,21 @@ def normalized(data):
         return None
     if rotated:
         im = ImageOps.exif_transpose(im)
+    if im.mode == "CMYK":
+        # A rotated print JPEG needs a PNG working copy. PNG can't store CMYK, and its RGB
+        # pixels must never be tagged with the original ink profile.
+        profile = im.info.pop("icc_profile", None)
+        if profile:
+            from PIL import ImageCms
+            try:
+                im = ImageCms.profileToProfile(im, io.BytesIO(profile), ImageCms.createProfile("sRGB"),
+                                               outputMode="RGB")
+            except (ImportError, ImageCms.PyCMSError):
+                pass  # no LittleCMS, or the embedded profile is unusable
+        if im.mode == "CMYK":
+            im = im.convert("RGB")
     if deep:
+        import numpy as np
         a = np.asarray(im).astype(np.float64)
         if im.mode.startswith("I;16"):
             a = a / 257.0
@@ -1042,7 +1060,7 @@ def main(argv):
         durable_write(job / "job.json", json.dumps(meta, indent=1))
     if meta is None:
         try:
-            pages, _ = unpack(a.inputs, job / "pages", numbered=a.private)
+            pages = unpack(a.inputs, job / "pages", numbered=a.private)[0]
         except InputRefused as e:
             print(f"INPUT REFUSED: {e}", flush=True)
             sys.exit(5)
@@ -1064,6 +1082,8 @@ def main(argv):
         said = {st: sum(prog.done(s, st) for s in stems) for st in Progress.STEPS}
         say(f"resuming: {said['read']}/{n} read, {said['erase']}/{n} erased, {said['translate']}/{n} translated"
             + (f"; {len(failed)} pages left out (they stopped the job twice)" if failed else ""))
+    # Each pass runs at most one task per page. Don't spawn and warm idle processes on a short chapter.
+    a.workers = min(a.workers, max(1, sum(s not in failed for s in stems)))
     say(f"{n} pages, over-art eraser {art}, translator {a.translator}{' (thinking)' if think else ''}, "
         + ("sequential" if a.sequential else f"overlapped, {a.workers} lettering processes"))
     status = Status(job, prog, n, failed)

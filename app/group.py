@@ -1,7 +1,7 @@
 """Group detected text boxes (the OCR crops) into text blocks: one block = one utterance to translate and letter.
 
 Rules:
-  * boxes in the same balloon (a Koharu bubble mask, or else an ogkalu bubble box) always form one block;
+  * close aligned lines in the same balloon (a Koharu bubble mask, or else an ogkalu bubble box) form one block;
   * boxes outside any balloon merge only if they overlap, or are close (gap < 0.6 x char size) AND aligned
     (side by side columns or stacked lines) AND have a similar character size (titles stay apart from body);
   * a box in a balloon never merges with a box outside it, or with a box in another balloon, or with a box in
@@ -26,44 +26,53 @@ DET = OUT_ROOT / "detect"
 CROPS = OUT_ROOT / "crops"
 
 
+def ink_runs(proj):
+    """Intervals of ink at least four pixels wide in a row or column projection."""
+    runs, start = [], None
+    for i, v in enumerate(list(proj) + [False]):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            if i - start >= 4:
+                runs.append((start, i))
+            start = None
+    return runs
+
+
 def char_size(glyph_box):
     """Typical source character size inside a box (column width for vertical text, line height for horizontal)."""
     if glyph_box.sum() < 20:
         return None
     h, w = glyph_box.shape
     proj = glyph_box.any(0) if h > w * 1.15 else glyph_box.any(1)
-    runs, start = [], None
-    for i, v in enumerate(list(proj) + [False]):
-        if v and start is None:
-            start = i
-        elif not v and start is not None:
-            runs.append(i - start)
-            start = None
-    runs = [r for r in runs if r >= 4]
-    if not runs:
+    sizes = [b - a for a, b in ink_runs(proj)]
+    if not sizes:
         return None
-    big = max(runs)
-    return float(np.median([r for r in runs if r >= 0.55 * big]))
+    big = max(sizes)
+    return float(np.median([r for r in sizes if r >= 0.55 * big]))
 
 
 def orientation(glyph_box):
     """True = vertical text. Vertical text has several column runs side by side (x projection) and one long run
-    down (y projection); horizontal text the other way round. Falls back to the box shape."""
-    def runs(proj):
-        n, on, length = 0, False, 0
-        for v in list(proj) + [False]:
-            if v:
-                length += 1
-                on = True
-            elif on:
-                n += length >= 4
-                on, length = False, 0
-        return n
+    down (y projection); horizontal text the other way round. A *single* horizontal line can look just like
+    columns, though: the gaps are between letters. Look at their proportions before counting the runs."""
+    def single_line(along, across):
+        # A strip one character thick, nearly two or more long (count ink, not padding). At least
+        # one run must be half as broad as the strip is thick; a row of tall columns stays vertical.
+        if len(along) < 2 or len(across) != 1:
+            return False
+        thick = across[0][1] - across[0][0]
+        return along[-1][1] - along[0][0] >= 1.8 * thick and max(b - a for a, b in along) >= 0.5 * thick
+
     h, w = glyph_box.shape
     if glyph_box.sum() >= 20:
-        rx, ry = runs(glyph_box.any(0)), runs(glyph_box.any(1))
-        if rx != ry:
-            return rx > ry
+        rx, ry = ink_runs(glyph_box.any(0)), ink_runs(glyph_box.any(1))
+        if single_line(rx, ry):
+            return False
+        if single_line(ry, rx):
+            return True
+        if len(rx) != len(ry):
+            return len(rx) > len(ry)
     return h > w * 1.15
 
 
@@ -154,6 +163,7 @@ def group_blocks(stem):
     info = [it for i, it in enumerate(info) if i not in union_boxes]
 
     parent = list(range(len(info)))
+    in_lobes = [[it] if it["lobe"] is not None else [] for it in info]
 
     def find(i):
         while parent[i] != i:
@@ -162,7 +172,19 @@ def group_blocks(stem):
         return i
 
     def union(i, j):
-        parent[find(i)] = find(j)
+        i, j = find(i), find(j)
+        if i == j:
+            return
+        # Check the whole groups: a line with no lobe could otherwise bridge two separate
+        # utterances. As for a direct pair, substantial overlap can still be a duplicate box.
+        for p in in_lobes[i]:
+            for q in in_lobes[j]:
+                a, b = p["box"], q["box"]
+                if apart(p, q) and overlap_area(a, b) <= 0.25 * min(area(a), area(b)):
+                    return
+        parent[i] = j
+        in_lobes[j].extend(in_lobes[i])
+        in_lobes[i].clear()
 
     for i in range(len(info)):
         for j in range(i + 1, len(info)):
@@ -178,7 +200,7 @@ def group_blocks(stem):
             if a["zone"] is not None or b["zone"] is not None:
                 # same balloon: one utterance split by the detector is adjacent; parts of a double balloon
                 # (two lines of dialogue in connected lobes) are further apart
-                if a["zone"] == b["zone"] and (not apart(a, b) or ov > 0.25 * amin):
+                if a["zone"] == b["zone"]:
                     if a["vertical"] and b["vertical"]:  # columns of one utterance sit side by side
                         aligned = oy >= 0.5 * min(ay1 - ay0, by1 - by0)
                     elif not a["vertical"] and not b["vertical"]:  # lines of one utterance are stacked

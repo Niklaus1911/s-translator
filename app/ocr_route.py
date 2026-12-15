@@ -1,7 +1,7 @@
 """OCR with automatic language routing: every crop is read once by Hayai (reads JA/KO/ZH/EN), the script of that
 reading decides the language, and the crop is then read by the best engine for that language:
-  ja -> CPT-flex;  ko / zh -> PaddleOCR-VL 1.6 (llama-server on :8081), Hayai's reading when Paddle hard-fails;
-  en -> nothing to translate.
+  ja -> CPT-flex unless empty;  ko / zh -> PaddleOCR-VL 1.6 (llama-server on :8081), Hayai on hard failure;
+  mostly Latin -> keep Hayai's reading; only skip translation if it has no source-script letters.
 The page language is the majority vote; a crop is routed on its own only when its script clearly says so
 (a Japanese sound effect on a Korean page), because Hayai sometimes reads stylized hangul as kana.
 Writes out/crops/<stem>/ocr_routed.json: {file: {"lang", "text", "alt", "engine"}}. Readings are cached per
@@ -13,6 +13,7 @@ Usage: .venv/bin/python -I ocr_route.py <stem> [<stem> ...]
 import json
 import os
 import sys
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -25,15 +26,20 @@ CROPS = OUT_ROOT / "crops"
 
 
 def script_counts(t):
-    kana = sum(0x3040 <= ord(c) <= 0x30FF and c not in "ー・" for c in t)
-    hangul = sum(0xAC00 <= ord(c) <= 0xD7A3 or 0x3130 <= ord(c) <= 0x318F for c in t)
-    han = sum(0x4E00 <= ord(c) <= 0x9FFF for c in t)
-    latin = sum(c.isascii() and c.isalpha() for c in t)
+    # Count the letters even in the width variants comics use. Compose jamo for the vote only:
+    # the reading itself, including its spelling and typography, still goes to the translator.
+    t = unicodedata.normalize("NFC", t)
+    kana = sum((0x3040 <= ord(c) <= 0x30FF or 0xFF66 <= ord(c) <= 0xFF9D)
+               and c.isalpha() and c not in "ーｰ" for c in t)
+    hangul = sum(0xAC00 <= ord(c) <= 0xD7A3 or 0x3130 <= ord(c) <= 0x318F or
+                 0x1100 <= ord(c) <= 0x11FF or 0xFFA0 <= ord(c) <= 0xFFDC for c in t)
+    han = sum(0x3400 <= ord(c) <= 0x4DBF or 0x4E00 <= ord(c) <= 0x9FFF or 0xF900 <= ord(c) <= 0xFAFF for c in t)
+    latin = sum((c.isascii() or 0xFF21 <= ord(c) <= 0xFF5A) and c.isalpha() for c in t)
     return {"ja": kana, "ko": hangul, "han": han, "en": latin}
 
 
 def script_lang(t):
-    """Language of one reading from its script, or None when there is nothing readable."""
+    """Dominant script of one reading (en means mostly Latin), or None without a clear reading."""
     c = script_counts(t)
     total = sum(c.values())
     if total == 0:
@@ -150,31 +156,41 @@ def route_page(stem, cached):
     for x in files:
         c = script_counts(hay[x])
         own = langs[x]
+        if own == "en":
+            # A Latin majority ("STARTです", "BOSS님") isn't necessarily all English. Keep the
+            # multilingual engine's reading as before, but don't leave the whole line untranslated.
+            if c["ko"] or c["ja"]:
+                own = "ko" if c["ko"] else "ja"
+            elif c["han"]:
+                own = page if votes else "zh"  # Han alone could also be kanji on a Japanese page
+            out[x] = {"lang": own, "text": hay[x], "alt": "", "engine": "hayai"}
+            continue
         strong = own is not None and own != page and sum(c.values()) >= 3 and (
-            c["en"] >= 0.8 * sum(c.values()) if own == "en" else
             c["ko"] >= 0.8 * sum(c.values()) if own == "ko" else
             # kana must dominate: Hayai reads 儿 as ノレ on Chinese pages; real Japanese SFX are mostly kana
             c["ja"] >= max(2, 0.5 * (c["ja"] + c["han"] + c["ko"])) if own == "ja" else False)
-        lang = own if strong else (page if own != "en" else "en")
+        lang = own if strong else page
         out[x] = {"lang": lang}
-        if lang in need:
-            need[lang].append(x)
+        need[lang].append(x)
     r_ja = cached(stem, "cpt-flex", need["ja"], boxes) if need["ja"] else {}
     r_cjk = cached(stem, "paddle-vl-1.6", need["ko"] + need["zh"], boxes) if need["ko"] or need["zh"] else {}
     for x in files:
         lang = out[x]["lang"]
-        if lang == "ja":
+        if langs[x] == "en":
+            continue  # already read by Hayai, including the mixed lines
+        if lang == "ja" and not r_ja[x].strip() and hay[x]:
+            # An empty primary reading is skipped even if the alternate had the whole utterance.
+            out[x].update(text=hay[x], alt="", engine="hayai (cpt-flex empty)")
+        elif lang == "ja":
             out[x].update(text=r_ja[x], alt=hay[x], engine="cpt-flex")
-        elif lang in ("ko", "zh"):
+        else:
             p = r_cjk[x].replace("\n", " " if lang == "ko" else "")
             if hard_fail(p, lang):
                 out[x].update(text=hay[x], alt=p, engine="hayai (paddle hard-failed)")
             else:
                 out[x].update(text=p, alt=hay[x], engine="paddle-vl-1.6")
-        else:
-            out[x].update(text=hay[x], alt="", engine="hayai")
         # nothing to read: Hayai read nothing at all, and the text for the translator is one character at most
-        # (CPT-flex always answers: it made ロ of a drawn mouth, which was then erased and lettered "ROB" on the
+        # (CPT-flex can still answer: it made ロ of a drawn mouth, which was then erased and lettered "ROB" on the
         # face; or PaddleOCR-VL hard-failed and Hayai's empty reading stands in). Such a crop is not text: it stays
         # as drawn and out of the translation (not_text_crops, for group.py and erase.py)
         if not hay[x].strip() and sum(c.isalnum() for c in out[x]["text"]) <= 1:

@@ -288,6 +288,11 @@ empty.
 Balloons on flat or gradient backgrounds come out the same in both modes. The difference is text drawn over artwork:
 hair, skies, scenery.
 
+Fast softens the outer edge of LaMa repairs to preserve nearby artwork. Both modes share the OCR, translation
+fidelity and lettering improvements. Ordinary JPEG/WebP pages avoid a redundant decode at unpack; the models and
+normal request count are unchanged. See the [Fast mode verification notes](app/FINDINGS.md#fast-mode-quality-and-cpu-cost-2026-12-15)
+for what was measured and what still needs GPU validation.
+
 Quality mode has a quicker setting, **FLUX in 3 steps** (`--flux-steps 3`, "Quicker: FLUX in 3 steps" in the app,
 `"flux_steps": 3` for the runner): each redrawn region takes a fifth less time, about a sixth of a long chapter.
 It scores the same as 4 steps on the benchmark, but on one test page a small drawing right beside the text came

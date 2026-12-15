@@ -105,9 +105,8 @@ def merged_boxes(det, union=False, glyph=None):
         line = glyph is not None and unread_line(x["box"], [b["box"] for b in hits], [b["box"] for b in boxes],
                                                  ono, glyph)
         if line:
-            # the line is read, erased and translated as one: a box of its own for the unread part would sit
-            # right beside the other, and the grouping joins such neighbours in the order of vertical text
-            # (a single horizontal line looks vertical to it), the second sentence before the first
+            # Read, erase and translate the whole line: splitting it beside the piece risks giving two
+            # halves of a sentence separate translations, or asking for the end before the beginning.
             inside = [b for b in hits if inter(x["box"], b["box"]) >= 0.85 * area(b["box"])]
             boxes = [b for b in boxes if not any(b is h for h in inside)]
             boxes.append(dict(box=line, src="ogkalu-line"))
