@@ -245,7 +245,7 @@ file is the rules and the working habits that aren't obvious from the code.
   (`erase_page`): Koharu's text boxes, and ogkalu's where no box covers them. With the page's glyph mask, a covered
   ogkalu box of which a part is in no box (`unread_line`: a line of which Koharu boxed one end) is the box, in
   place of the pieces inside it; `group.group_blocks` would join a second box beside the piece in the order of
-  vertical text (`group.orientation` takes a single horizontal line for vertical). The letterer's caption area
+  vertical text (guarded by the whole row’s aspect ratio and glyph evidence in `group.orientation`). The letterer's caption area
   (`letter.caption_box`: text in a band of one colour) ends at text still on the erased page. A line that starts
   with its speaker's name and a colon is never a repeated sound (`erase.repeated_sound`). Tests:
   `tests/unread_line_test.py`, `tests/caption_band_test.py`, `tests/big_sound_test.py` (no GPU, seconds; FINDINGS,

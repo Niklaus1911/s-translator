@@ -1,7 +1,7 @@
 """Group detected text boxes (the OCR crops) into text blocks: one block = one utterance to translate and letter.
 
 Rules:
-  * boxes in the same balloon (a Koharu bubble mask, or else an ogkalu bubble box) always form one block;
+  * close aligned lines in the same balloon (a Koharu bubble mask, or else an ogkalu bubble box) form one block;
   * boxes outside any balloon merge only if they overlap, or are close (gap < 0.6 x char size) AND aligned
     (side by side columns or stacked lines) AND have a similar character size (titles stay apart from body);
   * a box in a balloon never merges with a box outside it, or with a box in another balloon, or with a box in
@@ -16,6 +16,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from statistics import median
 
 import numpy as np
 from PIL import Image
@@ -26,62 +27,99 @@ DET = OUT_ROOT / "detect"
 CROPS = OUT_ROOT / "crops"
 
 
+def ink_runs(proj):
+    """Intervals of ink at least four pixels wide in a row or column projection."""
+    runs, start = [], None
+    for i, v in enumerate(list(proj) + [False]):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            if i - start >= 4:
+                runs.append((start, i))
+            start = None
+    return runs
+
+
 def char_size(glyph_box):
     """Typical source character size inside a box (column width for vertical text, line height for horizontal)."""
     if glyph_box.sum() < 20:
         return None
     h, w = glyph_box.shape
     proj = glyph_box.any(0) if h > w * 1.15 else glyph_box.any(1)
-    runs, start = [], None
-    for i, v in enumerate(list(proj) + [False]):
-        if v and start is None:
-            start = i
-        elif not v and start is not None:
-            runs.append(i - start)
-            start = None
-    runs = [r for r in runs if r >= 4]
-    if not runs:
+    sizes = [b - a for a, b in ink_runs(proj)]
+    if not sizes:
         return None
-    big = max(runs)
-    return float(np.median([r for r in runs if r >= 0.55 * big]))
+    big = max(sizes)
+    return float(np.median([r for r in sizes if r >= 0.55 * big]))
 
 
 def orientation(glyph_box):
-    """True = vertical text. Vertical text has several column runs side by side (x projection) and one long run
-    down (y projection); horizontal text the other way round. Falls back to the box shape."""
-    def runs(proj):
-        n, on, length = 0, False, 0
-        for v in list(proj) + [False]:
-            if v:
-                length += 1
-                on = True
-            elif on:
-                n += length >= 4
-                on, length = False, 0
-        return n
+    """True for vertical text. The axis with more ink runs normally crosses lines of text,
+    but a detector can split a balloon into one line and a few more, with *letters* farther
+    apart than the segmentation can bridge. Don't mistake those letters for entire lines."""
+    def letters(along, across):
+        if len(along) < 2 or not across:
+            return False
+        length = along[-1][1] - along[0][0]
+        thick = across[-1][1] - across[0][0]
+        widths = [b - a for a, b in along]
+        if len(across) == 1:
+            # One long strip. A row of tall, narrow columns must still count as vertical.
+            return length >= 1.8 * thick and max(widths) >= 0.5 * thick
+        if length < 1.15 * thick:
+            return False
+        # Several rows. CJK letters are roughly square, even with tight, regular spacing.
+        heights = [b - a for a, b in across]
+        char_gap = median(c - b for (_, b), (c, _) in zip(along, along[1:]))
+        line_gaps = [c - b for (_, b), (c, _) in zip(across, across[1:])]
+        # A tall stack of two-character rows can also be long and made of square runs.
+        # If even the widest gap across is clearly smaller, the runs along this axis are lines.
+        widest = max(line_gaps)
+        if char_gap > max(1.5 * widest, widest + 2):
+            return False
+        if length >= 1.8 * thick and median(widths) >= 0.75 * median(heights):
+            return True
+        # For a shorter or irregular block, require clear whitespace between *all* rows,
+        # at least twice the typical gap between neighbouring letters.
+        return min(line_gaps) >= max(2 * char_gap, 0.1 * max(heights))
+
     h, w = glyph_box.shape
     if glyph_box.sum() >= 20:
-        rx, ry = runs(glyph_box.any(0)), runs(glyph_box.any(1))
-        if rx != ry:
-            return rx > ry
+        rx, ry = ink_runs(glyph_box.any(0)), ink_runs(glyph_box.any(1))
+        if len(rx) > len(ry):
+            return not letters(rx, ry)
+        if len(ry) > len(rx):
+            return letters(ry, rx)
     return h > w * 1.15
 
 
-def group_blocks(stem):
+def read_masks(directory, stem, det):
+    """Page glyphs and Koharu bubbles in detection order, shared by grouping and lettering."""
+    glyph = np.asarray(Image.open(directory / f"{stem}.glyphs.png")) > 0
+    with np.load(directory / f"{stem}.masks.npz") as npz:
+        bubbles = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
+    return glyph, bubbles
+
+
+def group_blocks(stem, *, masks=None):
+    """The letterer already has this page's (glyph, balloon masks). Reuse them within that call only."""
     det = json.loads((DET / f"{stem}.json").read_text())
     boxes = json.loads((CROPS / stem / "boxes.json").read_text())
     from ocr_route import not_text_crops
     skip = not_text_crops(CROPS / stem)
     boxes = [b for b in boxes if b["file"] not in skip]
-    glyph = np.asarray(Image.open(DET / f"{stem}.glyphs.png")) > 0
-    npz = np.load(DET / f"{stem}.masks.npz")
-    kbub = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
+    glyph, kbub = read_masks(DET, stem, det) if masks is None else masks
     obub = [x["box"] for x in det["ogkalu"] if x["cls"] == "bubble"]
 
+    height, width = glyph.shape
     info = []
     for b in boxes:
         x0, y0, x1, y1 = [int(round(v)) for v in b["box"]]
-        x0, y0 = max(0, x0), max(0, y0)  # a box past the top/left edge: negative indices would wrap around
+        # A straddling detection can round its centre to width or height. Use the actual, visible
+        # crop for mask lookups and alignment. A box entirely off the page has no readable pixels.
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(width, x1), min(height, y1)
+        if x1 <= x0 or y1 <= y0:
+            continue
         cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
         zone = None
         for k, m in enumerate(kbub):
@@ -154,6 +192,7 @@ def group_blocks(stem):
     info = [it for i, it in enumerate(info) if i not in union_boxes]
 
     parent = list(range(len(info)))
+    in_lobes = [[it] if it["lobe"] is not None else [] for it in info]
 
     def find(i):
         while parent[i] != i:
@@ -162,7 +201,19 @@ def group_blocks(stem):
         return i
 
     def union(i, j):
-        parent[find(i)] = find(j)
+        i, j = find(i), find(j)
+        if i == j:
+            return
+        # Check the whole groups: a line with no lobe could otherwise bridge two separate
+        # utterances. As for a direct pair, substantial overlap can still be a duplicate box.
+        for p in in_lobes[i]:
+            for q in in_lobes[j]:
+                a, b = p["box"], q["box"]
+                if apart(p, q) and overlap_area(a, b) <= 0.25 * min(area(a), area(b)):
+                    return
+        parent[i] = j
+        in_lobes[j].extend(in_lobes[i])
+        in_lobes[i].clear()
 
     for i in range(len(info)):
         for j in range(i + 1, len(info)):
@@ -178,7 +229,7 @@ def group_blocks(stem):
             if a["zone"] is not None or b["zone"] is not None:
                 # same balloon: one utterance split by the detector is adjacent; parts of a double balloon
                 # (two lines of dialogue in connected lobes) are further apart
-                if a["zone"] == b["zone"] and (not apart(a, b) or ov > 0.25 * amin):
+                if a["zone"] == b["zone"]:
                     if a["vertical"] and b["vertical"]:  # columns of one utterance sit side by side
                         aligned = oy >= 0.5 * min(ay1 - ay0, by1 - by0)
                     elif not a["vertical"] and not b["vertical"]:  # lines of one utterance are stacked
@@ -215,6 +266,20 @@ def group_blocks(stem):
                     "zone": members[0]["zone"], "vertical": vert})
     # page reading order (manga: rows top to bottom, right to left inside a row)
     out.sort(key=lambda g: (round(g["box"][1] / 150), -g["box"][2]))
+    # Two lobes of one connected balloon can land in the same page row at a smaller
+    # resolution. A wider lower line mustn't jump ahead of the line directly above it.
+    # Only cross adjacent blocks of that mask; keep the page order for other balloons.
+    for i, g in enumerate(out):
+        if g["zone"] is None or g["zone"][0] != "k":
+            continue
+        left, _, right, bottom = g["box"]
+        j = i
+        while j and out[j - 1]["zone"] == g["zone"]:
+            x, y, r, _ = out[j - 1]["box"]
+            if bottom > y or min(r, right) - max(x, left) < 0.5 * min(r - x, right - left):
+                break
+            out[j - 1], out[j] = g, out[j - 1]
+            j -= 1
     return out
 
 

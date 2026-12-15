@@ -1,0 +1,54 @@
+{
+  "model": "Tencent Hy-MT2-7B Q8_0, unchanged repo-pinned model",
+  "weights_sha256": "58b3ad55dd6f6fa08c695cddc34fb5f8f708a844f78ae10508071914b0ed67c0",
+  "backend": "llama.cpp b11429 d81235049, CPU, context 2048, threads 7, one slot",
+  "parameters": {
+    "temperature": 0.7,
+    "top_p": 0.6,
+    "top_k": 20,
+    "repeat_penalty": 1.05,
+    "seed": 0,
+    "max_tokens": 100
+  },
+  "scope": "Two invented, fixed short pages and one real local model completion per page. Each raw reply was parsed by the candidate and replayed on Git base 4bb41ce. No provider, GPU, quality or throughput comparison.",
+  "pages": [
+    {
+      "input": {
+        "b01": "八点十五分，电压表显示12.5伏。",
+        "b02": "不要打开左边的门；请把三本书放在桌上。"
+      },
+      "calls": [
+        {
+          "prompt": "Please translate the following text into English. Keep the JSON structure and keys exactly as they are; translate only the values.\n\n[Source Text]\n{\n \"b01\": \"八点十五分，电压表显示12.5伏。\",\n \"b02\": \"不要打开左边的门；请把三本书放在桌上。\"\n}",
+          "seconds": 13.806,
+          "reply": "{\n \"b01\": \"At 8:15, the voltmeter showed 12.5 volts.\",\n \"b02\": \"Do not open the door on the left; please place the three books on the table.\"\n}"
+        }
+      ],
+      "mode": "page",
+      "out": {
+        "b01": "At 8:15, the voltmeter showed 12.5 volts.",
+        "b02": "Do not open the door on the left; please place the three books on the table."
+      },
+      "baseline_valid_path_parity": true
+    },
+    {
+      "input": {
+        "b01": "빨간 상자에는 연필이 12자루, 파란 상자에는 7자루가 있다.",
+        "b02": "오늘은 창문을 열지 말고 문만 열어 주세요."
+      },
+      "calls": [
+        {
+          "prompt": "Please translate the following text into English. Keep the JSON structure and keys exactly as they are; translate only the values.\n\n[Source Text]\n{\n \"b01\": \"빨간 상자에는 연필이 12자루, 파란 상자에는 7자루가 있다.\",\n \"b02\": \"오늘은 창문을 열지 말고 문만 열어 주세요.\"\n}",
+          "seconds": 12.851,
+          "reply": "{\n \"b01\": \"The red box contains 12 pencils, while the blue box has 7 pencils.\",\n \"b02\": \"Please don't open the windows today; just open the door.\" }"
+        }
+      ],
+      "mode": "page",
+      "out": {
+        "b01": "The red box contains 12 pencils, while the blue box has 7 pencils.",
+        "b02": "Please don't open the windows today; just open the door."
+      },
+      "baseline_valid_path_parity": true
+    }
+  ]
+}

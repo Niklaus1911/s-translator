@@ -5,11 +5,13 @@ Usage: .venv/bin/python -I erase.py [stem ...]
 Needs out/detect/<stem>.{json,masks.npz,glyphs.png} from detect.py.
 Writes out/erase/<stem>.ours.png and <stem>.regions.json (and .orig.png, .ours_<art>.png, .ours_mask.png to look at).
 """
+import io
 import json
 import os
 import re
 import sys
 import time
+import zlib
 from pathlib import Path
 
 os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")  # skip MIOpen's exhaustive per-shape kernel search on AMD
@@ -274,15 +276,391 @@ def repair_bubble(bub, g, img, grow=12):
     return binary_fill_holes(np.isin(lab2, keep[keep > 0]))
 
 
-def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None):
+def card_outline(delta, holes):
+    """A thick outline clipped to the detector box can look like a solid label. Look
+    outside too: its colour follows the letters for a few pixels, then falls off on
+    all sides. Only extend the sharp-edge rule when the silhouette has a real notch."""
+    if not holes.any():
+        return None
+    d = cv2.distanceTransform((~holes).astype(np.uint8), cv2.DIST_L2, 5)
+    rings = np.rint(d).astype(np.int32)
+    counts = np.bincount(rings.ravel(), minlength=21)
+    share = np.bincount(rings[delta < 10], minlength=len(counts)) / np.maximum(counts, 1)
+    # Distance 1 can be antialiased. A contiguous run from 2 through at least 4
+    # must be near-solid, followed by a sharp drop within a few pixels.
+    radius = next((i - 1 for i in range(2, 17) if share[i] < 0.9), 16)
+    edge = next((i for i in range(6, radius + 5) if counts[i] and share[i] <= 0.1), None)
+    if radius < 4 or edge is None:
+        return None
+    x, y, w, h = cv2.boundingRect(holes.astype(np.uint8))
+    if min(x, y, holes.shape[1] - x - w, holes.shape[0] - y - h) <= edge:
+        return None  # can't see the whole contour
+    # Keep the original test for outlines up to 12 px with a drop within 2 px.
+    # For thicker or softer edges, don't let disconnected matching specks inflate
+    # the convex hull of a rounded tag, or a few missing pixels count as a notch.
+    extended = edge > min(radius, 12) + 2
+    obj = (delta < 28) | holes
+    local = obj & (d <= edge)
+    if extended:
+        _, lab = cv2.connectedComponents(local.astype(np.uint8))
+        local = np.isin(lab, np.unique(lab[holes]))
+    hull = cv2.convexHull(cv2.findNonZero(local.astype(np.uint8)))
+    inside = cv2.fillConvexPoly(np.zeros_like(rings, np.uint8), hull, 1) > 0
+    if obj[inside].mean() >= 0.98:
+        return None
+    if extended and not cv2.erode((inside & ~obj).astype(np.uint8), disk(1)).any():
+        return None
+    return d <= edge
+
+
+def respect_panels(mask, gray, glyph, box):
+    """Don't publish LaMa's safety margin across a straight black panel rule. Only
+    trust an uninterrupted thin dark stripe across the entire local window, with
+    lighter art on both sides, clear of the detector box and all selected ink.
+    This clips the *write* mask, never the inference mask or its colour context."""
+    x0, y0, x1, y1 = box
+    for view, pixels, ink, lo, hi in ((mask, gray, glyph, x0, x1), (mask.T, gray.T, glyph.T, y0, y1)):
+        if pixels.shape[0] < 64:
+            continue
+        # At least 16 px of clear run at each end of the text. This rules out
+        # long strokes and the clipped corner of a close-fitting outlined tag.
+        occupied = np.flatnonzero(ink.any(1))
+        if not len(occupied) or occupied[0] < 16 or occupied[-1] + 16 >= pixels.shape[0]:
+            continue
+        dark = pixels.max(0) < 32
+        if not dark.any():
+            continue
+        for left, right in np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2):
+            if right - left > 8 or left < 2 or right + 2 > len(dark):
+                continue
+            if min(np.median(pixels[:, left - 2]), np.median(pixels[:, right + 1])) < 64:
+                continue
+            if right <= lo - 3 and not ink[:, :right + 3].any():
+                view[:, :right] = False
+            if left >= hi + 3 and not ink[:, left - 3:].any():
+                view[:, left:] = False
+
+
+def punctuation_pair(glyph):
+    """One compact body with a plausible detached dot directly below it."""
+    x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+    if not (24 <= h <= 104 and 6 <= w <= 0.85 * h):
+        return False
+    n, _, stats, centres = cv2.connectedComponentsWithStats(
+        glyph[y:y + h, x:x + w].astype(np.uint8), connectivity=8)
+    if n != 3:
+        return False
+    top, dot = sorted((1, 2), key=lambda i: stats[i, cv2.CC_STAT_TOP])
+    _, ay, aw, ah, area = stats[top]
+    _, dy, dw, dh, da = stats[dot]
+    return (ay + ah < dy and 0.08 <= da / area <= 0.38
+            and 0.65 <= dw / dh <= 1.5 and abs(centres[dot, 0] - centres[top, 0]) <= 0.32 * aw)
+
+
+def offset_contour(img, glyph, tight):
+    """Match the direction of visible colour edges against translated ink contours.
+
+    The copied contour can be faint, blurred, and a different colour on each
+    side of the mark. Ignore the actual ink when smoothing the artwork, and
+    cap gradients so a few strong drawn edges cannot win the correlation.
+    """
+    radius, margin = 16, 5
+    x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+    pad = radius + margin
+    if min(x, y, img.shape[1] - x - w, img.shape[0] - y - h) < pad:
+        return True
+    crop = np.s_[y - pad:y + h + pad, x - pad:x + w + pad]
+    visible = (~tight[crop]).astype(np.float32)
+    red, green, blue = cv2.split(img[crop].astype(np.float32))
+    channels = cv2.merge(((red + green + blue) / 3, red - green, blue - green, red - blue))
+
+    sigma = 0.8
+    support = cv2.GaussianBlur(visible, (0, 0), sigma)
+    art = cv2.GaussianBlur(channels * visible[..., None], (0, 0), sigma)
+    art /= np.maximum(support[..., None], 0.01)
+    visible[support < 0.45] = 0
+    template = glyph[crop][radius:-radius, radius:-radius].astype(np.float32)
+    template = cv2.dilate(template, np.ones((3, 3), np.uint8))
+    template = cv2.GaussianBlur(template, (0, 0), 1.0)
+
+    def gradient(a):
+        return (cv2.Sobel(a, cv2.CV_32F, 1, 0, scale=1/8),
+                cv2.Sobel(a, cv2.CV_32F, 0, 1, scale=1/8))
+
+    def corr(a, b):
+        return cv2.matchTemplate(a, b, cv2.TM_CCORR)
+
+    gx, gy = gradient(template)
+    weight = np.hypot(gx, gy)
+    # Require support from a sizable arc, not a few isolated pixels.
+    denom = np.maximum(corr(visible, weight), 0.30 * weight.sum())
+    dx, dy = gradient(art)
+    scale = visible[..., None] / np.maximum(np.hypot(dx, dy), 4.)
+    for ax, ay in zip(cv2.split(dx * scale), cv2.split(dy * scale)):
+        if (np.abs(corr(ax, gx) + corr(ay, gy)) >= 0.44 * denom).any():
+            return True
+    return False
+
+
+def punctuation_shadow(img, glyph, tight):
+    """Look for the same offset contour on both the hook and its detached dot.
+
+    A shadow may cover just one side of the glyph, too little to dominate a
+    full ring. Reject a tight mask if its exposed crescents share a colour
+    and a clear outer edge, or show consistent brightening/darkening.
+    """
+    x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+    # With a clipped search, absence of evidence isn't a safe negative.
+    # Match the wide LaMa mask's safety margin. An offset beyond it is
+    # not a feature this narrow-mask shortcut can promise to handle.
+    radius, edge = 16, 3
+    soft_edge = 7
+    pad = radius + 2 * soft_edge + 1
+    if min(x, y, img.shape[1] - x - w, img.shape[0] - y - h) < pad:
+        return True
+    crop = np.s_[y - pad:y + h + pad, x - pad:x + w + pad]
+    patch, g, t = img[crop].astype(np.int16), glyph[crop], tight[crop]
+    count, labels = cv2.connectedComponents(g.astype(np.uint8), connectivity=8)
+    if count != 3:
+        return True
+    parts = [np.nonzero(labels == i) for i in (1, 2)]
+    # Smooth only chroma for the last, weak-evidence check: printed
+    # halftone dots are smaller than a diffused shadow.
+    r, green, b = patch.transpose(2, 0, 1)
+    chroma = cv2.GaussianBlur(np.stack((r - green, b - green, r - b), axis=2).astype(np.float32),
+                              (0, 0), 1.1)
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            distance = max(abs(dx), abs(dy))
+            if distance == 0:
+                continue
+            # Even a short shadow can exceed the tight mask where the glyph was undersized.
+            # Compare the exposed translated shape with pixels three pixels
+            # farther in the same direction, not with the original ink.
+            jx, jy = round(edge * dx / distance), round(edge * dy / distance)
+            # For a diffuse shadow the short edge can be too weak. Compare
+            # two longer steps and subtract the surrounding colour slope:
+            # gradients in the artwork alone should not support a shadow.
+            kx, ky = round(soft_edge * dx / distance), round(soft_edge * dy / distance)
+            pixels, delta, soft, tint = [], [], [], []
+            for sy, sx in parts:
+                yy, xx = sy + dy, sx + dx
+                exposed = ~(t[yy, xx] | g[sy + jy, sx + jx])
+                yy, xx = yy[exposed], xx[exposed]
+                if len(yy) < max(8, len(sy) // 12):
+                    break
+                rgb = patch[yy, xx]
+                pixels.append(rgb)
+                delta.append(patch[yy + jy, xx + jx] - rgb)
+                outer = patch[yy + ky, xx + kx]
+                soft.append((outer - rgb, 2 * outer - rgb - patch[yy + 2 * ky, xx + 2 * kx]))
+                py, px = sy + dy, sx + dx
+                long_exposed = ~(t[py, px] | g[sy + ky, sx + kx])
+                py, px = py[long_exposed], px[long_exposed]
+                inside_tint = chroma[py, px]
+                outer_tint = chroma[py + ky, px + kx]
+                tint.append((outer_tint - inside_tint,
+                             2 * outer_tint - inside_tint - chroma[py + 2 * ky, px + 2 * kx]))
+            if len(delta) != 2:
+                continue
+            # A translucent tint may change colour much more than luminance
+            # and can inherit different base colours from behind each piece.
+            # Look for the same signed transition on both displaced shapes.
+            def evidence(d):
+                r, g, b = d.T
+                return np.column_stack((d.sum(1), r - g, b - g, r - b))
+            one, two = map(evidence, delta)
+            thresholds = np.array([45, 14, 14, 14])
+            fractions = np.array([0.60, 0.68, 0.68, 0.68])
+            for sign in (-1, 1):
+                if np.any(np.minimum((sign * one >= thresholds).mean(0),
+                                     (sign * two >= thresholds).mean(0)) >= fractions):
+                    return True
+            # Accept weaker tinted transitions only when the change and its
+            # falloff agree on almost the whole exposed hook and dot.
+            for sign in (-1, 1):
+                weak = [np.minimum((sign * evidence(d) >= (27, 9, 9, 9)).mean(0),
+                                   (sign * evidence(dd) >= (18, 6, 6, 6)).mean(0))
+                        for d, dd in soft]
+                if np.any(np.minimum(*weak) >= 0.83):
+                    return True
+            # A pale tint may be nearly invisible over one of the two
+            # pieces. On its own, a single piece must show a broad and
+            # coherent departure from the surrounding chroma slope.
+            change, falloff = tint[0 if len(parts[0][0]) >= len(parts[1][0]) else 1]
+            if len(change) >= 48:
+                for sign in (-1, 1):
+                    if np.any(np.minimum((sign * change >= 7).mean(0),
+                                         (sign * falloff >= 5).mean(0)) >= 0.79):
+                        return True
+            if all((np.abs(d).max(1) >= 24).mean() >= 0.35 for d in delta):
+                colour = np.median(np.concatenate(pixels), axis=0)
+                if all((np.abs(rgb - colour).max(1) <= 16).mean() >= 0.68 for rgb in pixels):
+                    return True
+    return False
+
+
+def punctuation_spill(img, glyph, tight, colour):
+    """Reject a narrow mask if a connected stroke or almost ink-coloured shadow extends past it.
+
+    A few pixels on one side of the hook can be obvious yet too sparse for the whole-ring
+    test. Restrict connectivity to the immediate vicinity so unrelated dark art is not a veto.
+    """
+    x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+    pad = 8
+    win = np.s_[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad]
+    g = glyph[win]
+    near_ink = np.abs(img[win].astype(np.int16) - colour).max(2) <= 28
+    spill = near_ink & ~tight[win]
+    if not spill.any():
+        return False
+    _, labels = cv2.connectedComponents((near_ink | g).astype(np.uint8), connectivity=8)
+    return np.isin(labels[spill], np.unique(labels[g])).any()
+
+
+def compact_punctuation_mask(img, glyph, outline, ocr, box):
+    """Use a tight LaMa mask only for a clean, dark, isolated ?/! over art.
+
+    Losing known pixels is particularly destructive where a thin drawing edge
+    crosses punctuation. Other marks retain the wider anti-halo margin.
+    """
+    if not ocr or ocr.strip() not in ("?", "!", "？", "！"):
+        return None
+    x0, y0, x1, y1 = box
+    if not (12 <= y1 - y0 <= 112 and 6 <= x1 - x0 <= 94):
+        return None
+    core = img[glyph].astype(np.float32)
+    colour = np.median(core, axis=0)
+    if colour.max() > 84 or (np.abs(core - colour).max(1) <= 18).mean() < 0.92:
+        return None
+    seed = glyph
+    if not punctuation_pair(glyph):
+        # The segmenter can see the hook but miss its dot. Only recover two
+        # solid components matching the seed ink within the OCR box (+4 px).
+        y = slice(max(0, y0 - 4), y1 + 4)
+        x = slice(max(0, x0 - 4), x1 + 4)
+        similar = np.abs(img[y, x].astype(np.float32) - colour).max(2) <= 18
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(similar.astype(np.uint8), connectivity=8)
+        solid = (stats[:, cv2.CC_STAT_AREA] >= max(6, int(glyph.sum()) // 40))
+        solid[0] = False
+        if n < 3 or solid.sum() != 2:
+            return None
+        pair = solid[labels]
+        if pair[0].any() or pair[-1].any() or pair[:, 0].any() or pair[:, -1].any():
+            return None
+        clean = np.zeros_like(glyph)
+        clean[y, x] = pair
+        if (clean & glyph).sum() < 0.9 * glyph.sum() or not punctuation_pair(clean):
+            return None
+        # A colour-recovered mark includes edges the segmenter skipped.
+        # Test for shadows on the original seed and the recovered interior;
+        # erase the full recovered pair only after these checks pass.
+        seed = glyph | (cv2.erode(clean.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+        if not punctuation_pair(seed):
+            return None
+        glyph = clean
+
+    tight = dilate(glyph, 3)
+    if (outline & ~tight).any() or punctuation_spill(img, glyph, tight, colour):
+        return None
+    # Reject diffuse same-colour spill, coloured outlines and uniform surroundings.
+    # An outline forms a uniform ring even when its colour is neither black nor white.
+    distance = cv2.distanceTransform((~glyph).astype(np.uint8), cv2.DIST_L2, 5)
+    for lower, upper in ((2.4, 3.2), (3, 4.6), (4.6, 6.1), (6.1, 8)):
+        ring = img[(distance > lower) & (distance <= upper)].astype(np.int32)
+        if len(ring) < 30 or (lower >= 3 and (np.abs(ring - colour).max(1) <= 24).mean() > 0.04):
+            return None
+        bins = (ring // 16) @ np.array([256, 16, 1])
+        mode = np.median(ring[bins == np.bincount(bins).argmax()], axis=0)
+        if (np.abs(ring - mode).max(1) <= 24).mean() > 0.72:
+            return None
+    probe = tight if seed is glyph else dilate(seed, 3)
+    if offset_contour(img, seed, probe) or punctuation_shadow(img, seed, probe):
+        return None
+    return tight
+
+
+def lama_opacity(mask):
+    """Keep LaMa blind to the whole safety margin, but mix back artwork at its very edge. The mask
+    extends at least 16 px past the glyphs and 6 past the contrasting outline. Only the outer 4 px
+    fade, so neither the outline nor its antialiasing can be mixed back in. Measure before clipping
+    to the balloon: the new cut edge could pass through a letter."""
+    d = cv2.distanceTransform(mask.astype(np.uint8), cv2.DIST_L2, 5)
+    a = np.clip((d - 0.5) / 3.5, 0, 1)
+    return np.rint(255 * a * a * (3 - 2 * a)).astype(np.uint8)
+
+
+def restore_kept(rgb, out, mask, log, skipped, protected):
+    """The safety margin around a letter (and the search for stray punctuation) can swallow a
+    neighbouring logo or sound effect. Prefer a confirmed text box over an automatic rejection,
+    but always honour a crop the reader explicitly protected. Inpainting still sees the wide mask."""
+    kept, erased = list(skipped), []
+    for e in log:
+        boxes = kept if e["method"] in ("skip-english", "keep-sfx", "keep-no-ink") else erased
+        boxes.append(e["box"])
+    if not erased:
+        return
+    for box in protected:
+        x0, y0, x1, y1 = [max(0, round(v)) for v in box]
+        win = (slice(y0, y1), slice(x0, x1))
+        out[win] = rgb[win]
+        mask[win] = False
+    for box in kept:
+        x0, y0, x1, y1 = [max(0, round(v)) for v in box]
+        win = (slice(y0, y1), slice(x0, x1))
+        keep = np.ones(mask[win].shape, bool)
+        for left, top, right, bottom in erased:
+            if left < x1 and right > x0 and top < y1 and bottom > y0:
+                keep[max(0, top - y0):bottom - y0, max(0, left - x0):right - x0] = False
+        np.copyto(out[win], rgb[win], where=keep[..., None])
+        mask[win][keep] = False
+
+
+def punctuation(ink, zone, max_area, img, colour, tolerance):
+    """Find small marks wholly in the search zone. Cutting the ink at its boundary *first* made
+    the tip of a long line or drawing look like a dot, and the fill bit a chunk out of it."""
+    n, lab, st, _ = cv2.connectedComponentsWithStats(ink.astype(np.uint8))
+    area = st[:, cv2.CC_STAT_AREA]
+    take = (area <= max_area) & (np.bincount(lab[zone], minlength=n) == area)
+    take[0] = False
+    if colour is not None:
+        for i in np.flatnonzero(take):
+            x, y, w, h, _ = st[i]
+            win = (slice(y, y + h), slice(x, x + w))
+            mean = img[win][lab[win] == i].astype(np.float32).mean(0)
+            if np.abs(mean - colour).max() > tolerance:
+                take[i] = False
+    return take[lab]
+
+
+def queue_region(pending, shape, win, mask, index):
+    """Near-duplicate detections get one inpainting call, in detection order. The new region
+    is empty outside win, so only the intersection there can change a queued mask's area."""
+    area = np.count_nonzero(mask)
+    for i, (other, indices, size) in enumerate(pending):
+        overlap = np.count_nonzero(other[win] & mask)
+        if overlap >= 0.8 * min(area, size):
+            other[win] |= mask
+            indices.append(index)
+            pending[i] = (other, indices, size + area - overlap)
+            return
+    region = np.zeros(shape, bool)
+    region[win] = mask
+    pending.append((region, [index], area))
+
+
+def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None, *,
+         skipped=(), protected=()):
     glyph_full, fallbacks, failed = glyph, [], []
     H, W = glyph.shape
     out = rgb.copy()
     full_mask = np.zeros((H, W), bool)
-    lama_mask = np.zeros((H, W), bool)
+    all_text = np.zeros_like(full_mask)  # includes the inference margins outside the final write mask
+    opacity = np.zeros((H, W), np.uint8) if art_inpaint is None else None
     log = []
-    pending = []  # [full-page mask, log indices] of regions over art (LaMa / FLUX / OSOR)
+    pending = []  # (full-page mask, log indices, area) of regions over art (LaMa / FLUX / OSOR)
     gray_full = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    neighbours = [*skipped, *protected, *(r["box_i"] for r in regions if r.get("latin") or r.get("sfx"))]
     for r in regions:
         x0, y0, x1, y1 = r["box_i"]
         if r.get("latin"):  # already in the target script (e.g. "HAPPY", a logo, a copyright line): keep it
@@ -296,12 +674,30 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
         bx = np.zeros(img.shape[:2], bool)
         bx[max(0, y0 - pad - WY0):y1 + pad - WY0, max(0, x0 - pad - WX0):x1 + pad - WX0] = True
         g = glyph[win] & bx
-        if g.sum() < 15:  # segmenter missed it: Otsu inside the box, minority class = text
+        # Padding can pick up a label even when the box itself is blank. Ignore the neighbour's
+        # glyphs as evidence for this reading, but keep any overlap inside the actual text box.
+        adjacent = False
+        inside = np.s_[y0 - WY0:y1 - WY0, x0 - WX0:x1 - WX0]
+        if neighbours and np.count_nonzero(g[inside]) < 15:
+            for box in neighbours:
+                left, top, right, bottom = map(round, box)
+                if (left < x1 + pad and right > x0 - pad and top < y1 + pad and bottom > y0 - pad
+                        and not (x0 <= left and right <= x1 and y0 <= top and bottom <= y1)):
+                    adjacent = True
+                    g[max(0, top - WY0):bottom - WY0, max(0, left - WX0):right - WX0] = False
+            if adjacent:
+                g[inside] = glyph[y0:y1, x0:x1]
+        has_glyph = g.sum() >= 15
+        if not has_glyph:  # segmenter missed it: Otsu inside the box, minority class = text
             sub = gray_full[y0:y1, x0:x1]
             _, th = cv2.threshold(sub, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             t = th == 0 if (th == 0).mean() < 0.5 else th > 0
+            if adjacent and not t.any():  # don't rediscover the same label as stray punctuation
+                log.append({"box": r["box_i"], "method": "keep-no-ink", "grow_px": 0, "ring_std": 0,
+                            "in_bubble": False, "ocr": r.get("ocr")})
+                continue
             g = np.zeros_like(bx)
-            g[y0 - WY0:y1 - WY0, x0 - WX0:x1 - WX0] = t
+            g[inside] = t
         # bubble that owns this text
         bub = None
         for bm in bubbles:
@@ -321,6 +717,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
         k = 0
         method = None
         surface = None
+        contour = None
         sd = 1e9
         paper = False
         # flat/gradient fills are only safe on truly plain backgrounds: inside a bubble a few stray pixels are
@@ -375,7 +772,8 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
                 q = (tp // 16) @ np.array([256, 16, 1])
                 mode = np.bincount(q).argmax()
                 bgc = np.median(tp[q == mode], 0).astype(np.float32)
-                near = (np.abs(img.astype(np.float32) - bgc).max(2) < 28) & tight
+                delta = np.abs(img.astype(np.float32) - bgc).max(2)
+                near = (delta < 28) & tight
                 n, lab, st, _ = cv2.connectedComponentsWithStats(near.astype(np.uint8), connectivity=4)
                 if n <= 1:
                     continue
@@ -475,6 +873,12 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
                     step = np.abs(trial[edge_in].astype(np.float32).mean(0) - o[ring].astype(np.float32).mean(0)).max()
                     if step > 2.5:
                         continue
+                    if (art_inpaint is None and bub is None and not r.get("hint") and not r.get("sfx")
+                            and (holes & gl).sum() >= 0.9 * gl.sum()
+                            and (holes & dilate(gl, 4)).sum() >= 0.95 * holes.sum()):
+                        contour = card_outline(delta, holes)
+                        if contour is not None:
+                            break  # erase the outline too, with LaMa instead of a card-coloured patch
                     o[m_card] = trial[m_card]
                     full_mask[win] |= m_card
                     log.append({"box": r["box_i"], "method": "card", "grow_px": tpad, "ring_std": round(share, 2),
@@ -483,11 +887,9 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
                     break
             if done_card:
                 continue
-        if method == "flat" and r.get("sfx") and bub is None:
-            # a sound effect drawn straight on the page (inside Koharu's onomatopoeia box): sound effects are not
-            # translated, so it stays, as it does over art. Erasing it here also took the panel border its hollow
-            # letters touch (ja_aisazu_003). Text on a card or sign (card fill) is still erased: the detector
-            # also calls printed words like 合格 on a paper "onomatopoeia".
+        if r.get("sfx") and bub is None:
+            # Sound effects stay as drawn, whether over flat paper, a gradient or artwork.
+            # The card path above still erases printed words like 合格 mislabelled as onomatopoeia.
             log.append({"box": r["box_i"], "method": "keep-sfx", "grow_px": 0, "ring_std": round(sd, 1),
                         "in_bubble": False, "ocr": r.get("ocr")})
             continue
@@ -523,14 +925,8 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
                 qx0, qy0, qx1, qy1 = hint
                 hz[max(0, qy0 - WY0):max(0, qy1 - WY0), max(0, qx0 - WX0):max(0, qx1 - WX0)] = True
                 near = dilate(bx, c) & (cv2.erode(hz.astype(np.uint8), disk(max(3, c // 6))) > 0) & ~box_area
-                n2, lab2, st2, _ = cv2.connectedComponentsWithStats((diff & near).astype(np.uint8))
                 tcol = np.median(img[g], 0).astype(np.float32) if g.any() else None
-                for k in range(1, n2):
-                    if st2[k, cv2.CC_STAT_AREA] > 0.35 * c * c:
-                        continue  # not punctuation-sized
-                    if tcol is not None and np.abs(img[lab2 == k].astype(np.float32).mean(0) - tcol).max() > 60:
-                        continue  # not the text's colour
-                    extra |= lab2 == k
+                extra = punctuation(diff, near, 0.35 * c * c, img, tcol, 60)
                 ink |= extra
             # generous margin: swallows JPEG ringing around glyphs (it would otherwise ghost the old text);
             # on a card the margin must stay on the card colour so its border survives
@@ -539,9 +935,9 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
                 m &= dilate(box_area, 8)
             if method == "card":
                 m &= (np.abs(img.astype(np.float32) - surface).max(2) < 40) | dilate(ink, 1)
-            # never paint over sharp non-text structure that falls inside the margin (panel borders, lines)
-            m &= ~(dilate(dev_img > 40, 1) & ~dilate(ink, 1))
             m |= dilate(extra, 6) & (cv2.erode(hz.astype(np.uint8), disk(3)) > 0) if extra.any() else False
+            # Protect sharp structure even in the margin added around recovered punctuation.
+            m &= ~(dilate(dev_img > 40, 1) & ~dilate(ink, 1))
             if method in ("flat", "card"):
                 # grain-preserving fill: copy random real background pixels instead of one flat colour
                 rng = np.random.default_rng(0)
@@ -550,12 +946,10 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
                 o[m] = inl[rng.integers(0, len(inl), int(m.sum()))].astype(np.uint8)
             else:
                 o[m] = surface[m].astype(np.uint8)
-        elif r.get("sfx") and bub is None:
-            # a sound effect drawn into the artwork: erasing it means repainting art, which no current model
-            # does convincingly -> leave the original SFX in place
-            log.append({"box": r["box_i"], "method": "keep-sfx", "grow_px": 0, "ring_std": round(sd, 1),
-                        "in_bubble": False, "ocr": r.get("ocr")})
-            continue
+        elif not g.any():
+            # A uniform box can defeat both segmenters, or a very thin bubble can
+            # erode away. There's no inpainting crop in either case.
+            m = g
         else:
             # over art: mask = glyphs grown by a stroke-relative margin, then further until the contrasting
             # outline (white around dark text, dark around light text) is inside the mask
@@ -570,23 +964,33 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
             n, lab = cv2.connectedComponents(cand.astype(np.uint8))
             keep = np.unique(lab[g])
             outline = np.isin(lab, keep[keep > 0])
+            if contour is not None:
+                outline |= contour  # includes coloured outlines the black/white test can miss
             k = max(16, int(round(sw)) + 4)  # measured: 16 px of margin was spotless where 8 px left halos
             m = dilate(outline, 6) | dilate(g, k)
+            tight = None
+            if (opacity is not None and has_glyph and bub is None and not r.get("sfx")
+                    and not r.get("hint") and contour is None):
+                tight = compact_punctuation_mask(img, g, outline, r.get("ocr"),
+                                                 (x0 - WX0, y0 - WY0, x1 - WX0, y1 - WY0))
+            if tight is not None:
+                m, k = tight, 3
+                alpha = m.astype(np.uint8) * 255  # do not feather old ink back into the tight edge
+            elif opacity is not None:
+                alpha = lama_opacity(m)
             if bub is not None:
                 m &= allowed
-            lama_mask[win] |= m
-            reg = np.zeros((H, W), bool)
-            reg[win] = m
-            # the detector often returns a box and a bigger box around the same text: one region mostly inside
-            # another is erased together with it, once (a second pass costs a diffusion job and overwrites the first)
-            for e in pending:
-                if (reg & e[0]).sum() >= 0.8 * min(reg.sum(), e[0].sum()):
-                    e[0] |= reg
-                    e[1].append(len(log))  # len(log): this region's log entry, appended below
-                    break
-            else:
-                pending.append([reg, [len(log)]])
+            # Capture the full inference mask before respect_panels narrows the write margin.
+            queue_region(pending, (H, W), win, m, len(log))
+            all_text[win] |= m  # keep LaMa blind to the whole outline, even in neighbouring crops
+            if opacity is not None:
+                if bub is None:
+                    respect_panels(m, gray, g, (x0 - WX0, y0 - WY0, x1 - WX0, y1 - WY0))
+                # Where masks overlap, a letter in one can be in another's feathered margin.
+                np.maximum(opacity[win], alpha, out=opacity[win], where=m)
             method = "lama"
+        if not m.any():  # including flat fills with no ink: don't letter a phantom OCR reading
+            method = "keep-no-ink"
         full_mask[win] |= m
         log.append({"box": r["box_i"], "method": method, "grow_px": int(k), "ring_std": round(sd, 1),
                     "in_bubble": bub is not None, "ocr": r.get("ocr")})
@@ -594,10 +998,10 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
     # LaMa at native resolution, one region at a time: crop = that region + 128 px of context; every other
     # text mask inside the crop is masked too (so LaMa cannot copy neighbouring letters), but only this
     # region's pixels are written back. Regions run in order, so later ones see earlier clean fills.
-    all_text = full_mask.copy()
+    all_text |= full_mask
     done = np.zeros((H, W), bool)
-    for reg, lis in pending:
-        ys, xs = np.nonzero(reg)
+    for reg, lis, _ in pending:
+        ys, xs = np.flatnonzero(reg.any(1)), np.flatnonzero(reg.any(0))
         X0, Y0 = max(0, xs.min() - 128), max(0, ys.min() - 128)
         X1, Y1 = min(W, xs.max() + 129), min(H, ys.max() + 129)
         crop = (slice(Y0, Y1), slice(X0, X1))
@@ -650,14 +1054,23 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None)
                     fallbacks.extend(lis)
         else:
             res = lama(out[crop], cm)
-            sub[reg[crop]] = res[reg[crop]]
-        done |= reg
+            target = reg[crop]
+            if opacity is not None:
+                a = opacity[crop]
+                target = target & (a > 0)
+                edge = target & (a < 255)
+                w = a[edge, None].astype(np.float32) / 255
+                sub[edge] = np.rint(w * res[edge] + (1 - w) * sub[edge]).astype(np.uint8)
+                target = target & ~edge
+            sub[target] = res[target]
+        done[crop] |= reg[crop]
     # the region that fell back, not every region inside its crop (an overlapping region whose own diffusion
     # result was kept used to be labelled LaMa as well)
     for li in fallbacks:
         log[li]["verify"] = "redrawn-text->lama"
     for li in failed:
         log[li]["verify"] = "art-eraser-failed->lama"
+    restore_kept(rgb, out, full_mask, log, skipped, protected)
     return out, full_mask, log
 
 
@@ -714,19 +1127,10 @@ def sweep_punctuation(rgb, out, regions, log, glyph, bubbles, full_mask):
             continue  # interior reaches the page edge: no closed balloon here, leave it alone
         holes = binary_fill_holes(interior) & ~interior
         c = int(min(54, max(12, 0.6 * min(x1 - x0, y1 - y0))))
-        holes &= dilate(bx, c)
-        nh, labh, st, _ = cv2.connectedComponentsWithStats(holes.astype(np.uint8))
-        hit = np.zeros_like(holes)
-        for k in range(1, nh):
-            if st[k, cv2.CC_STAT_AREA] > 0.35 * c * c:
-                continue
-            comp = labh == k
-            if np.abs(o[comp].astype(np.float32).mean(0) - tcol).max() > 70:
-                continue
-            hit |= comp
+        hit = punctuation(holes, dilate(bx, c), 0.35 * c * c, o, tcol, 70)
         if not hit.any():
             continue
-        m = dilate(hit, 3) & binary_fill_holes(interior)
+        m = dilate(hit, 3) & (interior | hit)  # don't spread the margin over another drawing
         paper = o[interior & ~dilate(hit, 4)]
         paper = paper if len(paper) >= 20 else bg[None].astype(np.uint8)
         o[m] = paper[rng.integers(0, len(paper), int(m.sum()))]
@@ -804,7 +1208,7 @@ def big_sound(text, size, ref, page_h):
     return size >= (BIG_SOUND * ref if ref else BIG_SOUND_PAGE * page_h)
 
 
-def region_flags(stem, page, regions, det, ocr_fn):
+def region_flags(stem, page, regions, det, ocr_fn, *, skip=()):
     """Mark latin text (already English: kept) and SFX (mostly inside a Koharu onomatopoeia box, or reading like
     one: repeated_sound) per region.
     Latin comes from the OCR routing when the page has one: a region is English when every routed crop inside
@@ -824,8 +1228,8 @@ def region_flags(stem, page, regions, det, ocr_fn):
                if x["cls"] in ("text_free", "text_bubble") and x.get("score", 0) >= SURE_TEXT["ogkalu"]])
     read = False
     for r in regions:
-        inside = [b["file"] for b in crops
-                  if b["file"] in routed and inter(b["box"], r["box"]) >= 0.5 * max(1, area(b["box"]))]
+        inside = [b["file"] for b in crops if b["file"] not in skip and b["file"] in routed
+                  and inter(b["box"], r["box"]) >= 0.5 * max(1, area(b["box"]))]
         if inside:
             r["ocr"] = " ".join(routed[f].get("text", "") for f in inside)
             r["latin"] = all(routed[f]["lang"] == "en" for f in inside)
@@ -870,6 +1274,44 @@ def art_eraser(art, flux_steps=4):
     return None
 
 
+def skipped_region(box, skipped, read):
+    """A tiny rejected crop inside a whole line mustn't suppress the line. A skipped crop still
+    vetoes its own enlarged erase box unless a readable crop is a closer match covering more
+    than half of both boxes. A tie stays skipped."""
+    from make_crops import area, inter
+    size = area(box)
+
+    def match(other):
+        a = area(other)
+        overlap = inter(box, other)
+        return overlap / max(size, a) if overlap > 0.5 * min(size, a) else 0
+
+    best = max(map(match, skipped), default=0)
+    return best > 0 and not any(match(b) > max(0.5, best) for b in read)
+
+
+def cache_png_options(rgb):
+    """Choose lossless compression for the Fast eraser's internal RGB PNG, never the delivered page.
+    Prefer Pillow's default on small pages, long strips, very large frames or limited palettes.
+    On colourful pages compare eight spaced strips: Z_RLE can be much quicker to write, but
+    avoid it when the sample grows by over 2%. This is a heuristic, not a file size guarantee."""
+    h, w = rgb.shape[:2]
+    if min(h, w) < 256 or rgb.nbytes > 192 * 2**20:
+        return {}
+    if Image.fromarray(rgb[::16, ::16] >> 3).getcolors(512) is not None:
+        return {}
+    rows = [h * i // 16 for i in range(1, 16, 2)]
+    sample = Image.fromarray(np.concatenate([rgb[y - 4:y + 4] for y in rows]))
+
+    def size(**options):
+        buf = io.BytesIO()
+        sample.save(buf, format="PNG", **options)
+        return buf.tell()
+
+    rle = {"compress_type": zlib.Z_RLE}
+    return rle if size(**rle) <= size() * 1.02 else {}
+
+
 def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     """Erase one page: out/erase/<stem>.ours.png and .regions.json (what the letterer and translator read);
     extras: also .orig.png, .ours_<art>.png and .ours_mask.png for looking at. Returns a one-line summary."""
@@ -881,30 +1323,38 @@ def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     npz = np.load(DET / f"{stem}.masks.npz")
     bubbles = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
     regions = merged_boxes(det, union=True, glyph=glyph)
-    from ocr_route import not_text_crops
-    skip = not_text_crops(OUT_ROOT / "crops" / stem)  # not dialogue (marked by hand), or nothing the OCR could read
+    from ocr_route import load_json, not_text_crops
+    crops = OUT_ROOT / "crops" / stem
+    skip = not_text_crops(crops)  # manually protected, or nothing the OCR could read
+    skipped, protected = [], []
     if skip:
-        from make_crops import area, inter
-        cb = {b["file"]: b["box"] for b in json.loads((OUT_ROOT / "crops" / stem / "boxes.json").read_text())}
-        sk = [cb[f] for f in skip if f in cb]
-        regions = [r for r in regions if not any(inter(r["box"], b) > 0.5 * min(area(r["box"]), area(b)) for b in sk)]
+        manual = set(load_json(crops / "skip.json", default=[]))
+        cb = {b["file"]: b["box"] for b in json.loads((crops / "boxes.json").read_text())}
+        skipped = [b for f, b in cb.items() if f in skip and f not in manual]
+        protected = [b for f, b in cb.items() if f in manual]
+        read = [b for f, b in cb.items() if f not in skip]
+        rejected = skipped + protected
+        regions = [r for r in regions if not skipped_region(r["box"], rejected, read)]
     for r in regions:
         x0, y0, x1, y1 = [int(round(v)) for v in r["box"]]
-        # a detector box can start past the page's top or left edge: a negative index would slice from the far end
-        # of the array (an empty strip, on which the Otsu fallback crashed)
-        r["box_i"] = [max(0, x0), max(0, y0), x1, y1]
+        # Keep the centre on-page too: sweep_punctuation indexes balloon masks with it.
+        r["box_i"] = [max(0, x0), max(0, y0), min(page.width, x1), min(page.height, y1)]
     regions = [r for r in regions if r["box_i"][2] > r["box_i"][0] and r["box_i"][3] > r["box_i"][1]]
-    region_flags(stem, page, regions, det, ocr_fn)
+    region_flags(stem, page, regions, det, ocr_fn, skip=skip)
     ogk_b = [x["box"] for x in det["ogkalu"] if x["cls"] == "bubble"]
     for r in regions:  # the second detector's balloon (if any) that contains this text
         x0, y0, x1, y1 = r["box_i"]
         cxr, cyr = (x0 + x1) / 2, (y0 + y1) / 2
         hs = [q for q in ogk_b if q[0] <= cxr <= q[2] and q[1] <= cyr <= q[3]]
         r["hint"] = [int(v) for v in min(hs, key=lambda q: (q[2] - q[0]) * (q[3] - q[1]))] if hs else None
-    t = time.time(); o, om, log = ours(rgb, regions, glyph, bubbles, lama, flux, glyph_check); to = time.time() - t
+    t = time.time()
+    o, om, log = ours(rgb, regions, glyph, bubbles, lama, flux, glyph_check,
+                      skipped=skipped, protected=protected)
+    to = time.time() - t
     if extras:
         Image.fromarray(rgb).save(OUT / f"{stem}.orig.png")
-    Image.fromarray(o).save(OUT / f"{stem}.ours.png")
+    options = cache_png_options(o) if art == "lama" and not extras else {}
+    Image.fromarray(o).save(OUT / f"{stem}.ours.png", **options)
     if extras:
         Image.fromarray(o).save(OUT / f"{stem}.ours_{art}.png")  # kept per eraser for side-by-side comparison
         Image.fromarray((om * 255).astype(np.uint8)).save(OUT / f"{stem}.ours_mask.png")

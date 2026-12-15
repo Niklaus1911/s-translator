@@ -28,7 +28,8 @@ def lean_mask_postprocess():
     """RF-DETR's post-processing upsamples the masks of all num_select candidates to the full page as 32-bit
     floats before thresholding them: 5.6 GB on a 2481x3503 page, 11.7 GB on a 19.5 MP page (out of memory).
     Patched to upsample a few masks at a time and keep only the thresholded result (1 byte per pixel). Each mask
-    is upsampled on its own either way, so the masks are identical."""
+    is upsampled on its own either way, so the masks are identical. For Koharu, also do predict's
+    score cut before resizing. A page with 20 hits needs 20 full-page masks, not all 160."""
     import torch.nn.functional as F
     from rfdetr.models import postprocess as pp
     from rfdetr.utilities import box_ops
@@ -55,7 +56,13 @@ def lean_mask_postprocess():
             return [{"scores": s_, "labels": l_, "boxes": b_} for s_, l_, b_ in zip(scores, labels, boxes)]
         results = []
         for i in range(out_masks.shape[0]):
-            k_idx = topk_boxes[i]
+            k_idx, s, lab, box = topk_boxes[i], scores[i], labels[i], boxes[i]
+            threshold = getattr(self, "_koharu_threshold", None)
+            if threshold is not None:
+                # RF-DETR.predict uses strict > after topk. Index once, preserving order and repeated
+                # queries with distinct classes. Other PostProcess users still get all their masks.
+                idx = torch.nonzero(s > threshold).flatten()
+                k_idx, s, lab, box = (v.index_select(0, idx) for v in (k_idx, s, lab, box))
             masks_i = torch.gather(out_masks[i], 0, k_idx.unsqueeze(-1).unsqueeze(-1).repeat(
                 1, out_masks.shape[-2], out_masks.shape[-1]))  # [K, Hm, Wm]
             h, w = (int(v) for v in target_sizes[i].tolist())
@@ -64,7 +71,7 @@ def lean_mask_postprocess():
             for a in range(0, masks_i.shape[0], step):
                 up[a:a + step] = F.interpolate(masks_i[a:a + step].unsqueeze(1), size=(h, w), mode="bilinear",
                                                align_corners=False) > 0.0
-            results.append({"scores": scores[i], "labels": labels[i], "boxes": boxes[i], "masks": up})
+            results.append({"scores": s, "labels": lab, "boxes": box, "masks": up})
         return results
     pp.PostProcess.forward = forward
     pp.PostProcess._lean = True
@@ -82,9 +89,11 @@ def load_koharu():
     m.model.model.load_state_dict(load_file(str(MODELS / "mayocream__koharu-layout-rfdetr-seg-2xl-1152/model.safetensors"),
                                             device="cpu"), strict=True)
     m.model.class_names = names
+    threshold = min(KOHARU_THR.values())
+    m.model.postprocess._koharu_threshold = threshold
 
     def run(im):
-        det = m.predict(im, threshold=min(KOHARU_THR.values()))
+        det = m.predict(im, threshold=threshold)
         out = []
         for i in range(len(det)):
             cls = names[int(det.class_id[i])]

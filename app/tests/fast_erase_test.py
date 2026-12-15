@@ -1,0 +1,198 @@
+"""Fast inpainting: do not flatten a thick text outline to a solid blob, and don't blur clean art
+all the way to the edge of LaMa's safety margin. CPU, no weights: a solid fill makes every mask
+and blend error visible. For a real model comparison see benchmarks/fast_art.py.
+Run from app/: .venv/bin/python -I tests/fast_erase_test.py
+"""
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import erase  # noqa: E402
+
+ART = np.random.default_rng(42).integers(65, 195, (182, 232, 3), dtype=np.uint8)
+
+
+def solid(src, mask):
+    return np.full_like(src, 250)
+
+
+def text_case(text, size, stroke, colour, tag=False):
+    """Same letters and detector box, on art with an outline or on a real close-fitting label."""
+    opts = dict(xy=(116, 91), text=text, anchor="mm", font=ImageFont.truetype(
+        str(ROOT / "fonts/DejaVuSans-Bold.ttf"), size))
+    core = Image.new("L", (232, 182))
+    ImageDraw.Draw(core).text(**opts, fill=255)
+    g = np.asarray(core) > 127
+    x, y, w, h = cv2.boundingRect(g.astype(np.uint8))
+    page = Image.fromarray(ART)
+    if tag:
+        ImageDraw.Draw(page).rounded_rectangle(
+            (x - stroke, y - stroke, x + w + stroke - 1, y + h + stroke - 1),
+            radius=stroke if tag == "round" else 0, fill=colour)
+    expected = np.asarray(page).copy()
+    ImageDraw.Draw(page).text(**opts, fill=0, stroke_width=0 if tag else stroke, stroke_fill=colour)
+    return np.asarray(page), g, [{"box_i": [x, y, x + w, y + h]}], expected
+
+
+def outlines():
+    for text, size, stroke, colour in (("M", 60, 8, "white"), ("88", 62, 10, (90, 150, 240))):
+        src, g, boxes, bg = text_case(text, size, stroke, colour)
+        out, mask, log = erase.ours(src, boxes, g, [], solid)
+        ink = np.any(src != bg, axis=2)
+        assert log[0]["method"] == "lama" and mask[ink].all()
+        assert (out[ink] == 250).all() and np.array_equal(src[~mask], out[~mask])
+        # The new routing belongs to Fast, not a change to the diffusion path.
+        _, _, quality = erase.ours(src, boxes, g, [], solid, art_inpaint=solid)
+        assert quality[0]["method"] == "card"
+    print("  ok   white and coloured outlines removed whole by Fast; other erasers' routing unchanged")
+    for tag in ("round", "rect"):
+        for text, size in (("!", 58), ("M", 60), ("88", 62)):
+            src, g, boxes, expected = text_case(text, size, 10, "white", tag)
+            out, mask, log = erase.ours(src, boxes, g, [], solid)
+            assert log[0]["method"] == "card" and np.array_equal(out, expected), (tag, text, log)
+    print("  ok   actual rectangular and rounded tags stay intact, even around a single exclamation mark")
+
+    # Preserve the old decision for an isolated mark. A wider, softer outline
+    # can take several pixels to transition into art; require a genuine notch
+    # rather than treating every close-fitting rounded label as a contour.
+    for text, size, radius, tag in (("M", 60, 16, False), ("!", 58, 8, False), ("!", 58, 16, True)):
+        _, g, boxes, _ = text_case(text, size, radius, "white", "round" if tag else False)
+        layer = Image.new("L", (232, 182))
+        draw = ImageDraw.Draw(layer)
+        font = ImageFont.truetype(str(ROOT / "fonts/DejaVuSans-Bold.ttf"), size)
+        if tag:
+            x0, y0, x1, y1 = boxes[0]["box_i"]
+            draw.rounded_rectangle((x0 - radius, y0 - radius, x1 + radius - 1, y1 + radius - 1),
+                                   radius=radius, fill=255)
+        else:
+            draw.text((116, 91), text, font=font, anchor="mm", fill=255, stroke_width=radius, stroke_fill=255)
+        a = cv2.GaussianBlur(np.asarray(layer), (0, 0), 0.7)[..., None].astype(np.float32) / 255
+        plate = np.rint(ART * (1 - a) + 255 * a).astype(np.uint8)
+        page = Image.fromarray(plate)
+        ImageDraw.Draw(page).text((116, 91), text, font=font, anchor="mm", fill=0)
+        src = np.asarray(page)
+        out, mask, log = erase.ours(src, boxes, g, [], solid)
+        if tag:
+            assert log[0]["method"] == "card" and np.abs(out.astype(int) - plate).max() <= 1
+        else:
+            ink = np.any(src != ART, axis=2)
+            strong = np.abs(src.astype(int) - ART).max(2) > 40
+            assert log[0]["method"] == "lama" and mask[ink].all() and (out[strong] == 250).all()
+    print("  ok   soft, thick outline removed; rounded label around punctuation preserved")
+
+
+def compositing():
+    g = np.zeros(ART.shape[:2], bool)
+    g[56:92, 85:92] = True
+    box = {"box_i": [85, 56, 92, 92]}
+    src = ART.copy()
+    src[g] = 0
+    calls = []
+
+    def spy(img, m):
+        calls.append(m.copy())
+        return solid(img, m)
+
+    out, mask, log = erase.ours(src, [box], g, [], spy)
+    assert log[0]["method"] == "lama" and len(calls) == 1
+    assert np.array_equal(calls[0], erase.dilate(g, 16)) and np.array_equal(calls[0], mask)
+    assert (out[erase.dilate(g, 12)] == 250).all() and np.array_equal(src[~mask], out[~mask])
+    # On a straight edge the first three pixels ease from the source to the fill.
+    ratio = (out[70, 69:73, 0].astype(float) - src[70, 69:73, 0]) / (250 - src[70, 69:73, 0])
+    assert 0 < ratio[0] < ratio[1] < ratio[2] < ratio[3] == 1
+    print("  ok   16 px inference margin unchanged, soft edge, no leak into glyphs or outside the mask")
+
+    # The balloon's allowed area starts on the first column of the text: not an edge to fade.
+    bubble = np.zeros_like(g)
+    bubble[12:-12, 81:202] = True
+    out, mask, log = erase.ours(src, [box], g, [bubble], solid)
+    assert log[0]["in_bubble"] and not mask[~bubble].any() and (out[g] == 250).all()
+    # Each letter lies in the other's safety margin. The stronger coverage wins in both orders.
+    g[56:92, 106:113] = True
+    src[g] = 0
+    other = {"box_i": [106, 56, 113, 92]}
+    for boxes in ([box, other], [other, box]):
+        calls.clear()
+        out, mask, log = erase.ours(src, boxes, g, [], spy)
+        assert len(calls) == 2 and (out[g] == 250).all()
+    print("  ok   overlapping masks and clipping to a balloon never soften the type itself")
+
+
+def merged_regions():
+    # The first two overlap by exactly 80%. The third overlaps 9/12 of their union:
+    # using the first mask's stale size (10) would incorrectly merge it too. The final
+    # crop fits inside both groups; only the first may take it.
+    pending = []
+    for i, (left, right) in enumerate(((2, 12), (4, 14), (5, 17), (7, 13))):
+        window = (slice(0, 3), slice(left - 1, right + 1))
+        mask = np.zeros((3, right - left + 2), bool)
+        mask[1, 1:-1] = True
+        erase.queue_region(pending, (7, 18), window, mask, i)
+        mask[:] = False  # the write mask can be clipped after queuing
+    assert len(pending) == 2
+    for (region, indices, area), left, expected in zip(pending, (2, 5), ([0, 1, 3], [2])):
+        assert area == 12 == region.sum() and region[1, left:left + 12].all()
+        assert indices == expected
+    print("  ok   80% inclusive, union area updated and first matching region wins")
+
+
+def panels():
+    # A straight black rule seven pixels past the type. The inference mask still
+    # spans the rule, but the result must not alter it or anything on its far side.
+    g = np.zeros(ART.shape[:2], bool)
+    g[56:92, 85:92] = True
+    src = ART.copy()
+    src[g] = 0
+    src[:, 99:102] = 0
+    stop = np.zeros_like(g)
+    stop[:, 99:] = True
+    for i in range(4):
+        pic, glyph, far = (np.rot90(a, i).copy() for a in (src, g, stop))
+        x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+        boxes = [{"box_i": [x, y, x + w, y + h]}]
+        calls = []
+
+        def spy(rgb, mask):
+            calls.append(mask.copy())
+            return solid(rgb, mask)
+
+        out, mask, log = erase.ours(pic, boxes, glyph, [], spy)
+        assert len(calls) == 1 and log[0]["method"] == "lama"
+        assert np.array_equal(calls[0], erase.dilate(glyph, 16)) and calls[0][far].any()
+        assert np.array_equal(mask, calls[0] & ~far) and np.array_equal(out[far], pic[far])
+        assert (out[glyph] == 250).all() and np.array_equal(out[~mask], pic[~mask])
+    print("  ok   panel rule protected on all four sides; inference mask still includes its full margin")
+
+    # A thin mark that ends within the window, a wide shaded band, or a rule
+    # passing through type is not a separator we can rely on.
+    for kind in ("short", "wide", "inside", "touch", "overhang"):
+        pic = src.copy()
+        glyph = g.copy()
+        box = [85, 56, 92, 92]
+        if kind == "short":
+            pic[:32, 99:102] = ART[:32, 99:102]
+        elif kind == "wide":
+            pic[:, 99:116] = 0
+        elif kind == "inside":
+            box[2] = 104
+        elif kind == "touch":
+            pic[:, 94:99] = 0
+        else:
+            glyph[86:90, 99:100] = True
+        out, mask, _ = erase.ours(pic, [{"box_i": box}], glyph, [], solid)
+        assert np.array_equal(mask, erase.dilate(glyph, 16)), kind
+        assert (out[glyph] == 250).all()
+    print("  ok   no cropping for partial, broad, overlapping or close marks")
+
+
+if __name__ == "__main__":
+    outlines()
+    compositing()
+    merged_regions()
+    panels()
+    print("all passed")
