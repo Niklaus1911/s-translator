@@ -3691,6 +3691,56 @@ whole suite passes.
 Scripts and data, git-ignored: `app/out/langs/` (the runs, the English lettering comparison, the sheets) and
 `app/out/eval/` (the sets and runs).
 
+## Other languages: a follow-up review (2026-12-15)
+
+**What:** a code review of #9 made after it was merged, its fixes made in a cloud session without a venv (PR #10),
+then tested here before merging.
+
+**The fixes:**
+- **Running the command again:** one of our own marked translations among the inputs (`*.ja.cbz` after a stop, or
+  `--force *.cbz`) is skipped as an output (`languages.own_code`), not taken for a raw that would be written over. A
+  raw named like the translation is still refused.
+- **Lettering:**
+  - Chinese and Japanese keep their order around brackets: `彼は「……」と黙った` had been lettered `彼は……」「と黙った`.
+  - `々ゝゞヽヾヵヶゎ` and closing brackets never start a line, `——` stays whole, and a closing mark after a space stays
+    with its word.
+  - French `? ! : ; »` stay with the word before and `«` with the word after.
+- **Publishing on exFAT, CIFS and NFS:**
+  - A hard link stands in for the no-replace rename.
+  - Where no swap is possible, the file there is moved aside, looked at, and put back unless it is ours.
+  - `languages.probe` tries the output folder before any GPU work.
+- **Refusals are said:** the pipeline prints `REFUSED: why` on the console (also with `--private`), and the command,
+  both apps and the runner's report show it. The command and the runner check the language's font and FriBiDi first.
+- **Translation:**
+  - Chinese and Korean keep `・` and `ー`, and Korean keeps its Hanja.
+  - A Han character the target's font lacks counts as left over, so it is asked again rather than dropped by the
+    letterer.
+  - A Japanese or Korean balloon passes through only when nothing in it is left over.
+  - Names are found in more forms: Russian `-й/-ь`, Ukrainian `-єю`, Polish alternations (Agata, Agacie), Tamil and
+    Telugu after a virama, Dutch `-s`, Indonesian and Malay `-lah/-nya`, and Arabic and Hebrew with vowel marks.
+- **The runner:** reports keep their `job:` line, so a job run again keeps its names. A name that isn't UTF-8, or a
+  settings file that can't be used, no longer stops it.
+- **The web app** never takes, reads or sends a translation that is a link out of every `--browse` folder.
+- **The apps' settings:**
+  - The clash check resolves each path once per pass; it took seconds with a few hundred chapters waiting.
+  - The desktop's language box ignores the wheel unless it has focus.
+
+**Tested here** (the cloud session had no venv, and its desktop suite stopped at a D-Bus handoff there):
+- **The suite:** all 37 test files pass. These include the desktop suite, `edit_test` on the real fixture job, both
+  web tests, and the PR's `review_regression_test` and `review_settings_test`. The PR's `web_settings_queue_test.js`
+  passes 5 of 5 with `node --test`.
+- **English is unchanged:** lettering is byte for byte the same on the 33 pages of 5 jobs, and the prompts are
+  identical (611 requests, both backends).
+- **The desktop smoke test** ran offscreen: the real desktop app and `cli.py`, with the tests' fake pipeline.
+  - A chapter already translated into English was translated again and stopped part-way.
+  - Then the settings went to French with a French translation already beside it. The stopped chapter kept its own
+    settings.
+  - "Use for the selected chapters" showed it Already translated.
+  - Translate started nothing.
+  - The French CBZ was never written; neither was the English.
+- **Edit text on a real Japanese job:** the page was lettered, the CBZ stayed marked and no temp file was left. An
+  unmarked raw was refused, unchanged.
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:

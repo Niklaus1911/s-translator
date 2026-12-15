@@ -191,9 +191,14 @@ file is the rules and the working habits that aren't obvious from the code.
   `DS_SYSTEM` for English and
   `DS_OTHER` for the others; the letterer's English fonts and rules are untouched. `translate.TARGET["code"]` is the
   job's target (the entry's `lang`); `leak_re` is what `fix_cjk` asks again for (Japanese may keep kana and Han,
-  Chinese Han, Korean Hangul); `says` finds a name in an unspaced language inside a word, and an inflected one by its
-  stem (`says`: per language; tests in `languages_test`). A balloon read as Japanese or Korean passes through into that language (as erased English does into English;
-  not Chinese: the OCR reads Traditional as `zh` too). `letter.set_lang` (from the entry's `lang`, so
+  Chinese Han and `・ー`, Korean Hangul, Hanja and `・ー`; for these, a Han character the target's font lacks counts as
+  left over: `missing_han`); `says` finds a name in an unspaced language inside a word, and an inflected one by its
+  stem (per language: Slavic case endings and alternations, Dutch and German `-s`, Indonesian and Malay `-lah/-nya`,
+  endings after a virama, Arabic and Hebrew with or without vowel marks; tests in `languages_test`). A balloon read as
+  Japanese or Korean passes through into that language when it holds nothing left over (as erased English does into
+  English; not Chinese: the OCR reads Traditional as `zh` too). The letterer keeps Chinese and Japanese in order around
+  brackets, never starts a line with `々ゝゞヽヾヵヶゎ` or a closing bracket, keeps `——` whole, and keeps French `? ! : ; »`
+  with the word before and `«` with the word after. `letter.set_lang` (from the entry's `lang`, so
   `reletter.py` letters a fix in the job's language) picks the font: Shantell Sans (Bold, Informality 100) for Latin
   and Cyrillic, in capitals (Turkish keeps its dotted İ); Noto fonts (`models.json` group `fonts`,
   `models/fonts_noto/`) for the rest, drawn by Pillow's raqm (right to left, Indic shaping); `letter.units` breaks
@@ -210,19 +215,26 @@ file is the rules and the working habits that aren't obvious from the code.
   command skips it), except for the languages the app reads from (`READ_FROM`: a raw is often named `ch.ko.cbz`).
   So a translation is never written over someone's file: our CBZs in another language than English carry a ZIP
   comment (`languages.MARK`), and an unmarked file where a translation into a `READ_FROM` language would go
-  (`languages.stranger`) is refused by the pipeline (exit 2), `reletter.py`, the command (skipped, `--force` or not)
+  (`languages.stranger`) is refused by the pipeline (`REFUSED: why` on the console, `--private` or not, exit 2; the
+  command, both apps and the runner's report, `runner.last_refusal`, show the reason), `reletter.py`, the command
+  (skipped, `--force` or not; one of our own marked translations among the inputs is skipped as an output,
+  `languages.own_code`)
   and both apps (`chapters.out_problem`, which also refuses two chapters' translations in one file, and a
   translation that is another chapter's input: when adding, following or applying settings, and for Edit text); and
   the finished file is put in place by `languages.publish` (Linux's `renameat2`, from a short staging name no cleanup
   deletes, and nothing found under it afterwards that isn't ours is ever taken back: a rename that fails if a file turned up meanwhile, or a swap with the one there, swapped back if it isn't
-  ours; if swapping back fails, that file stays under the staging name and the error says so; a file system without
-  these renames gets nothing replaced: refused), written into a temp file made new each time. A chapter not started yet starts only with the current
+  ours; if swapping back fails, that file stays under the staging name and the error says so; where the file system
+  can't, exFAT, CIFS, NFS, a hard link stands in for the no-replace rename, and the file there is moved aside, looked
+  at and put back unless it's ours; `languages.probe` tries the output folder before any GPU work, and a folder where
+  neither works is refused), written into a temp file made new each time. The web app never takes, reads or sends a
+  translation that is a link out of every `--browse` folder (`Library.leaks`). A chapter not started yet starts only with the current
   settings (both apps' `next()`): not while they can't be used, nor while it couldn't take them (Translate gives them
   again first, `start()`, but the desktop app never at the cost of English typed and not lettered). The runner checks its
   settings' types (and a file that can't be read, or a name too long for its translation's); a chapter's that can't
   be used go to `failed/` with a report, a bad `runner.json` stops it; each
   language of a file is a job of its own (`job_id`, `report_of`; the report's name is taken when the output's is,
-  with a `job:` line that a resumed job checks; a refused job, exit 2 or 5, gets its report). The runner takes
+  with a `job:` line that a resumed job checks and that its final report keeps; a refused job, exit 2 or 5, gets its
+  report; a name that isn't UTF-8 doesn't stop it). The runner takes
   `"to"`. `pipeline.py` run by hand keeps another language's jobs in `out/jobs-CODE/` (English's in `out/jobs/`), and
   refuses a `--script` in another language than `--to`. A translation whose file name (with `.part`) would pass 255
   bytes is refused (`languages.too_long`); the runner names such an output `inbox file (N)`. The web app sends the
