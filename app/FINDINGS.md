@@ -1895,6 +1895,26 @@ call. `STEP_REVS` is unchanged: no output changed on any test page.
 - Sensors (eight runs): peak 285 W, junction 93 °C, VRAM 12.7 GB; the kernel log has two lines, neither about the
   GPU (a Bluetooth headset connecting, and perf lowering its sample rate).
 
+## Speed: CPT-flex reads Japanese crops in batches (2026-12-15)
+
+**Why:** CPT-flex already accepts a list of images, but the app exposed only its single-image callable. Japanese crops
+therefore ran one encoder and decoder batch per crop even though `ocr_route.reader` batches every engine that exposes
+`.batch`. The change is in `ocr_engines.eng_cpt_flex`; the existing page limit of 32 stays unchanged.
+
+**Measured** on 22 existing job pages, 187 crops from the 9-page demo job and the 13-page Japanese Pepper&Carrot
+fixture. The same CPT-flex model and float settings ran in every row on the RX 6800 XT with ROCm:
+
+| CPT-flex calls | seconds | ms/crop | speed-up | peak VRAM | readings changed |
+|---|---:|---:|---:|---:|---:|
+| one crop at a time | 6.81 | 36.4 | 1.00× | 0.35 GB | — |
+| page-sized batches, up to 32 | 2.02 | 10.8 | 3.37× | 0.54 GB | 0/187 |
+
+The page-batch result was byte-for-byte identical to the one-crop baseline in three repeated runs. A deliberately
+smaller four-crop grouping changed one reading on this ROCm setup, so the production route keeps page-sized batches
+and does not introduce a new smaller batch setting. The existing hand-checked CPT-flex quality result remains 41/46
+exact, 1.17% CER. The benchmark is reproducible with `benchmarks/cpt_batch_bench.py`, and the model-free wrapper and
+reader checks are in `tests/ocr_batch_test.py`.
+
 ## Quality mode: can FLUX cost less? (2026-11-12)
 
 **Why:** FLUX is most of quality mode: 2088 s of the 2628 s on the owner's 107-page chapter (333 regions, 6.3 s
