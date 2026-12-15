@@ -435,6 +435,16 @@ def font_chars(path):
     return _CHARS[path]
 
 
+def unsupported_rtl(words):
+    """A right-to-left line is shaped as a whole; we can't insert a second font mid-line.
+    Keep the source rather than lose an operator (2≠3 -> 23) or flatten a superscript (2² -> 22)."""
+    if not LANG.rtl:
+        return False
+    main = font_chars(LANG.font)
+    return any(ord(ch) not in main and (ord(ch) not in INVISIBLE or ord(ch) in JOINERS)
+               for word, *_ in words for ch in word)
+
+
 def drawable_runs(text, path):
     """text -> [(run, "m" | "s")]: runs the lettering font (path) draws, and runs only the symbol font has.
     A character neither has is replaced by its compatibility form (NFKC: a full-width letter, a circled digit)
@@ -504,7 +514,7 @@ def tokenize(words, font, hyphenate, font_e=None):
                 sp0 = (k == 0) if m_ == 0 else None
                 for t_, kind in drawable_runs(q, f.path):
                     if kind == "s" and LANG.rtl:
-                        continue  # (a symbol run can't be placed inside a right-to-left line)
+                        return []  # never fit only part of a right-to-left line (see unsupported_rtl)
                     if kind == "m":
                         toks.append((t_, glen(f, t_), sp0, style))
                     else:
@@ -1044,6 +1054,9 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         return max(h, min(0.85 * b["src"], 2.5 * base)) if b.get("big") else h
     for i, b in enumerate(blocks):
         b["words"] = parse_words(b["text"])
+        if unsupported_rtl(b["words"]):
+            b["keep_reason"] = "unsupported RTL glyph"
+            b["words"] = []  # both passes: don't size, shorten or partially render this balloon
         if not b["words"]:  # no English for it (the translator gave none): its original text is put back below
             b["max"] = None
             continue
@@ -1113,8 +1126,9 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
                        "src_size": None, "why": why})
     for i, b in enumerate(blocks):
         if not b["words"]:
-            print(f"  ! no English for the block at {b['box']}; original text kept")
-            keep_source(b, "no English")
+            why = b.get("keep_reason", "no English")
+            print(f"  ! {why} for the block at {b['box']}; original text kept")
+            keep_source(b, why)
             continue
         if b["max"] is None:
             ys_, xs_ = np.nonzero(b["R"])

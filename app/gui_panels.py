@@ -227,7 +227,7 @@ class Card(QtWidgets.QFrame):
         self.bar.setValue(int(1000 * min(1.0, ch.frac)))
         self.detail.setText(detail)
         self.detail.setVisible(bool(detail))
-        there = ch.out.exists()
+        there = ch.output_ready
         for k, b in self.buttons.items():
             b.setVisible(shown(ch, k, there))
             if k in FILLED:
@@ -446,7 +446,7 @@ class Options(QtWidgets.QWidget):
         self.save_head.setText(f"Save the {lg.name} CBZ")
         self.beside.setToolTip(f"<name>.{lg.code}.cbz in the chapter's own folder")
         self.beside_hint.setText(f"name.{lg.code}.cbz in the chapter's folder")
-        bad = glossary_problem(self.names.text())
+        bad = glossary_problem(self.names.text()) if (self.target.currentData() or "en") == "en" else None
         self.bad_names.setText(f"This glossary can't be used: {bad}" if bad else "")
         self.bad_names.setVisible(bad is not None)
         self.changed.emit()
@@ -502,8 +502,10 @@ class Options(QtWidgets.QWidget):
         o = self.raw()
         o["think"] = o["think"] and not o["offline"]
         o["flux_steps"] = o["flux_steps"] if o["mode"] == "quality" else 4
-        if o["target"] != "en" and (why := languages.LANGS[o["target"]].problem(o["offline"])):
-            return None, why[0].upper() + why[1:] + "."
+        if o["target"] != "en":
+            if (why := languages.LANGS[o["target"]].problem(o["offline"])):
+                return None, why[0].upper() + why[1:] + "."
+            o["names"] = ""  # keep the raw setting for future English jobs
         if o["names"]:
             bad = glossary_problem(o["names"])
             if bad:
@@ -788,7 +790,7 @@ class NamesReview(QtWidgets.QWidget):
     def open(self, ch, job, status="", glossary=None):
         """Show the chapter's new names (job: its job folder; glossary: the one shown before, else the chapter's) and
         bring the window up."""
-        self.ch, self.fields = ch, {}
+        self.ch, self.fields, self.reviewed_job = ch, {}, job
         self.glossary = glossary = glossary or ch.opts["names"]  # (saved into this one, whatever the chapter has now)
         names = learned_names(job, glossary) if job is not None else None
         self.setWindowTitle(f"Review names · {ch.label} · s-translator")
@@ -846,11 +848,16 @@ class NamesReview(QtWidgets.QWidget):
                                "glossary since this was opened (another chapter, or an edit). Shown again as they are "
                                "now.", self.glossary)
             return
-        why = (None if not again else
-               "it is no longer in the list" if ch not in self.main.chapters else
-               "it uses another names glossary now" if not same_file(ch.opts["names"], self.glossary) else
-               "it is being translated now, or waits to be: Translate again once it is done makes it use them"
-               if ch.state not in (DONE, EXISTS) else None)
+        why = None
+        if again:
+            if ch not in self.main.chapters:
+                why = "it is no longer in the list"
+            elif not same_file(ch.opts["names"], self.glossary):
+                why = "it uses another names glossary now"
+            elif ch.state not in (DONE, EXISTS):
+                why = "it is being translated now, or waits to be"
+            elif ch.opts["target"] != "en" or job is None or job != self.reviewed_job:
+                why = "it uses a different language or job now"
         if again and why is None:
             self.close()
             self.main.on_action(ch, "again")

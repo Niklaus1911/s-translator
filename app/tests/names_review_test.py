@@ -225,25 +225,31 @@ def web(tmp):
         expect("web: Review names lists them with their lines",
                code == 200 and v["glossary"] == "series" and v["own"]
                and [n["name"] for n in v["names"]] == ["カイエン", "コモナ"] and v["names"][0]["lines"])
-        f = v["file"]
+        f, job_token = v["file"], v["job"]
+        stale_job = ch.job
+        ch.job = tmp / "other-job"
+        rejected, _ = ask("POST", url, {"changes": {"カイエン": ["Kaien", "Wrong"]}, "file": f, "job": job_token})
+        ch.job = stale_job
+        expect("web: a stale job token cannot save or requeue names",
+               rejected == 409 and json.loads(g.read_text())["カイエン"] == "Kaien")
         expect("web: a change needs the app's own header",
-               ask("POST", url, {"changes": {"カイエン": ["Kaien", "X"]}, "file": f}, own=False)[0] == 403
+               ask("POST", url, {"changes": {"カイエン": ["Kaien", "X"]}, "file": f, "job": job_token}, own=False)[0] == 403
                and json.loads(g.read_text())["カイエン"] == "Kaien")
-        code, _ = ask("POST", url, {"changes": {"カイエン": ["Kaien", "Cayenne\u0007"]}, "file": f})
+        code, _ = ask("POST", url, {"changes": {"カイエン": ["Kaien", "Cayenne\u0007"]}, "file": f, "job": job_token})
         expect("web: a correction is saved, as plain text", code == 200 and json.loads(g.read_text())["カイエン"] == "Cayenne")
-        code, data = ask("POST", url, {"changes": {"カイエン": ["Kaien", "Kayen"]}, "file": f})
+        code, data = ask("POST", url, {"changes": {"カイエン": ["Kaien", "Kayen"]}, "file": f, "job": job_token})
         expect("web: a name changed since the review was opened: refused (409)",
                code == 409 and "changed" in data["error"] and json.loads(g.read_text())["カイエン"] == "Cayenne")
         for bad in ("x", {"a": "b"}, {"a": ["b", 3]}, None):
             expect(f"web: {bad!r} is no list of corrections (400)",
-                   ask("POST", url, {"changes": bad, "file": f})[0] == 400)
+                   ask("POST", url, {"changes": bad, "file": f, "job": job_token})[0] == 400)
         ch.opts["names"] = str(other)  # (the chapter given another glossary since the review was opened)
         before = (g.read_bytes(), other.read_bytes())
-        code, data = ask("POST", url, {"changes": {"コモナ": ["Komona", "Comona"]}, "file": f})
+        code, data = ask("POST", url, {"changes": {"コモナ": ["Komona", "Comona"]}, "file": f, "job": job_token})
         expect("web: the chapter has another glossary since: refused (409), neither file written",
                code == 409 and (g.read_bytes(), other.read_bytes()) == before)
         ch.opts["names"] = str(g)
-        code, _ = ask("POST", url, {"changes": {"コモナ": ["Komona", "Comona"]}, "again": True, "file": f})
+        code, _ = ask("POST", url, {"changes": {"コモナ": ["Komona", "Comona"]}, "again": True, "file": f, "job": job_token})
         expect("web: Save and translate again queues the chapter to translate again",
                code == 200 and ch.state == chapters.QUEUED and ch.force
                and json.loads(g.read_text())["コモナ"] == "Comona")
@@ -336,7 +342,13 @@ def desktop(tmp):
            "translated again", "コモナ" not in json.loads(g.read_text())
            and json.loads(other.read_text()) == {"コモナ": "Comona"} and acted == []
            and "another names glossary" in w.status.text())
-    ch.opts["names"], ch.state = str(g), chapters.RUNNING
+    ch.opts["names"], ch.state = str(g), chapters.DONE
+    w.open(ch, job)
+    ch.opts["target"] = "fr"
+    w.save(again=True)
+    expect("desktop: a stale English review never requeues a French translation",
+           acted == [] and "different language or job" in w.status.text())
+    ch.opts["target"], ch.state = "en", chapters.RUNNING
     w.open(ch, job)
     w.save(again=True)
     expect("desktop: while the chapter runs, not queued again", acted == [] and "being translated" in w.status.text())

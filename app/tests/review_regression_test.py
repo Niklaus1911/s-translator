@@ -24,6 +24,12 @@ def archive(path, payload, code=None):
             z.comment = languages.MARK + b" " + code.encode("ascii")
 
 
+def publication_mode(fallback):
+    if fallback:
+        return patch.object(languages, "_renameat2", side_effect=OSError(errno.EINVAL, "no swap"))
+    return contextlib.nullcontext()
+
+
 class ReviewRegressions(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -119,6 +125,105 @@ class ReviewRegressions(unittest.TestCase):
         self.assertFalse(source.exists())
         self.assertTrue((self.root / "done" / source.name).is_file())
         self.assertTrue((self.root / "outbox" / (source.stem + ".en.cbz")).is_file())
+
+    def test_readable_target_requires_exact_marker_even_at_publication(self):
+        part = self.root / "chapter.part"
+        out = self.root / "chapter.ja.cbz"
+        for fallback in (False, True):
+            for marker in (b" ko", b" ja notes", b"", b"-notes"):
+                with self.subTest(fallback=fallback, marker=marker):
+                    archive(part, b"new", "ja")
+                    archive(out, b"other chapter")
+                    with zipfile.ZipFile(out, "a") as z:
+                        z.comment = languages.MARK + marker
+                    old, new = out.read_bytes(), part.read_bytes()
+                    with publication_mode(fallback), self.assertRaises(FileExistsError):
+                        languages.publish(part, out, "ja")
+                    self.assertEqual(out.read_bytes(), old)
+                    self.assertEqual(part.read_bytes(), new)
+                    self.assertTrue(languages.stranger(out, "ja"))
+                    self.assertIsNone(languages.own_code(out))
+            archive(part, b"new", "ja")
+            new = part.read_bytes()
+            archive(out, b"old", "ja")
+            self.assertFalse(languages.stranger(out, "ja"))
+            self.assertEqual(languages.own_code(out), "ja")
+            with publication_mode(fallback):
+                languages.publish(part, out, "ja")
+            self.assertEqual(out.read_bytes(), new)
+            self.assertFalse(part.exists())
+
+    def test_stat_error_or_dangling_link_is_not_an_empty_destination(self):
+        out = self.root / "chapter.ja.cbz"
+        self.assertFalse(languages.stranger(out, "ja"))
+        with patch.object(Path, "stat", side_effect=OSError(errno.EIO, "cannot inspect the path")):
+            self.assertTrue(languages.stranger(out, "ja"))
+        out.symlink_to(self.root / "missing")
+        self.assertTrue(languages.stranger(out, "ja"))
+
+    def test_unreadable_displaced_file_is_not_proof_of_ownership(self):
+        part = self.root / "chapter.part"
+        out = self.root / "chapter.ja.cbz"
+        real_zip = zipfile.ZipFile
+        for fallback in (False, True):
+            for failure in (OSError(errno.EIO, "cannot read"), NotImplementedError("unsupported ZIP version")):
+                with self.subTest(fallback=fallback, failure=type(failure).__name__):
+                    archive(part, b"new", "ja")
+                    archive(out, b"someone else's raw")
+                    old, new = out.read_bytes(), part.read_bytes()
+                    faults = []
+
+                    def faulty_zip(path, *args, **kwargs):
+                        # Fail only the displaced file's first inspection, not the subsequent rollback.
+                        if not faults and str(path).endswith((".incoming", ".previous")):
+                            faults.append(path)
+                            raise failure
+                        return real_zip(path, *args, **kwargs)
+
+                    with publication_mode(fallback), patch.object(zipfile, "ZipFile", faulty_zip):
+                        with self.assertRaises(FileExistsError):
+                            languages.publish(part, out, "ja")
+                    self.assertEqual(len(faults), 1)
+                    self.assertEqual(out.read_bytes(), old)
+                    self.assertEqual(part.read_bytes(), new)
+
+    def test_runner_full_length_basename_resumes_without_an_impossible_sidecar(self):
+        inbox = self.root / "inbox"
+        inbox.mkdir()
+        # A 255-byte sidecar is valid and must still override the defaults.
+        limit = inbox / ("n" * 250 + ".cbz")
+        limit.with_suffix(".json").write_text('{"about": "from sidecar"}')
+        self.assertEqual(runner.settings(self.root, limit)["about"], "from sidecar")
+        # This archive fits exactly. Its *optional* sidecar would require 256 bytes.
+        source = inbox / ("n" * 251 + ".cbz")
+        archive(source, b"original")
+        original = source.read_bytes()
+        (self.root / "runner.json").write_text('{"about": "from defaults"}')
+        self.assertEqual(runner.settings(self.root, source)["about"], "from defaults")
+        outputs = []
+
+        def spawn(cmd, *args, **kwargs):
+            class Child:
+                def wait(self, *args):
+                    if cmd[0] == "bash":
+                        return 0
+                    outputs.append(Path(cmd[cmd.index("-o") + 1]))
+                    if len(outputs) == 1:
+                        return 1
+                    archive(outputs[-1], b"result")
+                    return 0
+            return Child()
+
+        with patch.object(runner.subprocess, "Popen", side_effect=spawn), contextlib.redirect_stdout(io.StringIO()):
+            runner.run_job(self.root, source)
+            self.assertTrue(source.exists())
+            runner.run_job(self.root, source)
+        self.assertEqual(len(outputs), 2)
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertTrue(outputs[1].is_file())
+        self.assertTrue(runner.report_of(outputs[1], "en").is_file())
+        self.assertFalse(source.exists())
+        self.assertEqual([p.read_bytes() for p in (self.root / "done").glob("*.cbz")], [original])
 
     def test_no_swap_io_failure_restores_old_output(self):
         part = self.root / "chapter.part"

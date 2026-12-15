@@ -350,13 +350,15 @@ class Library:
         o = dict(self.options)
         o["think"] = o["think"] and not o["offline"]
         o["flux_steps"] = o["flux_steps"] if o["mode"] == "quality" else 4
-        if o["names"] and (bad := glossary_problem(o["names"])):
-            return None, f"The names glossary can't be used: {bad}."
         lg = languages.LANGS.get(o.get("target") or "en")
         if lg is None:
             return None, "That language isn't offered."
-        if lg.code != "en" and (why := lg.problem(o["offline"])):
-            return None, f"On the PC, {why}."
+        if lg.code != "en":
+            if (why := lg.problem(o["offline"])):
+                return None, f"On the PC, {why}."
+            o["names"] = ""  # keep the user's raw selection for the next English job
+        if o["names"] and (bad := glossary_problem(o["names"])):
+            return None, f"The names glossary can't be used: {bad}."
         return o, None
 
     def out_dir_for(self, folder, paths):
@@ -402,22 +404,24 @@ class Library:
             new = {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}
             if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == new:
                 continue
-            if out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new), [c for c in self.chapters
-                                                                                  if c is not ch]) is not None \
-                    or self.leaks(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new)):
+            candidate = Chapter(ch.label, ch.paths, ch.stem, ch.folder, new)
+            if self.leaks(candidate) or out_problem(candidate, [c for c in self.chapters if c is not ch]) is not None:
                 continue  # (it keeps its own, and doesn't start with them: next())
             self.give_opts(ch, new)
             if not ch.force:
-                ch.state = EXISTS if ch.out.exists() else QUEUED
+                ch.state = EXISTS if ch.output_ready else QUEUED
 
     @staticmethod
     def give_opts(ch, opts):
         """The chapter takes these settings; other ones can give it another job folder (cli.job_dir: mode, FLUX's
         steps, private)."""
+        previous = ch.out
         if any(ch.opts.get(k) != opts.get(k) for k in ("mode", "flux_steps", "private", "target")):
             ch.job, ch.job_future, ch.scan = None, None, None
+            ch.fixes, ch.learned, ch.kept, ch.frac, ch.counts = 0, 0, 0, 0.0, None
         names = ch.opts["names"] != opts["names"]
         ch.opts = opts
+        ch.reset_output(previous)
         if names:  # (the names its job added to this glossary: none known until the job is found)
             ch.recount_learned(unknown=0)
 
@@ -437,14 +441,14 @@ class Library:
         if ch.state in (RUNNING, STOPPING):
             raise Refused("It is being translated: stop it first")
         new = {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}
-        if (why := out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new),
-                               [c for c in self.chapters if c is not ch])) is not None:
-            raise Refused(f"Not with these settings: {why}")
-        if self.leaks(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new)):
+        candidate = Chapter(ch.label, ch.paths, ch.stem, ch.folder, new)
+        if self.leaks(candidate):
             raise Refused("Not with these settings: its translation links outside the browsable folder")
+        if (why := out_problem(candidate, [c for c in self.chapters if c is not ch])) is not None:
+            raise Refused(f"Not with these settings: {why}")
         self.give_opts(ch, new)
         if ch.state in (DONE, EXISTS, REFUSED):
-            ch.state, ch.force, ch.note = (EXISTS, False, "") if ch.out.exists() else (QUEUED, False, "")
+            ch.state, ch.force, ch.note = (EXISTS, False, "") if ch.output_ready else (QUEUED, False, "")
         self.save()
 
     # --- names glossaries: the web app's own (made in the browser) and the examples in app/glossaries
@@ -722,7 +726,9 @@ class Library:
             self.notice = (f"{ch.label} couldn't take the current settings: its translation would be written over "
                            "another file. Nothing was started: choose another output folder, or remove one of them.")
             return
-        if (why := out_problem(ch, self.chapters)) is not None:
+        why = ("its translation links outside the browsable folder" if self.leaks(ch)
+               else out_problem(ch, self.chapters))
+        if why is not None:
             self.active = False
             self.notice = f"{ch.label}: {why}. Nothing was started: remove one of them, or change its output folder."
             return
@@ -849,21 +855,25 @@ class Library:
     def names_view(self, ch):
         """Review names: the names the chapter added to its names glossary, each with the lines it came from
         (chapters.learned_names; None when its job is gone)."""
-        if ch.state not in (DONE, EXISTS) or not ch.opts["names"]:
-            raise Refused("Only a finished chapter with a names glossary has names to review")
+        if ch.state not in (DONE, EXISTS) or ch.opts["target"] != "en" or not ch.opts["names"]:
+            raise Refused("Only a finished English chapter with a names glossary has names to review")
         job = self.job_of(ch)
         if job is None and ch.job_future is not None and not ch.job_future.done():
             raise Refused("Looking for the chapter's job… try again in a moment", 409)
         f = Path(ch.opts["names"])
         return {"id": ch.id, "glossary": f.stem, "own": f.parent == self.own_names, "file": file_version_of_path(f),
+                "job": str(job.name) if job is not None else None,
                 "names": learned_names(job, f) if job is not None else None}
 
-    def fix_chapter_names(self, ch, changes, again=False, file=None):
+    def fix_chapter_names(self, ch, changes, again=False, file=None, reviewed_job=None):
         """Corrections from Review names into the chapter's glossary (chapters.fix_names: only those names, and only
         if each still has the English shown); file: the glossary the review showed (names_view), refused if the
         chapter has another since; again: then translate the chapter again."""
-        if ch.state not in (DONE, EXISTS) or not ch.opts["names"]:
-            raise Refused("Only a finished chapter with a names glossary has names to review")
+        if ch.state not in (DONE, EXISTS) or ch.opts["target"] != "en" or not ch.opts["names"]:
+            raise Refused("Only a finished English chapter with a names glossary has names to review")
+        job = self.job_of(ch)
+        if job is None or reviewed_job != job.name:
+            raise Refused("This chapter has a different job now. Open Review names again", 409)
         f = Path(ch.opts["names"])
         if file != file_version_of_path(f):
             raise Refused("This chapter has another names glossary since you opened this. Open it again", 409)
@@ -950,7 +960,8 @@ class Library:
             key = (tuple(ch.paths), str(ch.out), stamp(ch.out))
             t_in, k_in, pages = ch.inputs_seen or (0, None, None)
             if pages is None or k_in != key or now - t_in > 10:
-                pages = input_pages(ch.paths, Path("/nonexistent.en.cbz") if self.leaks(ch) else ch.out)
+                pages = input_pages(ch.paths, Path("/nonexistent.en.cbz") if self.leaks(ch) else ch.out,
+                                    ch.opts["target"])
                 ch.inputs_seen = (now, key, pages)
         ch.scan = (now, pages)
         return pages
@@ -976,8 +987,8 @@ class Library:
         if job is None or not (job / "job.json").exists() or not (job / "letter").is_dir():
             return None, ("Its job folder is gone (deleted when done, or after "
                           f"{cli.KEEP_DAYS} days), and lettering again needs it")
-        if not ch.out.is_file():
-            return None, f"{ch.out.name} was moved or deleted (Translate again makes it again)"
+        if self.leaks(ch) or not ch.output_ready:
+            return None, f"{ch.out.name} is missing or isn't one of this language's translations"
         if (why := out_problem(ch, self.chapters)) is not None:  # (another chapter's file, or not one of ours)
             return None, f"Its translation can't be changed here: {why}"
         return job, None
@@ -1049,7 +1060,7 @@ class Library:
         rows = []
         for ch in self.chapters:
             kind, mark, text = ch.badge()
-            st, there = ch.state, ch.out.exists()
+            st, there = ch.state, not self.leaks(ch) and ch.output_ready
             metered = bool(ch.counts) and st in (RUNNING, STOPPING, STOPPED, FAILED)
             rows.append({
                 "id": ch.id, "label": ch.label, "state": st, "badge": [kind, mark, text], "chips": chips(ch.opts),
@@ -1322,7 +1333,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         data = self.body_json()
         with self.lib.lock:
             self.lib.fix_chapter_names(self.lib.by_id(cid), data.get("changes"), data.get("again") is True,
-                                       data.get("file"))
+                                       data.get("file"), data.get("job"))
         self.said()
 
     # --- adding
@@ -1411,7 +1422,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """The chapter's .en.cbz, as a file to keep."""
         with self.lib.lock:
             ch = self.lib.by_id(cid)
-            out, leaks = ch.out, self.lib.leaks(ch)
+            out, leaks, target = ch.out, self.lib.leaks(ch), ch.opts["target"]
         if leaks:
             return self.fail(404, "The translation links outside the browsable folder")
         try:
@@ -1419,6 +1430,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError:
             return self.fail(404, "The translation isn't there (moved or deleted)")
         with fh:
+            if target in languages.READ_FROM:
+                try:
+                    with zipfile.ZipFile(fh) as z:
+                        valid = languages.marked_for(z.comment, target)
+                    fh.seek(0)
+                except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile):
+                    valid = False
+                if not valid:
+                    return self.fail(404, "This archive isn't one of this language's translations")
             size = os.fstat(fh.fileno()).st_size
             plain = "".join(c if c.isascii() and (c.isalnum() or c in " ._-()") else "_" for c in out.name)
             self.sent = True

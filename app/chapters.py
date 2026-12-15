@@ -374,7 +374,7 @@ def carry(before, pages):
     return pages
 
 
-def input_pages(paths, out):
+def input_pages(paths, out, target=None):
     """A chapter's pages before its job exists, or after it is gone: the input's pages in the pipeline's order
     (pipeline.unpack()), each with its page from the .en.cbz when there is one."""
     found = []
@@ -395,7 +395,9 @@ def input_pages(paths, out):
     if done_st:
         try:
             with zipfile.ZipFile(out) as z:
-                done = {str(Path(n).with_suffix("")): n for n in z.namelist() if Path(n).suffix.lower() in cli.IMAGE_EXT}
+                if target not in languages.READ_FROM or languages.marked_for(z.comment, target):
+                    done = {str(Path(n).with_suffix("")): n for n in z.namelist()
+                            if Path(n).suffix.lower() in cli.IMAGE_EXT}
         except ZIP_ERRORS:
             pass
     pages = []
@@ -416,6 +418,8 @@ class Chapter:
                  fixes=0, log=None, counts=None, learned=0):
         self.label, self.paths, self.stem, self.folder = label, [str(p) for p in paths], stem, str(folder)
         self.opts = {**DEFAULT_OPTS, **opts}
+        if self.opts["target"] != "en":
+            self.opts["names"] = ""
         self.state, self.force, self.note, self.frac, self.kept, self.fixes = state, force, note, frac, kept, fixes
         self.learned = learned  # names its runs added to its names glossary (Review names), 0 for none
         self.counts = counts  # its last run's progress: [pages, read, erased, translated, lettered] (STEPS)
@@ -430,6 +434,18 @@ class Chapter:
         key = (self.stem, str(self.folder), self.opts["out_dir"] or None, self.opts.get("target") or "en")
         return memo(("out",) + key, lambda: cli.output_path(self.stem, Path(self.folder), out_dir=key[2],
                                                             target=key[3]))
+
+    @property
+    def output_ready(self):
+        return self.out.is_file() and not languages.stranger(self.out, self.opts["target"])
+
+    def reset_output(self, previous):
+        """Overwrite permission applies only to the output for which it was requested."""
+        if self.out == previous:
+            return False
+        self.state, self.force, self.note = (EXISTS if self.output_ready else QUEUED), False, ""
+        self.scan = self.inputs_seen = None
+        return True
 
     def to_json(self):
         return {k: getattr(self, k) for k in self.SAVED} | {"log": self.log[-KEEP_LOG:]}

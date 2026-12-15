@@ -760,7 +760,9 @@ def translate_page(stem, glossary, about, previous, names=None):
                 b["text"], b["passthrough"] = src, True  # erased English: put it back unchanged
             else:
                 b["skip"] = "already English"
-        elif lang == TARGET["code"] and lang in ("ja", "ko"):  # (not zh: its OCR reads Traditional as zh too)
+        # The block language is a vote: another crop may still need translation. Chinese OCR also
+        # reports Traditional as zh, so Chinese always goes through the translator.
+        elif lang == TARGET["code"] and lang in ("ja", "ko") and not leak_re(lang).search(src):
             b["text"], b["passthrough"] = src, True  # already in the language asked for: lettered as it reads
         else:
             todo[str(len(todo) + 1)] = len(blocks)
@@ -858,6 +860,8 @@ def shorten_page(stem, entry, layout, keep=()):
                 new = chat(f"Please translate the following text into {lname}. Note that the translation style "
                            f"must strictly conform to [short, natural spoken {lname} for a comic speech balloon, "
                            f"at most {cap} characters]:\n\n{b['src']}")
+                if not new.strip():
+                    continue  # keep the translation rather than restore the source on a blank reply
             else:  # an LLM can rephrase its own English directly
                 ask = {"source": b["src"], "current_english" if lg.code == "en" else "current_text": old,
                        "max_characters": cap}

@@ -404,8 +404,8 @@ function chapter(id) {
   return app.state && app.state.chapters.find(c => c.id === id);
 }
 async function act(id, key) {
-  if (key === "resume" || key === "again") await ui.settings.flush();  // (the settings just chosen first: a chapter
-  return api("POST", `/api/chapter/${id}/${key}`);                      // started now runs with them; Stop waits not)
+  if (["resume", "again", "apply"].includes(key)) await ui.settings.flush();
+  return api("POST", `/api/chapter/${id}/${key}`);
 }
 function badge() {
   const el = h("span", {class: "badge"}, h("i"), h("span"));
@@ -551,23 +551,29 @@ async function clearFinished() {
 
 // --- the settings (for new chapters, and every chapter not started yet)
 function buildSettings() {
-  const st = {pending: {}, timer: null, chain: Promise.resolve()};
-  // what was just chosen goes to the PC now, one save after another; a save the PC refused keeps its choices
-  // (sent again next time) and fails the promise, so Translate never starts with the settings before them
+  const st = {pending: {}, timer: null, chain: Promise.resolve(), dirty: false};
+  // Keep the latest choice for each field until acknowledged. A queued save takes its snapshot only
+  // when the previous one settles, so it retries failed fields without replaying superseded choices.
   st.flush = () => {
     clearTimeout(st.timer);
-    const p = st.pending;
-    st.pending = {};
-    if (Object.keys(p).length) {
-      st.chain = st.chain.catch(() => {}).then(() => api("POST", "/api/options", p)).catch(e => {
-        st.pending = {...p, ...st.pending};
+    if (!st.dirty) return st.chain;
+    st.dirty = false;
+    st.chain = st.chain.catch(() => {}).then(async () => {
+      const p = {...st.pending};
+      if (!Object.keys(p).length) return;
+      try {
+        await api("POST", "/api/options", p);
+      } catch (e) {
+        st.dirty = true;
         throw e;
-      });
-    }
+      }
+      for (const [k, v] of Object.entries(p)) if (st.pending[k] === v) delete st.pending[k];
+    });
     return st.chain;
   };
   const send = patch => {
     Object.assign(st.pending, patch);
+    st.dirty = true;
     clearTimeout(st.timer);
     st.timer = setTimeout(() => st.flush().catch(tell), 350);
   };
@@ -700,11 +706,13 @@ async function openGlossary(id) {
     if (!Object.keys(names).length) throw new Error("The glossary is empty");
     // saved under the name it was opened with: only if the file is still as it was (a chapter may have added names)
     const same = g.own && g.name && name.value.trim() === g.name;
+    await ui.settings.flush();
     await api("POST", "/api/glossary", {name: name.value, names, use: true, version: same ? g.version : null});
     await closeSheet(mine);
     toast("Saved; new chapters and the ones not started yet use it");
   }));
   const drop = doing(once(async () => {
+    await ui.settings.flush();
     await api("DELETE", `/api/glossary/${id.split("/").map(encodeURIComponent).join("/")}`);
     await closeSheet(mine);
   }));
@@ -750,7 +758,7 @@ async function openNames(id) {
       if (now !== was) changes[k] = [was, now];
     }
     const n = Object.keys(changes).length;
-    if (n || again) await api("POST", `/api/chapter/${id}/names`, {changes, again, file: r.file});
+    if (n || again) await api("POST", `/api/chapter/${id}/names`, {changes, again, file: r.file, job: r.job});
     await closeSheet(mine);
     toast(again ? "Saved; it is translated again" : n ? "Saved; the chapters translated from now on use them. This "
       + "one keeps its English until it is translated again" : "Nothing changed");
@@ -784,6 +792,7 @@ function openAdd() {
 }
 async function chosen(files) {
   // what was chosen (or dropped): archives are a chapter each, the page images together one, with a name
+  await ui.settings.flush();
   if (app.state && app.state.wrong) throw new Error(app.state.wrong);  // (said before anything is uploaded)
   const archives = files.filter(f => ARCHIVE.test(f.name)), pictures = files.filter(f => PICTURE.test(f.name));
   const other = files.length - archives.length - pictures.length;
@@ -892,6 +901,7 @@ async function openBrowse() {
   const crumbs = h("div", {class: "crumbs"}), rows = h("div", {class: "rows"});
   let mine = null;
   const add = button("btn filled", null, "Add", doing(once(async () => {
+    await ui.settings.flush();
     if (app.state.wrong) throw new Error(app.state.wrong);
     const r = await api("POST", "/api/add", {root: b.data.root, paths: [...b.picked]}, 120000);
     await closeSheet(mine);
@@ -1448,6 +1458,9 @@ function viewerScreen(id) {
         if (b.kind === "source-kept" && b.why === "no English") {
           kids.push(h("div", {class: "box warn", text: `The translator gave no ${into} for this balloon, so its `
             + `original text was put back. Type the ${into} here.`}));
+        } else if (b.kind === "source-kept" && b.why === "unsupported RTL glyph") {
+          kids.push(h("div", {class: "box warn", text: "The font cannot display a character in this right-to-left "
+            + "translation, so the original text was kept. Replace the unsupported character and letter again."}));
         } else if (b.kind === "source-kept") {
           kids.push(h("div", {class: "box warn", text: `No ${into} fitted this balloon, so its original text was put `
             + "back. A shorter line may fit."}));

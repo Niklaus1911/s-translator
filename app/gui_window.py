@@ -601,8 +601,8 @@ class Main(QtWidgets.QMainWindow):
                         continue
                     if self.give_opts(ch, new.opts):
                         lost.append(ch.label)
-                    if not ch.force:  # (another output folder: already translated there, or not)
-                        ch.state = EXISTS if ch.out.exists() else QUEUED
+                    if not ch.force:
+                        ch.state = EXISTS if ch.output_ready else QUEUED
                 self.refresh()
                 if kept:
                     self.statusBar().showMessage(f"{', '.join(kept)}: kept {'its' if len(kept) == 1 else 'their'} "
@@ -612,14 +612,18 @@ class Main(QtWidgets.QMainWindow):
     def give_opts(self, ch, opts):
         """The chapter takes these settings; when they give it another job (cli.job_dir: mode, FLUX's steps,
         private), the English typed for the old job in the page viewer goes. True if some did."""
+        old_out = ch.out
         lost = False
         if any(ch.opts.get(k) != opts.get(k) for k in ("mode", "flux_steps", "private", "target")):
             if self.viewer is not None:
                 self.viewer.capture()  # (the field on show counts too: it is said to be dropped, never silently)
             lost = self.viewer is not None and self.viewer.forget(ch) > 0  # (typed for the old job's translation)
             ch.job, ch.job_future, ch.scan = None, None, None
+            ch.kept, ch.frac, ch.counts = 0, 0.0, None
+            ch.fixes, ch.learned = 0, 0
         names = ch.opts["names"] != opts["names"]
         ch.opts = opts
+        ch.reset_output(old_out)
         if names:  # (the names its job added to this glossary: none known until the job is found)
             ch.recount_learned(unknown=0)
         return lost
@@ -645,7 +649,7 @@ class Main(QtWidgets.QMainWindow):
             if ch.opts != new.opts and self.give_opts(ch, new.opts):
                 lost.append(ch.label)
             if ch.state in (DONE, EXISTS, REFUSED):
-                ch.state, ch.force, ch.note = (EXISTS, False, "") if ch.out.exists() else (QUEUED, False, "")
+                ch.state, ch.force, ch.note = (EXISTS, False, "") if ch.output_ready else (QUEUED, False, "")
         self.save()
         self.refresh()
         if clash or lost:
@@ -782,7 +786,7 @@ class Main(QtWidgets.QMainWindow):
     def on_action(self, ch, key):
         if ch not in self.chapters:  # (a window of its own, Review names, may outlive the chapter's row)
             return
-        if key == "open" and ch.out.exists():
+        if key == "open" and ch.output_ready:
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(ch.out)))
         elif key == "folder":
             self.show_in_folder(ch.out if ch.out.exists() else Path(ch.folder))
@@ -825,7 +829,7 @@ class Main(QtWidgets.QMainWindow):
         """The right-click menu: the chapter's own actions, then moving, its settings and removing (the last ones
         for every selected chapter)."""
         menu = QtWidgets.QMenu(self)
-        there = ch.out.exists()
+        there = ch.output_ready
         for k in ("open", "names", "folder", "again", "resume", "stop"):
             if shown(ch, k, there):
                 ic, text, _ = ACTIONS[k]
@@ -984,7 +988,7 @@ class Main(QtWidgets.QMainWindow):
             key = (tuple(ch.paths), str(ch.out), stamp(ch.out))
             t_in, k_in, pages = ch.inputs_seen or (0, None, None)
             if pages is None or k_in != key or now - t_in > 10:
-                pages = input_pages(ch.paths, ch.out)
+                pages = input_pages(ch.paths, ch.out, ch.opts["target"])
                 ch.inputs_seen = (now, key, pages)
         ch.scan = (now, pages)
         return pages

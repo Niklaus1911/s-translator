@@ -26,6 +26,7 @@ private (default true): page names and text stay out of the console and the repo
 Usage: .venv/bin/python -I runner.py [--root DIR] [--once]     (--once: stop when the inbox is empty)
 """
 import argparse
+import errno
 import fcntl
 import json
 import os
@@ -152,14 +153,20 @@ def settings(root, cbz=None):
     """runner.json's settings, then the chapter's own <name>.json (cbz None: runner.json's alone); ValueError for
     settings that can't be used."""
     s = dict(DEFAULTS)
-    for f in (root / "runner.json", cbz.with_suffix(".json") if cbz is not None else None):
-        if f is not None and f.exists():
+    defaults = root / "runner.json"
+    sidecar = cbz.with_suffix(".json") if cbz is not None else None
+    for f in (defaults, sidecar):
+        if f is not None:
             try:
                 got = json.loads(f.read_text())
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                if f == sidecar and e.errno == errno.ENAMETOOLONG:
+                    continue  # a valid archive may have no representable .json sidecar name
+                raise ValueError(f"{f.name} can't be read ({e.strerror or e})") from e
             except (ValueError, RecursionError) as e:
                 raise ValueError(f"{f.name} is not valid JSON ({e})")
-            except OSError as e:  # (unreadable: as bad as wrong, and never better by trying again)
-                raise ValueError(f"{f.name} can't be read ({e.strerror or e})")
             if not isinstance(got, dict):
                 raise ValueError(f"{f.name} is not a JSON object of settings")
             s.update(got)

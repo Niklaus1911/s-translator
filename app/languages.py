@@ -166,24 +166,32 @@ def ours(path):
         return False
 
 
+def marked_for(comment, code):
+    return comment == MARK + b" " + code.encode("ascii")
+
+
 def owns_output(path, code):
     """Require the exact target marker before treating an explicit input as a replaceable output."""
     import zipfile
     try:
         with zipfile.ZipFile(path) as z:
-            return z.comment == MARK + b" " + code.encode("ascii")
-    except (OSError, ValueError, zipfile.BadZipFile):
+            return marked_for(z.comment, code)
+    except Exception:  # an unreadable or unsupported archive is not proof of ownership
         return False
 
 
 def stranger(path, code):
     """A file where a translation into a language the app reads would go, and that isn't one of ours: someone's raw
     named ch.ja.cbz beside ch.cbz. Never written over, never taken for the translation."""
-    try:
-        there = Path(path).exists()
-    except OSError:  # (a name too long to be there)
+    if code not in READ_FROM:
         return False
-    return code in READ_FROM and there and not ours(path)
+    try:
+        Path(path).lstat()  # a dangling link still occupies the destination
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return not owns_output(path, code)
 
 
 def too_long(path):
@@ -281,12 +289,9 @@ def publish(tmp, out, code, shown=None, kept="the translation is kept in its .pa
         if e.errno not in UNSUPPORTED:
             os.rename(stage, tmp)
             raise
-        return _aside(tmp, stage, out, shown, kept)
-    try:
-        theirs = stranger(stage, code)
-    except Exception:
-        theirs = True
-    if not theirs:
+        return _aside(tmp, stage, out, code, shown, kept)
+    # The displaced file may be unreadable. Only a positive match permits deletion.
+    if owns_output(stage, code):
         os.unlink(stage)  # (our earlier translation)
         return
     try:
@@ -295,14 +300,14 @@ def publish(tmp, out, code, shown=None, kept="the translation is kept in its .pa
         raise FileExistsError(f"{shown} isn't one of our translations and couldn't be put back: the translation is "
                               f"in its place, and the file that was there is now {stage.name} in the same folder: "
                               "rename it back") from e
-    if ours(stage):  # (what came back is ours, unless yet another file turned up meanwhile: then it stays there)
+    if owns_output(stage, code):  # otherwise preserve a file that turned up meanwhile
         os.rename(stage, tmp)
         raise FileExistsError(f"{shown} isn't one of our translations; it was left as it is{kept}")
     raise FileExistsError(f"{shown} isn't one of our translations; it was left as it is. Another file turned up "
                           f"meanwhile and is now {stage.name} in the same folder: nothing was deleted")
 
 
-def _aside(tmp, stage, out, shown, kept):
+def _aside(tmp, stage, out, code, shown, kept):
     """publish where the file system can't swap: the file at out goes to a name of its own (a plain rename, which
     takes whatever is there), is looked at, and goes back unless it is ours; ours then goes in where nothing is."""
     import os
@@ -315,7 +320,7 @@ def _aside(tmp, stage, out, shown, kept):
     except OSError:
         os.rename(stage, tmp)
         raise
-    if aside is not None and not ours(aside):
+    if aside is not None and not owns_output(aside, code):
         os.rename(stage, tmp)
         try:
             _noreplace(aside, out)
@@ -356,7 +361,7 @@ def own_code(path):
     if (c := output_code(name)):
         return c
     low = name.lower()
-    return next((c for c in READ_FROM if low.endswith(f".{c.lower()}.cbz") and ours(path)), None)
+    return next((c for c in READ_FROM if low.endswith(f".{c.lower()}.cbz") and owns_output(path, c)), None)
 
 
 def is_output(path):
