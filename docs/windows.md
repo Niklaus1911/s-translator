@@ -64,13 +64,19 @@ adapter and GPU execution**, then tests one public page. No key, API calls or pe
   index to select a specific adapter.
 - The page check uses the real detectors, glyph model, OCR and LaMa on a public Pepper&Carrot sample. It
   supplies the word **WANTED** locally for lettering, then verifies the CBZ. This tests neither a paid
-  provider nor the local translator. To repeat the DirectML check without downloading anything:
-  `.\setup.cmd --check --models=base --backend=directml --test-page`.
+  provider nor the local translator.
+- To verify an **already selected** DirectML backend without downloading anything, run
+  `.\setup.cmd --check --models=base --backend=directml --test-page`. `--check` does not switch
+  backends or adapters. If the checkout is set to CPU, it exits with code 1 and
+  `Selected backend differs from the requested check.` Run the enabling command above **without**
+  `--check` first. Use that same non-check command with `--adapter=N` to change the saved adapter.
 - **Verify the card:** look for `VISION_SMOKE_OK` with `backend` set to `directml`, your Radeon model under
   `adapter`, `provider` set to `DmlExecutionProvider` and `cpu_conv_nodes` equal to zero. A nonzero
   `fused_nodes` count can represent many GPU convolutions. Some CPU nodes are normal for shape handling;
   `pytorch_device` remains `cpu` for the other stages. These are execution events, not GPU utilisation figures.
-- To return to CPU without downloading models: `.\setup.cmd --backend=cpu --models=none`.
+- To switch to CPU without downloading models, run `.\setup.cmd --models=none --backend=cpu`.
+  To switch to CPU and test the public page, run `.\setup.cmd --models=base --backend=cpu --test-page`.
+  To switch back, run the enabling DirectML command again without `--check`.
   Without `--backend`, setup keeps your prior selection. A fresh checkout defaults to CPU.
 
 Windows uses one [ONNX Runtime DirectML wheel](https://pypi.org/project/onnxruntime-directml/1.24.4/),
