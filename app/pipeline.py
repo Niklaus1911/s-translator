@@ -165,7 +165,7 @@ def sha256_of(paths):
         files = sorted((f for f in inp.rglob("*") if f.is_file()), key=lambda f: natural(str(f))) if inp.is_dir() \
             else [inp]
         for f in files:
-            h.update(str(f.relative_to(inp) if inp.is_dir() else f.name).encode())
+            h.update(str(f.relative_to(inp) if inp.is_dir() else f.name).encode("utf-8", "surrogateescape"))
             with open(f, "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
@@ -890,7 +890,7 @@ def main(argv):
     except ValueError as e:
         ap.error(str(e))
     if (why := target.problem(a.translator == "hymt")):  # (before any GPU work: the letterer would fail every page)
-        print(f"FAILED: {why}", file=sys.stderr)
+        print(f"REFUSED: {why}", file=sys.stderr, flush=True)  # (REFUSED: cli.py and the runner say why)
         sys.exit(2)
     names_unused = bool(a.names) and target.code != "en"  # (its names are English: not for another language yet,
     if names_unused:                                       # nor learned into)
@@ -922,8 +922,11 @@ def main(argv):
         if langs - {target.code}:
             ap.error(f"--script is a translation into {', '.join(sorted(langs))}, not {target.code} (--to)")
     if languages.stranger(out_cbz, target.code):  # (a raw named like the translation: never written over)
-        print(f"FAILED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
-              file=sys.stderr)
+        print(f"REFUSED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
+              file=sys.stderr, flush=True)
+        sys.exit(2)
+    if target.code in languages.READ_FROM and (why := languages.probe(out_cbz.parent)):  # (before any GPU work)
+        print(f"REFUSED: {why}", file=sys.stderr, flush=True)
         sys.exit(2)
     # one run at a time on a job folder: reletter.py (the owner's fixes, desktop app) takes the same lock, so a
     # page is never lettered again while this run deletes, writes or packs the pages (held until the run ends)
@@ -1421,7 +1424,7 @@ def main(argv):
         try:
             languages.publish(tmp_cbz, out_cbz, target.code, shown)
         except FileExistsError as e:
-            say(f"FAILED: {e}")  # (on the console, --private or not: it says where each file is)
+            say(f"REFUSED: {e}")  # (the console, private or not: cli.py and the runner say why)
             sys.exit(2)
     else:
         os.replace(tmp_cbz, out_cbz)
@@ -1445,7 +1448,7 @@ def main(argv):
                "usage": dict(translate.USAGE), "output": str(out_cbz),
                "names_added": len(added)}  # (this run's, a count: the names are page text)
     durable_write(job / "timing.json", json.dumps({"summary": summary, "spans": clock.spans}, indent=1))
-    durable_write(job / "progress" / "_complete", str(out_cbz))
+    durable_write(job / "progress" / "_complete", str(out_cbz).encode("utf-8", "surrogateescape"))
     status.close()
     say(f"\n{n} pages in {total:.1f} s ({total / max(1, n):.1f} s/page){' (resumed)' if resumed else ''}; "
         f"{len(failed)} failed, {kept} kept untranslated; wrote {shown if a.private else out_cbz}")

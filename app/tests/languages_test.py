@@ -12,6 +12,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -58,6 +59,19 @@ def page(tmp, stem):
     return img
 
 
+def rtl_symbols(tmp, code, text):
+    """A missing operator can't turn 2≠3 into 23, even between two ordinary words."""
+    script = {"lang": code, "blocks": [{"files": ["00.png"], "text": text}]}
+    measured = {}
+    _, ps = letter.letter_page("p1", script, measured=measured, measure_only=True)
+    canvas, layout = letter.letter_page("p1", script, measured=measured)
+    with Image.open(tmp / "pages/p1.png") as original:
+        expect(f"{code}: the whole original balloon stays when RTL lettering would lose a symbol",
+               ps is None and len(layout) == 1 and layout[0]["kind"] == "source-kept"
+               and layout[0].get("why") == "unsupported RTL glyph" and not layout[0]["lines"]
+               and not layout[0]["tight"] and np.array_equal(np.asarray(canvas), np.asarray(original)))
+
+
 def lettering(tmp):
     for m in (letter, group):
         m.DET, m.CROPS = tmp / "detect", tmp / "crops"
@@ -81,6 +95,13 @@ def lettering(tmp):
         if not ok:
             print("     ", said.getvalue().strip()[-300:], [e["kind"] for e in layout])
         tiles.append((code, out[BOX[1] - 30:BOX[3] + 30, BOX[0] - 30:BOX[2] + 30]))
+        if lg.rtl:
+            rtl_symbols(tmp, code, lg.sample + " 2≠3")
+    # Exercise the guard even on systems without Noto or FriBiDi. No fitting should be attempted.
+    with patch.object(languages.Lang, "problem", return_value=None), \
+            patch.object(letter, "font_chars", return_value={ord("2"), ord("3")}), \
+            patch.object(letter, "fit", side_effect=AssertionError("partial RTL balloon reached fitting")):
+        rtl_symbols(tmp, "ar", "2≠3")
     # (the rules alone, not the fonts: set without set_lang, which would refuse a language this system can't letter)
     lg = letter.LANG = languages.lang("ja")
     u = letter.units("「待って」と言った。OK、行こう！")
@@ -171,6 +192,33 @@ def shortening(tmp):
     expect("a French page is shortened in French even in a process asked for English (translate.py --shorten)",
            "French" in asked[0][0]["content"] and "current_text" in asked[0][1]["content"]
            and entry["blocks"][0]["text"] == "Court.")
+    old = "おはようございます"
+    block = {"files": ["0.png"], "src": "좋은 아침입니다", "text": old}
+    with patch.object(translate, "chat", return_value=" \n ") as reply:
+        n = translate.shorten_page("s", {"lang": "ja", "blocks": [block]}, lay)
+    expect("Hy-MT2: a blank shorter reply keeps the original translation",
+           reply.call_count == 1 and not n and block["text"] == old and "longer" not in block)
+
+
+def mixed_balloons(tmp):
+    d = tmp / "crops" / "mixed"
+    d.mkdir(parents=True)
+    (d / "boxes.json").write_text(json.dumps([{"file": f, "box": [0, i * 30, 100, i * 30 + 20]}
+                                              for i, f in enumerate("abc")]))
+    groups = [{"files": ["a", "b"]}, {"files": ["c"]}]
+    for code, other, first, second, result in (("ko", "ja", "안녕", "ありがとう", "안녕 고마워"),
+                                               ("ja", "ko", "こんにちは", "고마워", "こんにちは、ありがとう")):
+        routed = {"a": {"lang": code, "text": first}, "b": {"lang": other, "text": second},
+                  "c": {"lang": code, "text": first}}
+        (d / "ocr_routed.json").write_text(json.dumps(routed))
+        with patch.object(translate, "CROPS", tmp / "crops"), patch.object(translate, "ERASE", tmp / "erase"), \
+                patch.dict(translate.TARGET, code=code), patch.dict(translate.BACKEND, name="hymt"), \
+                patch.object(group, "group_blocks", return_value=groups), \
+                patch.object(translate, "chat", return_value=json.dumps({"1": result})) as reply:
+            a, b = translate.translate_page("mixed", {}, "", [])["blocks"]
+        expect(f"{code}: only the mixed balloon goes to the translator, not the one already in the target",
+               reply.call_count == 1 and second in reply.call_args.args[0] and a["text"] == result
+               and not a.get("passthrough") and b["passthrough"] and b["text"] == first)
 
 
 def exit_of(fn, *args):
@@ -431,17 +479,24 @@ def strangers(tmp):
 
     def unsupported(x, y, flag):
         raise OSError(errno.EINVAL, "Invalid argument")
+    from unittest.mock import patch
     ours_zip(tmp_cbz, b"ours")
-    languages._renameat2 = unsupported
-    try:
-        languages.publish(tmp_cbz, tmp / "fresh.ja.cbz", "ja")
-        refused = False
-    except FileExistsError:
-        refused = True
-    finally:
-        languages._renameat2 = real
-    expect("...and on a file system without these renames nothing is replaced: refused, ours kept at its temp name",
-           refused and what(tmp_cbz) == b"ours" and not (tmp / "fresh.ja.cbz").exists())
+    fresh = tmp / "fresh.ja.cbz"
+    with patch.object(languages, "_renameat2", unsupported):
+        languages.publish(tmp_cbz, fresh, "ja")
+    expect("a hard link can publish when rename flags are unavailable",
+           what(fresh) == b"ours" and not tmp_cbz.exists())
+    ours_zip(tmp_cbz, b"ours")
+    blocked = tmp / "blocked.ja.cbz"
+    with patch.object(languages, "_renameat2", unsupported), \
+         patch.object(os, "link", side_effect=OSError(errno.EOPNOTSUPP, "no hard links")):
+        try:
+            languages.publish(tmp_cbz, blocked, "ja")
+            refused = False
+        except FileExistsError:
+            refused = True
+    expect("without rename flags or hard links, publishing keeps the temp archive",
+           refused and what(tmp_cbz) == b"ours" and not blocked.exists())
     long_out = tmp / ("x" * 240 + ".ja.cbz")
     languages.publish(tmp_cbz, long_out, "ja")
     expect("...a name near the file system's limit is published too (the staging name is short)", what(long_out) == b"ours")
@@ -464,9 +519,9 @@ def runner_jobs(tmp):
             bad.append(text)
         except ValueError:
             pass
-    (tmp / "runner.json").write_text('{"mode": "quality", "to": "fr", "private": true, "workers": 4}')
+    (tmp / "runner.json").write_text('{"mode": "quality", "to": "en", "private": true, "workers": 4}')
     expect("the runner refuses settings it can't use, of any type, with a ValueError; good ones pass",
-           not bad and runner.settings(tmp)["to"] == "fr")
+           not bad and runner.settings(tmp)["to"] == "en")
     # a job from before reports were taken at once resumes after another file's job took its report's name: it is
     # named anew, and the other report stays; a refused job (exit 5) gets its report
     import subprocess as sp
@@ -583,9 +638,11 @@ def main():
     naming()
     with tempfile.TemporaryDirectory() as tmp:
         shortening(Path(tmp))
+        mixed_balloons(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         resuming(Path(tmp))
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, patch.object(languages.Lang, "fonts_present", return_value=True):
+        # The runner fixture mocks the pipeline and requires no font files.
         runner_jobs(Path(tmp))
     with tempfile.TemporaryDirectory() as tmp:
         strangers(Path(tmp))

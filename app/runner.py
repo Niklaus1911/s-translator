@@ -26,6 +26,7 @@ private (default true): page names and text stay out of the console and the repo
 Usage: .venv/bin/python -I runner.py [--root DIR] [--once]     (--once: stop when the inbox is empty)
 """
 import argparse
+import errno
 import fcntl
 import json
 import os
@@ -57,6 +58,7 @@ VALID = {"mode": lambda v: v in ("fast", "quality"), "flux_steps": lambda v: typ
 
 
 def log(root, msg):
+    msg = msg.encode("utf-8", "backslashreplace").decode("utf-8")
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
     print(line, flush=True)
     with open(root / "runner.log", "a") as f:
@@ -70,7 +72,7 @@ def die_with_parent():
 
 def write_whole(path, text):
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:  # (an inbox name that isn't UTF-8 is written as it is)
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
@@ -151,14 +153,20 @@ def settings(root, cbz=None):
     """runner.json's settings, then the chapter's own <name>.json (cbz None: runner.json's alone); ValueError for
     settings that can't be used."""
     s = dict(DEFAULTS)
-    for f in (root / "runner.json", cbz.with_suffix(".json") if cbz is not None else None):
-        if f is not None and f.exists():
+    defaults = root / "runner.json"
+    sidecar = cbz.with_suffix(".json") if cbz is not None else None
+    for f in (defaults, sidecar):
+        if f is not None:
             try:
                 got = json.loads(f.read_text())
-            except ValueError as e:
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                if f == sidecar and e.errno == errno.ENAMETOOLONG:
+                    continue  # a valid archive may have no representable .json sidecar name
+                raise ValueError(f"{f.name} can't be read ({e.strerror or e})") from e
+            except (ValueError, RecursionError) as e:
                 raise ValueError(f"{f.name} is not valid JSON ({e})")
-            except OSError as e:  # (unreadable: as bad as wrong, and never better by trying again)
-                raise ValueError(f"{f.name} can't be read ({e.strerror or e})")
             if not isinstance(got, dict):
                 raise ValueError(f"{f.name} is not a JSON object of settings")
             s.update(got)
@@ -167,9 +175,24 @@ def settings(root, cbz=None):
             raise ValueError(f"{k!r}: {s[k]!r} can't be used")
     if s["to"] not in languages.LANGS:
         raise ValueError(f'"to": {s["to"]!r} is not a language offered (languages.py)')
-    if s["translator"] == "hymt" and not languages.LANGS[s["to"]].offline:
-        raise ValueError(languages.LANGS[s["to"]].problem(offline=True))
+    if (why := languages.LANGS[s["to"]].problem(s["translator"] == "hymt")):  # (offline, its font, FriBiDi)
+        raise ValueError(why)
     return s
+
+
+def last_refusal(path):
+    """The reason in the pipeline's "REFUSED: " line in a console log's last run (after its last "--- " line),
+    or None."""
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    for ln in reversed(lines):
+        if ln.startswith("--- "):
+            return None
+        if ln.startswith("REFUSED: "):
+            return ln.removeprefix("REFUSED: ")
+    return None
 
 
 def job_id(cbz, private, to="en"):
@@ -227,7 +250,7 @@ def report(root, cbz, work, out, code, s, attempts):
     lines = [f"{cbz.name}", f"settings: mode {mode}, translator {s['translator']}, private {s['private']}"
                             + (f", into {languages.lang(s['to']).name}" if s["to"] != "en" else "")]
     t = work / "timing.json"
-    if t.exists():
+    if t.exists() and isinstance(code, int):
         sm = json.loads(t.read_text())["summary"]
         pages = json.loads((work / "job.json").read_text())["pages"]
         num = {p["stem"]: i for i, p in enumerate(pages, 1)}
@@ -238,11 +261,13 @@ def report(root, cbz, work, out, code, s, attempts):
         for stem, why in sorted(sm["failed"].items(), key=lambda kv: num.get(kv[0], 0)):
             why = ": ".join(why.split(": ")[:2]) if s["private"] else why
             lines.append(f"  page {num.get(stem, '?')}: kept untranslated ({why})")
-    if isinstance(code, str) and code.startswith("refused"):  # (a file there is someone else's, not an output)
+    if isinstance(code, str) and (code.startswith("refused") or code == "gave up"):
+        # An output at the reserved path may belong to a prior attempt.
         lines.append(f"no output ({code})")
     else:
         lines.append(f"output: {out.name}" if out.exists() else f"no output ({code})" if isinstance(code, str) else
                      f"no output (pipeline exit {code})")
+    lines.append(f"job: {work.parent.name}")  # (as its reservation had it: a job run again keeps its names)
     rep = report_of(out, s["to"])
     write_whole(rep, "\n".join(lines) + "\n")
     return rep
@@ -251,6 +276,16 @@ def report(root, cbz, work, out, code, s, attempts):
 def report_of(out, to):
     """The report beside an output: <name>.report.txt for <name>.en.cbz, <name>.fr.report.txt for <name>.fr.cbz."""
     return out.with_name((out.name[:-len(".en.cbz")] if to == "en" else out.name[:-len(".cbz")]) + ".report.txt")
+
+
+
+def output_stamp(path):
+    """Publication atomically replaces the CBZ; a pre-existing archive isn't proof of this run's success."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
 def run_job(root, cbz):
@@ -264,11 +299,12 @@ def run_job(root, cbz):
     out_f = work / "output_name"  # chosen once, so a resumed job writes the same file
     end = languages.suffix(s["to"]) + ".cbz"
     # (with another "to" since, the job starts over, named anew)
-    out = root / "outbox" / out_f.read_text() if out_f.exists() and out_f.read_text().endswith(end) else None
+    name = out_f.read_text(encoding="utf-8", errors="surrogateescape") if out_f.exists() else ""
+    out = root / "outbox" / name if name.endswith(end) else None
     if out is not None:  # (resumed: the names are still this job's if its reservation names it)
         rep = report_of(out, s["to"])
         try:
-            mine = rep.exists() and f"job: {jid}" in rep.read_text().splitlines()
+            mine = rep.exists() and f"job: {jid}" in rep.read_text(encoding="utf-8", errors="surrogateescape").splitlines()
         except (OSError, ValueError):  # (unreadable, or not text: someone else's)
             mine = False
         if not mine and (rep.exists() or out.exists()):  # (another job's, or from before reservations: named anew)
@@ -311,6 +347,7 @@ def run_job(root, cbz):
         cmd += ["--to", s["to"]]
     if s["workers"]:
         cmd += ["--workers", str(s["workers"])]
+    before = output_stamp(out)
     log(root, f"{jid}: start {attempts} ({s['mode']}, {s['translator']})")
     sysl = subprocess.Popen(["bash", str(ROOT / "sys_log.sh"), str(work / f"sys{attempts}")],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=die_with_parent)
@@ -339,17 +376,20 @@ def run_job(root, cbz):
     if STOP["now"]:
         log(root, f"{jid}: stopped (exit {code}); it resumes on the next start")
         return
-    if code in (0, 1) and out.exists():
+    published = output_stamp(out) if code in (0, 1) else None
+    if published is not None and published != before:
         rep = report(root, cbz, work / "job", out, code, s, attempts)
         log(root, f"{jid}: finished (exit {code})" + ("" if s["private"] else f" -> {out.name}, {rep.name}"))
         move_aside(cbz, root / "done")
     elif code in (2, 5):  # over pipeline.LIMITS, or refused (a raw where the translation would go): retrying won't help
-        report(root, cbz, work / "job", out, "refused: see console.log in its work folder" if code == 2 else
-               "refused: over the size limits", s, attempts)
+        why = last_refusal(work / "console.log") if code == 2 else "over the size limits"
+        report(root, cbz, work / "job", out, f"refused: {why}" if why else
+               f"refused: see work/{jid}/console.log", s, attempts)
         log(root, f"{jid}: refused (exit {code}); moved to failed/")
         move_aside(cbz, root / "failed")
     else:
-        log(root, f"{jid}: stopped (exit {code}); next attempt resumes it")
+        reason = "no new archive published" if code in (0, 1) else "stopped"
+        log(root, f"{jid}: {reason} (exit {code}); next attempt resumes it")
 
 
 def main(argv):
@@ -427,7 +467,7 @@ def main(argv):
                 (root / "outbox").mkdir(exist_ok=True)
                 write_whole(rep, f"{cbz.name}\nnot translated: its settings can't be used: {e}\n")
                 where = "see its report in outbox/"
-            except OSError:  # (a name too long even for that: the log says it, and the file still moves on)
+            except Exception:  # (a name too long even for that: the log says it)
                 where = "no report: its name is too long"
             log(root, f"an inbox file's settings can't be used; moved to failed/ ({where})")
             aside(cbz, "failed")

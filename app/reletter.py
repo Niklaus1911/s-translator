@@ -158,12 +158,13 @@ def page(job, stem, out_cbz, changes):
         edits.save(job, fixes)
         try:
             if target in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
-                languages.publish(part, out_cbz, target,
-                                  kept="the fix is saved: Letter again or Translate again puts it in")
+                languages.publish(part, out_cbz, target, kept="")
             else:
                 os.replace(part, out_cbz)
             os.replace(tmp, final)
             os.replace(tmp_layout, layout_f)
+        except FileExistsError as e:  # (publish: someone else's file there, or a folder that can't take it safely)
+            raise OSError(f"the fix is saved, but the page couldn't be replaced: {e}") from e
         except OSError as e:
             raise OSError(f"the fix is saved, but the page couldn't be replaced ({e.strerror or e}): Letter again "
                           "or Translate again puts it in") from e

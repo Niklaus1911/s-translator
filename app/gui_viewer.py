@@ -149,6 +149,9 @@ class Editor(QtWidgets.QFrame):
         if b.get("kind") == "source-kept" and b.get("why") == "no English":
             self.note.setText(f"The translator gave no {lang} for this balloon, so its original text was put back. "
                               f"Type the {lang} here.")
+        elif b.get("kind") == "source-kept" and b.get("why") == "unsupported RTL glyph":
+            self.note.setText("This font can’t draw every character right to left, so the original text was kept. "
+                              "Replace the unsupported symbol and try again.")
         elif b.get("kind") == "source-kept":
             self.note.setText(f"No {lang} fitted this balloon, so its original text was put back. A shorter line "
                               "may fit.")

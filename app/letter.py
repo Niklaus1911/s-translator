@@ -351,7 +351,8 @@ def typography(text: str) -> str:
     return "".join(out)
 
 
-CLOSE = set("、。，．,.!！?？:：;；)）」』】〕〉》…‥ー～〜ゃゅょっャュョッァィゥェォぁぃぅぇぉ・%％\u201d\u2019")
+CLOSE = set("、。，．,.!！?？:：;；)）」』】〕〉》］｝〗〙…‥ー～〜ゃゅょっャュョッァィゥェォぁぃぅぇぉゎヵヶ々ゝゞヽヾ・%％"
+            "\u201d\u2019")
 OPEN = set("「『（【〔〈《(\u201c\u2018")
 
 
@@ -362,14 +363,18 @@ def units(text):
     "」" or "。"). Tibetan: a syllable each, with the ་ or ། after it (the last one may have none)."""
     pieces = re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|[\u0F00-\u0F0A\u0F0C\u0F0E-\u0FFF]+[་།]*|[་།]+|.", text) \
         if LANG.script == "tibetan" \
-        else re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|.", text)
+        else re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|\u2014+|.", text)  # (—— one mark: never split)
     out, space, carry = [], False, ""
     for q in pieces:
         if q.isspace():
             space = True
             continue
-        if q in CLOSE and out and not space:
+        if q in CLOSE and carry:  # (「……」: with the opening mark it follows, in their order)
+            carry += q
+            continue
+        if q in CLOSE and out:  # (even after a space: no line starts with it)
             out[-1][0] += q
+            space = False
             continue
         if q in OPEN:
             carry += q
@@ -400,6 +405,17 @@ def parse_words(text: str):
             style = "e"
         if w2:
             words.append((w2.upper() if LANG.code == "en" else LANG.upper(w2), "n" if LANG.rtl else style))
+    if LANG.code != "en":  # (French sets ? ! : ; » off by a space, « too: a mark stays with its word, never a line's)
+        out = []
+        for w, st in words:
+            if out and out[-1][0] in ("«", "‹"):
+                out[-1] = (out[-1][0] + " " + w, st)
+            elif out and (all(c in "?!:;»›…‽" for c in w)
+                          or (w.startswith(("»", "›")) and all(c in "?!:;»›…‽,." for c in w))):
+                out[-1] = (out[-1][0] + " " + w, out[-1][1])
+            else:
+                out.append((w, st))
+        words = out
     return words
 
 
@@ -417,6 +433,16 @@ def font_chars(path):
         except Exception:
             _CHARS[path] = frozenset()
     return _CHARS[path]
+
+
+def unsupported_rtl(words):
+    """A right-to-left line is shaped as a whole; we can't insert a second font mid-line.
+    Keep the source rather than lose an operator (2≠3 -> 23) or flatten a superscript (2² -> 22)."""
+    if not LANG.rtl:
+        return False
+    main = font_chars(LANG.font)
+    return any(ord(ch) not in main and (ord(ch) not in INVISIBLE or ord(ch) in JOINERS)
+               for word, *_ in words for ch in word)
 
 
 def drawable_runs(text, path):
@@ -488,7 +514,7 @@ def tokenize(words, font, hyphenate, font_e=None):
                 sp0 = (k == 0) if m_ == 0 else None
                 for t_, kind in drawable_runs(q, f.path):
                     if kind == "s" and LANG.rtl:
-                        continue  # (a symbol run can't be placed inside a right-to-left line)
+                        return []  # never fit only part of a right-to-left line (see unsupported_rtl)
                     if kind == "m":
                         toks.append((t_, glen(f, t_), sp0, style))
                     else:
@@ -1028,6 +1054,9 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         return max(h, min(0.85 * b["src"], 2.5 * base)) if b.get("big") else h
     for i, b in enumerate(blocks):
         b["words"] = parse_words(b["text"])
+        if unsupported_rtl(b["words"]):
+            b["keep_reason"] = "unsupported RTL glyph"
+            b["words"] = []  # both passes: don't size, shorten or partially render this balloon
         if not b["words"]:  # no English for it (the translator gave none): its original text is put back below
             b["max"] = None
             continue
@@ -1097,8 +1126,9 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
                        "src_size": None, "why": why})
     for i, b in enumerate(blocks):
         if not b["words"]:
-            print(f"  ! no English for the block at {b['box']}; original text kept")
-            keep_source(b, "no English")
+            why = b.get("keep_reason", "no English")
+            print(f"  ! {why} for the block at {b['box']}; original text kept")
+            keep_source(b, why)
             continue
         if b["max"] is None:
             ys_, xs_ = np.nonzero(b["R"])

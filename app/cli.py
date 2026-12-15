@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from pipeline import IMAGE_EXT, sha256_of  # noqa: E402
 import languages  # noqa: E402
-from runner import GpuLock, die_with_parent  # noqa: E402
+from runner import GpuLock, die_with_parent, last_refusal  # noqa: E402
 
 PY = ROOT / ".venv" / "bin" / "python"
 # tests: a stand-in for pipeline.py that needs no GPU (tests/fake_pipeline.py, used by tests/gui_test.py)
@@ -106,8 +106,8 @@ def parse(argv):
         ap.error("use -o or --out-dir, not both")
     if args.think and args.offline:
         ap.error("--think is DeepSeek's thinking mode; it doesn't apply to --offline")
-    if args.offline and not languages.LANGS[args.to].offline:
-        ap.error(languages.LANGS[args.to].problem(offline=True))
+    if (why := languages.LANGS[args.to].problem(args.offline)):  # (offline, its font, FriBiDi: before any work)
+        ap.error(why)
     if args.flux_steps != 4 and not args.quality:
         ap.error("--flux-steps is quality mode's setting; use it with -q")
     return args
@@ -129,7 +129,7 @@ def scan(inputs, force, private=False):
             else:
                 out.append((p.name, [p], p.name, p.parent))
         elif p.suffix.lower() in (".cbz", ".zip"):
-            if (code := languages.output_code(p.name)) and not force:
+            if (code := languages.own_code(p)) and not force:
                 skipped.append(f"skipped {x if private else p.name}: it looks like a translation (*.{code}.cbz; "
                                "--force translates it anyway)")
                 continue
@@ -378,6 +378,9 @@ def run_chapter(i, total, label, paths, out, args, say):
                        if ln.startswith("INPUT REFUSED")), "INPUT REFUSED") if log.exists() else "INPUT REFUSED"
         say(f"  REFUSED: {reason.removeprefix('INPUT REFUSED: ')}. Nothing was translated.")
         return 2
+    if code == 2 and (why := last_refusal(log)):  # (a raw where the translation goes, a folder that can't take it)
+        say(f"  REFUSED: {why}" + ("" if why.endswith(".") else "."))
+        return 2
     say(f"  FAILED (pipeline exit {code}); run the same command again to retry from where it stopped. Log: {log}")
     if not args.private and log.exists():
         for line in log.read_text(errors="replace").splitlines()[-8:]:
@@ -443,6 +446,21 @@ def main(argv):
     if args.out and len(todo) > 1:
         sys.exit("s-translator: -o names one output file; with several chapters use --out-dir")
     plan, outs, clash, over = [], {}, [], []
+    # Only a marked output of another chapter may be ignored in a forced batch. A suffix alone (including
+    # legacy unmarked English outputs) isn't proof that an explicitly supplied input can be replaced.
+    made = {}
+    for i, (_, _, stem, folder) in enumerate(todo):
+        out = output_path(stem, folder, args.out, args.out_dir, args.to).resolve()
+        made.setdefault(out, set()).add(i)
+    kept = []
+    for i, c in enumerate(todo):
+        label, paths, _, _ = c
+        source = Path(paths[0]).resolve() if len(paths) == 1 else None
+        if source is not None and made.get(source, set()) - {i} and languages.owns_output(source, args.to):
+            print(f"skipped {'an input' if args.private else label}: it is the translation of another chapter given")
+        else:
+            kept.append(c)
+    todo = kept
     given = {Path(p).resolve(): k for k, (_, paths, _, _) in enumerate(todo, 1) for p in paths}
     for k, (label, paths, stem, folder) in enumerate(todo, 1):
         name = f"chapter {k}" if args.private else label

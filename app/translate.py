@@ -67,18 +67,39 @@ def target():
 # punctuation and half-width forms only these three use
 KANA, HANGUL, HAN = r"\u3040-\u30ff\uff65-\uff9f", r"\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\uffa0-\uffdc", \
     r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+KANA_ONLY = r"\u3040-\u30fa\u30fd-\u30ff\uff66-\uff9f"  # (kana without ・ and ー, which Chinese and Korean use too)
 _LEAKS = {}
+
+
+def missing_han(code):
+    """The Han characters the language's lettering font has no glyph for, as a regex class body ("" when the font
+    can't be read): one kept in a form the font lacks (陈 into Japanese) would be dropped by the letterer."""
+    import languages
+    try:
+        from fontTools.ttLib import TTFont
+        have = TTFont(languages.lang(code).font, fontNumber=0, lazy=True).getBestCmap()
+    except Exception:
+        return ""
+    out, start = [], None
+    for lo, hi in ((0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF)):
+        for c in range(lo, hi + 2):
+            if c <= hi and c not in have:
+                start = c if start is None else start
+            elif start is not None:
+                out.append(f"\\u{start:04x}-\\u{c - 1:04x}" if c - 1 > start else f"\\u{start:04x}")
+                start = None
+    return "".join(out)
 
 
 def leak_re(code=None):
     """The source characters a translation into this language may not keep: for English and every language not
     written in them, all of CJK (translate.CJK); for Japanese, Hangul (kanji and kana are its own); for Chinese,
-    kana and Hangul; for Korean, kana and Han (Korean text is Hangul)."""
+    kana and Hangul; for Korean, kana (Hanja are Korean too); and for these, the Han characters their font lacks."""
     code = code or TARGET["code"]
     if code not in _LEAKS:
-        _LEAKS[code] = (re.compile(f"[{HANGUL}]") if code == "ja" else
-                        re.compile(f"[{KANA}{HANGUL}]") if code in ("zh", "zh-Hant", "yue") else
-                        re.compile(f"[{KANA}{HAN}]") if code == "ko" else CJK)
+        _LEAKS[code] = (re.compile(f"[{HANGUL}{missing_han(code)}]") if code == "ja" else
+                        re.compile(f"[{KANA_ONLY}{HANGUL}{missing_han(code)}]") if code in ("zh", "zh-Hant", "yue") else
+                        re.compile(f"[{KANA_ONLY}{missing_han(code)}]") if code == "ko" else CJK)
     return _LEAKS[code]
 
 
@@ -371,7 +392,10 @@ SUFFIXED = ("ko", "kk", "mn", "mr", "bn", "gu", "te", "ta")  # an ending joins t
 VOWELS = set("аеёиоуыэюяіїєaeiouyąęóáéíúůýě")
 ENDINGS = {*"аеиоуыюяьіїєaeiouyąęýíěé", "ой", "ою", "ей", "ею", "ом", "ем", "ём", "ам", "ям", "ами", "ями", "ах",
            "ях", "ов", "ев", "ого", "ему", "ому", "ові", "еві", "ie", "em", "om", "owi", "ego", "emu", "ou", "ovi",
-           "iem", "ów", "ach", "ami", "ům", "ech", "ách", "ích", "ám", "ím", "ým"}
+           "iem", "ów", "ach", "ami", "ům", "ech", "ách", "ích", "ám", "ím", "ým", "єю"}
+SOFT = {"t": "c", "d": "dz", "r": "rz", "ł": "l", "k": "c", "g": "dz"}  # (Polish: Agata, Agacie; Pepper, Pepperze)
+MARKS = re.compile(r"[\u0591-\u05c7\u064b-\u065f\u0670]")  # (Hebrew points, Arabic harakat: written or not)
+VIRAMA = "\u094d\u09cd\u0acd\u0bcd\u0c4d"  # (a name ending in one takes its ending in the vowel: பெப்பர், பெப்பருக்கு)
 
 def _slavic_word(word, name, caps):
     """A word of a line is this (one-word) name in a Slavic case: the name itself, or with a case ending; or its stem
@@ -380,9 +404,12 @@ def _slavic_word(word, name, caps):
     if not (word[:1].isupper() or caps):
         return False
     w, n = word.lower(), name.lower()
-    if w == n or (w.startswith(n) and w[len(n):] in ENDINGS):
+    if w == n or (w.startswith(n) and w[len(n):] in ENDINGS) or (n.endswith("ia") and w == n[:-1]):
         return True
-    stems = ([n[:-1]] if n[-1:] in VOWELS and len(n) >= 3 else []) + ([n[:-2] + n[-1]] if len(n) >= 5 else [])
+    stems = ([n[:-1]] if (n[-1:] in VOWELS or n[-1:] in "йь") and len(n) >= 3 else []) \
+        + ([n[:-2] + n[-1]] if len(n) >= 5 else []) \
+        + ([n[:-2] + SOFT[n[-2]]] if n[-1:] in VOWELS and n[-2:-1] in SOFT and len(n) >= 4 else []) \
+        + ([n[:-1] + SOFT[n[-1]]] if n[-1:] in SOFT and len(n) >= 3 else [])
     return any(w.startswith(st) and w[len(st):] in ENDINGS for st in stems)
 
 
@@ -399,11 +426,14 @@ def says(line, name, code=None):
         import languages
         lg = languages.LANGS.get(code)
         if lg is not None and (not lg.spaced or lg.rtl):
+            if lg.rtl:
+                line, name = MARKS.sub("", line), MARKS.sub("", name)
             return name.lower() in line.lower()
-        if re.search(rf"(?<!\w){re.escape(name)}{'s?' if code == 'de' else ''}(?!\w)", line, re.I):
+        end = {"de": "s?", "nl": "s?", "id": "(?:lah|nya|kah|pun)?", "ms": "(?:lah|nya|kah|pun)?"}.get(code, "")
+        if re.search(rf"(?<!\w){re.escape(name)}{end}(?!\w)", line, re.I):
             return True
         if code in SUFFIXED:
-            return re.search(rf"(?<!\w){re.escape(name)}", line, re.I) is not None
+            return re.search(rf"(?<!\w){re.escape(name.rstrip(VIRAMA) or name)}", line, re.I) is not None
         if code in INFLECTED:
             words, parts, caps = re.findall(r"\w+", line), re.findall(r"\w+", name), line.isupper()
             return bool(parts) and any(all(_slavic_word(words[i + k], parts[k], caps) for k in range(len(parts)))
@@ -730,7 +760,9 @@ def translate_page(stem, glossary, about, previous, names=None):
                 b["text"], b["passthrough"] = src, True  # erased English: put it back unchanged
             else:
                 b["skip"] = "already English"
-        elif lang == TARGET["code"] and lang in ("ja", "ko"):  # (not zh: its OCR reads Traditional as zh too)
+        # The block language is a vote: another crop may still need translation. Chinese OCR also
+        # reports Traditional as zh, so Chinese always goes through the translator.
+        elif lang == TARGET["code"] and lang in ("ja", "ko") and not leak_re(lang).search(src):
             b["text"], b["passthrough"] = src, True  # already in the language asked for: lettered as it reads
         else:
             todo[str(len(todo) + 1)] = len(blocks)
@@ -828,6 +860,8 @@ def shorten_page(stem, entry, layout, keep=()):
                 new = chat(f"Please translate the following text into {lname}. Note that the translation style "
                            f"must strictly conform to [short, natural spoken {lname} for a comic speech balloon, "
                            f"at most {cap} characters]:\n\n{b['src']}")
+                if not new.strip():
+                    continue  # keep the translation rather than restore the source on a blank reply
             else:  # an LLM can rephrase its own English directly
                 ask = {"source": b["src"], "current_english" if lg.code == "en" else "current_text": old,
                        "max_characters": cap}

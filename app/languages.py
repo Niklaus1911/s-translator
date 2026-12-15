@@ -8,6 +8,7 @@ word splitter), and Mongolian's traditional script (written top to bottom) (FIND
 English").
 """
 import os
+import errno
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -165,14 +166,32 @@ def ours(path):
         return False
 
 
+def marked_for(comment, code):
+    return comment == MARK + b" " + code.encode("ascii")
+
+
+def owns_output(path, code):
+    """Require the exact target marker before treating an explicit input as a replaceable output."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return marked_for(z.comment, code)
+    except Exception:  # an unreadable or unsupported archive is not proof of ownership
+        return False
+
+
 def stranger(path, code):
     """A file where a translation into a language the app reads would go, and that isn't one of ours: someone's raw
     named ch.ja.cbz beside ch.cbz. Never written over, never taken for the translation."""
-    try:
-        there = Path(path).exists()
-    except OSError:  # (a name too long to be there)
+    if code not in READ_FROM:
         return False
-    return code in READ_FROM and there and not ours(path)
+    try:
+        Path(path).lstat()  # a dangling link still occupies the destination
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return not owns_output(path, code)
 
 
 def too_long(path):
@@ -193,44 +212,86 @@ def _renameat2(old, new, flags):
         raise OSError(e, os.strerror(e))
 
 
+UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP)  # (a file system without these renames)
+
+
+def _noreplace(src, dst):
+    """Rename src to dst unless a file is there (FileExistsError): renameat2's RENAME_NOREPLACE, or where the file
+    system lacks it (NFS, FUSE), a hard link, which fails the same way, and an unlink. OSError with an UNSUPPORTED
+    errno where neither can be done."""
+    import os
+    try:
+        _renameat2(src, dst, 1)
+        return
+    except OSError as e:
+        if e.errno not in UNSUPPORTED:
+            raise
+    try:
+        os.link(src, dst)
+    except OSError as e:
+        if e.errno in (errno.EPERM,) + UNSUPPORTED:  # (no hard links here either: vfat, some FUSE)
+            raise OSError(errno.EOPNOTSUPP, "this file system can't rename without replacing") from e
+        raise
+    os.unlink(src)
+
+
+def probe(folder):
+    """Why a translation can't be put in this folder safely (publish), or None; tried with files of our own, before
+    any work (a folder not made yet: None)."""
+    import secrets
+    folder = Path(folder)
+    if not folder.is_dir():
+        return None
+    a, b = (folder / f".s-translator-{secrets.token_hex(4)}.probe{k}" for k in (1, 2))
+    try:
+        a.write_bytes(b"")
+        _noreplace(a, b)
+        return None
+    except OSError as e:
+        return (f"the output folder can't take the translation safely ({e.strerror or e}): choose another output "
+                "folder")
+    finally:
+        for path in (a, b):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # don't mask the filesystem error already reported above
+
+
 def publish(tmp, out, code, shown=None, kept="the translation is kept in its .part file"):
     """Put a finished CBZ (tmp) in place as out without ever writing over, or deleting, someone's file. It is first
     renamed to a short staging name of its own that no cleanup removes; then, where no file is, renamed to out by a
-    rename that fails if one turned up meanwhile; where one is, swapped with it, and if the one that was there isn't
-    ours (a raw: stranger), swapped back. Whatever ends up under the staging name and isn't ours stays there (the error
-    says so), never deleted. FileExistsError when out isn't ours, or this file system can't do these renames (then
-    nothing is replaced: another output folder will do). shown: the output's name in messages (--private: none);
-    kept: what the messages say of the translation when it isn't put in place (reletter.py deletes its temp file)."""
-    import errno
+    rename that fails if one turned up meanwhile (_noreplace); where one is, swapped with it, and if the one that was
+    there isn't ours (a raw: stranger), swapped back. A file system that can't swap (exFAT, CIFS, NFS) moves the file
+    there aside instead, looks at it, and puts it back if it isn't ours. Whatever ends up under the staging name and
+    isn't ours stays there (the error says so), never deleted. FileExistsError when out isn't ours, or this file
+    system can't do these renames (then nothing is replaced: another output folder will do). shown: the output's
+    name in messages (--private: none); kept: where the translation is then (for the messages)."""
     import os
     import secrets
-    unsupported = (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP)
     out, shown = Path(out), shown or Path(out).name
     stage = out.with_name(f".s-translator-{secrets.token_hex(4)}.incoming")
+    kept = f"; {kept}" if kept else ""
     os.rename(tmp, stage)
     try:
-        _renameat2(stage, out, 1)  # RENAME_NOREPLACE
+        _noreplace(stage, out)
         return
     except OSError as e:
         if e.errno != errno.EEXIST:
             os.rename(stage, tmp)
-            if e.errno in unsupported:
+            if e.errno in UNSUPPORTED:
                 raise FileExistsError(f"the output folder can't take {shown} safely (its file system can't rename "
-                                      f"without replacing): choose another output folder; {kept}") from e
+                                      f"without replacing): choose another output folder{kept}") from e
             raise
     try:
         _renameat2(stage, out, 2)  # RENAME_EXCHANGE: ours at out, what was there at stage
     except OSError as e:
-        os.rename(stage, tmp)
-        if e.errno in unsupported:
-            raise FileExistsError(f"{shown} can't be replaced safely in the output folder (its file system can't "
-                                  f"swap files): choose another output folder; {kept}") from e
-        raise
-    try:
-        theirs = stranger(stage, code)
-    except Exception:
-        theirs = True
-    if not theirs:
+        if e.errno not in UNSUPPORTED:
+            os.rename(stage, tmp)
+            raise
+        return _aside(tmp, stage, out, code, shown, kept)
+    # The displaced file may be unreadable. Only a positive match permits deletion.
+    if owns_output(stage, code):
         os.unlink(stage)  # (our earlier translation)
         return
     try:
@@ -239,11 +300,51 @@ def publish(tmp, out, code, shown=None, kept="the translation is kept in its .pa
         raise FileExistsError(f"{shown} isn't one of our translations and couldn't be put back: the translation is "
                               f"in its place, and the file that was there is now {stage.name} in the same folder: "
                               "rename it back") from e
-    if ours(stage):  # (what came back is ours, unless yet another file turned up meanwhile: then it stays there)
+    if owns_output(stage, code):  # otherwise preserve a file that turned up meanwhile
         os.rename(stage, tmp)
-        raise FileExistsError(f"{shown} isn't one of our translations; it was left as it is; {kept}")
+        raise FileExistsError(f"{shown} isn't one of our translations; it was left as it is{kept}")
     raise FileExistsError(f"{shown} isn't one of our translations; it was left as it is. Another file turned up "
                           f"meanwhile and is now {stage.name} in the same folder: nothing was deleted")
+
+
+def _aside(tmp, stage, out, code, shown, kept):
+    """publish where the file system can't swap: the file at out goes to a name of its own (a plain rename, which
+    takes whatever is there), is looked at, and goes back unless it is ours; ours then goes in where nothing is."""
+    import os
+    import secrets
+    aside = out.with_name(f".s-translator-{secrets.token_hex(4)}.previous")
+    try:
+        os.rename(out, aside)
+    except FileNotFoundError:  # (gone meanwhile)
+        aside = None
+    except OSError:
+        os.rename(stage, tmp)
+        raise
+    if aside is not None and not owns_output(aside, code):
+        os.rename(stage, tmp)
+        try:
+            _noreplace(aside, out)
+        except OSError as e:
+            raise FileExistsError(f"{shown} isn't one of our translations and couldn't be put back: it is now "
+                                  f"{aside.name} in the same folder: rename it back{kept}") from e
+        raise FileExistsError(f"{shown} isn't one of our translations; it was left as it is{kept}")
+    try:
+        _noreplace(stage, out)
+    except OSError as e:
+        os.rename(stage, tmp)
+        if e.errno == errno.EEXIST:
+            raise FileExistsError(f"another file turned up as {shown} meanwhile; it was left as it is"
+                                  + (f", and our earlier translation is {aside.name} in the same folder" if aside else "")
+                                  + kept) from e
+        if aside is not None:
+            try:
+                _noreplace(aside, out)
+            except OSError as restore:
+                raise OSError(e.errno, f"{e.strerror or e}; couldn't restore the previous translation "
+                              f"({restore.strerror or restore}); it is still at {aside.name}{kept}") from e
+        raise
+    if aside is not None:
+        os.unlink(aside)  # (our earlier translation)
 
 
 def output_code(name):
@@ -253,6 +354,16 @@ def output_code(name):
     return next((c for c in LANGS if c not in READ_FROM and low.endswith(f".{c.lower()}.cbz")), None)
 
 
-def is_output(name):
-    """Whether a file name looks like one of our translations (output_code)."""
-    return output_code(name) is not None
+def own_code(path):
+    """The language of one of our translations: output_code by its name, or for a language the app reads, a file
+    marked ours (ours) named NAME.CODE.cbz; else None."""
+    name = Path(path).name
+    if (c := output_code(name)):
+        return c
+    low = name.lower()
+    return next((c for c in READ_FROM if low.endswith(f".{c.lower()}.cbz") and owns_output(path, c)), None)
+
+
+def is_output(path):
+    """Whether a file is one of our translations (own_code)."""
+    return own_code(path) is not None

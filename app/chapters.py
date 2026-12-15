@@ -2,6 +2,7 @@
 the command that translates it and what the command says while it runs (Chapter); its pages as far as they have
 come (Page), read from the job folder as the pipeline leaves it (job_pages) or, without a job, from the input and
 the .en.cbz (input_pages). Shared by the desktop app (gui_*.py) and the web app (web.py)."""
+import contextlib
 import fcntl
 import json
 import os
@@ -43,9 +44,32 @@ ZIP_ERRORS = (OSError, EOFError, KeyError, ValueError, RuntimeError, NotImplemen
 KEEP_LOG = 300  # lines of the command's messages kept per chapter
 
 
+_PASS = {"seen": None}  # one_pass(): what was worked out once, for a pass over the whole list
+
+
+@contextlib.contextmanager
+def one_pass():
+    """While it lasts, each path is resolved, and each chapter's output worked out, once (follow_settings checks
+    every waiting chapter against all the others: a resolve per pair took seconds with a few hundred)."""
+    _PASS["seen"] = {}
+    try:
+        yield
+    finally:
+        _PASS["seen"] = None
+
+
+def memo(key, make):
+    seen = _PASS["seen"]
+    if seen is None:
+        return make()
+    if key not in seen:
+        seen[key] = make()
+    return seen[key]
+
+
 def same_file(a, b):
     try:
-        return Path(a).resolve() == Path(b).resolve()
+        return memo(("resolve", str(a)), Path(a).resolve) == memo(("resolve", str(b)), Path(b).resolve)
     except (OSError, RuntimeError):
         return False
 
@@ -350,7 +374,7 @@ def carry(before, pages):
     return pages
 
 
-def input_pages(paths, out):
+def input_pages(paths, out, target=None):
     """A chapter's pages before its job exists, or after it is gone: the input's pages in the pipeline's order
     (pipeline.unpack()), each with its page from the .en.cbz when there is one."""
     found = []
@@ -371,7 +395,9 @@ def input_pages(paths, out):
     if done_st:
         try:
             with zipfile.ZipFile(out) as z:
-                done = {str(Path(n).with_suffix("")): n for n in z.namelist() if Path(n).suffix.lower() in cli.IMAGE_EXT}
+                if target not in languages.READ_FROM or languages.marked_for(z.comment, target):
+                    done = {str(Path(n).with_suffix("")): n for n in z.namelist()
+                            if Path(n).suffix.lower() in cli.IMAGE_EXT}
         except ZIP_ERRORS:
             pass
     pages = []
@@ -392,6 +418,8 @@ class Chapter:
                  fixes=0, log=None, counts=None, learned=0):
         self.label, self.paths, self.stem, self.folder = label, [str(p) for p in paths], stem, str(folder)
         self.opts = {**DEFAULT_OPTS, **opts}
+        if self.opts["target"] != "en":
+            self.opts["names"] = ""
         self.state, self.force, self.note, self.frac, self.kept, self.fixes = state, force, note, frac, kept, fixes
         self.learned = learned  # names its runs added to its names glossary (Review names), 0 for none
         self.counts = counts  # its last run's progress: [pages, read, erased, translated, lettered] (STEPS)
@@ -403,8 +431,21 @@ class Chapter:
 
     @property
     def out(self):
-        return cli.output_path(self.stem, Path(self.folder), out_dir=self.opts["out_dir"] or None,
-                               target=self.opts.get("target") or "en")
+        key = (self.stem, str(self.folder), self.opts["out_dir"] or None, self.opts.get("target") or "en")
+        return memo(("out",) + key, lambda: cli.output_path(self.stem, Path(self.folder), out_dir=key[2],
+                                                            target=key[3]))
+
+    @property
+    def output_ready(self):
+        return self.out.is_file() and not languages.stranger(self.out, self.opts["target"])
+
+    def reset_output(self, previous):
+        """Overwrite permission applies only to the output for which it was requested."""
+        if self.out == previous:
+            return False
+        self.state, self.force, self.note = (EXISTS if self.output_ready else QUEUED), False, ""
+        self.scan = self.inputs_seen = None
+        return True
 
     def to_json(self):
         return {k: getattr(self, k) for k in self.SAVED} | {"log": self.log[-KEEP_LOG:]}
@@ -448,6 +489,7 @@ class Chapter:
             run["done"] = s
         elif s.startswith("REFUSED:"):
             run["refused"] = s.removeprefix("REFUSED:").strip().removesuffix("Nothing was translated.").strip(" .")
+            run["nothing"] = s.endswith("Nothing was translated.")  # (else: an output refused, see its reason)
         elif s.startswith("FAILED"):
             m = re.match(r"FAILED \(pipeline exit (-?\d+)\)", s)
             run["failed"] = f"The pipeline stopped with an error (exit {m.group(1)})" if m else s
@@ -505,7 +547,8 @@ class Chapter:
         elif not crashed and code == 0 and run.get("skipped") and self.out.exists():
             self.state, self.note = EXISTS, ""
         elif not crashed and code == 2 and run.get("refused"):
-            self.state, self.note = REFUSED, f"Refused: {run['refused']}. Nothing was translated."
+            self.state, self.note = REFUSED, f"Refused: {run['refused']}." + (
+                " Nothing was translated." if run.get("nothing", True) else "")
         elif stopped or (not crashed and code == 130):
             self.state, self.note = STOPPED, "Resume continues where it stopped."  # (how far: the row's meter)
         else:
