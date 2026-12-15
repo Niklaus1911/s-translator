@@ -289,9 +289,11 @@ Balloons on flat or gradient backgrounds come out the same in both modes. The di
 hair, skies, scenery.
 
 Fast softens the outer edge of LaMa repairs to preserve nearby artwork. Both modes share the OCR, translation
-fidelity and lettering improvements. Ordinary JPEG/WebP pages avoid a redundant decode at unpack; the models and
-normal request count are unchanged. See the [Fast mode verification notes](app/FINDINGS.md#fast-mode-quality-and-cpu-cost-2026-12-15)
-for what was measured and what still needs GPU validation.
+fidelity and lettering improvements. Ordinary JPEG/WebP pages avoid a redundant decode at unpack. The default models
+are unchanged, and valid translation responses do not trigger extra requests. Incomplete or ambiguous replies take
+a different retry path. See the [Fast mode verification notes](app/FINDINGS.md#fast-mode-quality-and-cpu-cost-2026-12-15)
+for the overall changes, the [artwork comparison](app/benchmarks/results/fast_art.md) for visual examples and remaining misses,
+and the [CPU replay instructions](app/benchmarks/results/fast_cpu_replay.md) for what the speed tests do and don't measure.
 
 Quality mode has a quicker setting, **FLUX in 3 steps** (`--flux-steps 3`, "Quicker: FLUX in 3 steps" in the app,
 `"flux_steps": 3` for the runner): each redrawn region takes a fifth less time, about a sixth of a long chapter.

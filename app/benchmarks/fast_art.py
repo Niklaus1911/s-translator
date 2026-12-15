@@ -5,6 +5,10 @@ Run from app/, with the base LaMa weights installed:
   mkdir -p out && git show 4bb41ce:app/erase.py > out/before.py
   .venv/bin/python -I benchmarks/fast_art.py --before out/before.py
 
+Add --set cjk for a separate transfer test using Chinese and Korean balloon lettering and fresh
+background crops from the same eight pages, not font-rendered Latin. Its core mask is thresholded from
+the isolated text, not predicted by a detector, and outlines are synthetic. No image downloads.
+
 The art is Pepper&Carrot by David Revoy (CC BY 4.0, samples/{color,zh}/LICENSE.txt). Overlay type, mark
 it as text to erase (no language/SFX routing), then run erase.ours with a tight box and the glyph core.
 This tests neither detection nor translation. Both versions use the current helpers and model weights.
@@ -63,6 +67,47 @@ def cases(edition):
                 yield f"{page}-{i}", np.asarray(bg), np.asarray(src), glyphs, np.asarray(layer)[..., 3] > 0
 
 
+# Real letter shapes lifted from white balloons, transferred to 16 other 384 px crops on the same
+# licensed pages. These backgrounds don't overlap the Latin tests. No new models or fonts.
+# Edition, glyph source and crop (right/bottom exclusive), background page and two centres.
+CJK = [
+    ("zh", "06p01", (190, 1018, 542, 1076), "06p02", (1766, 995), (692, 3112)),
+    ("zh", "06p02", (842, 1803, 1119, 1867), "06p03", (1183, 1362), (2030, 1949)),
+    ("zh", "06p03", (571, 851, 1090, 990), "06p04", (433, 870), (542, 3009)),
+    ("zh", "06p04", (277, 1647, 548, 1711), "06p01", (1183, 683), (1333, 3112)),
+    ("color", "31p02", (350, 1611, 461, 1720), "37p03", (485, 1406), (1967, 3038)),
+    ("color", "37p01", (735, 2271, 1022, 2314), "37p02", (1887, 1672), (1927, 2938)),
+    ("color", "37p03", (179, 164, 387, 343), "31p02", (1229, 1300), (1789, 3103)),
+    ("color", "37p03", (867, 3204, 1171, 3258), "37p01", (767, 450), (1379, 1625)),
+]
+
+
+def cjk_cases():
+    for i, (edition, source, box, page, *centres) in enumerate(CJK):
+        root = ROOT.parent / "samples" / edition / "pages"
+        with Image.open(root / f"pc_e{source}.jpg") as im:
+            alpha = im.crop(box).convert("L").point(lambda v: max(0, min(255, (245 - v) * 255 / 225)))
+        # Clip JPEG speckle, preserve antialiasing, then centre the type on the background.
+        alpha = alpha.crop(alpha.getbbox())
+        scale = min(204 / alpha.width, 128 / alpha.height)
+        alpha = alpha.resize((round(alpha.width * scale), round(alpha.height * scale)), Image.Resampling.BILINEAR)
+        core = Image.new("L", (384, 384))
+        core.paste(alpha, ((384 - alpha.width) // 2, (384 - alpha.height) // 2))
+        glyphs = np.asarray(core) > 127
+        with Image.open(root / f"pc_e{page}.jpg") as im:
+            for j, (x, y) in enumerate(centres):
+                bg = im.crop((x - 192, y - 192, x + 192, y + 192)).convert("RGB")
+                _, _, ink, edge, stroke, _ = STYLES[(i + 3 * j) % len(STYLES)]
+                outline = np.asarray(core)
+                src = bg.copy()
+                if stroke:
+                    side = 2 * stroke + 1
+                    outline = cv2.dilate(outline, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (side, side)))
+                    src.paste(Image.new("RGB", bg.size, edge), mask=Image.fromarray(outline))
+                src.paste(Image.new("RGB", bg.size, ink), mask=core)
+                yield f"{source}-on-{page}-{j}", np.asarray(bg), np.asarray(src), glyphs, outline > 0
+
+
 def score(truth, src, ink, out):
     area = cv2.dilate(ink.astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (33, 33))) > 0
     rim = area & ~ink
@@ -86,14 +131,23 @@ def sheet(path, images):
         d.text((i * w + 8, 6), label, font=font, fill="white")
         canvas.paste(Image.fromarray(rgb), (i * w, 28))
     d.text((8, h + 34), f"{path.stem}   /   Pepper&Carrot by David Revoy (peppercarrot.com), "
-           "creativecommons.org/licenses/by/4.0/   /   cropped, synthetic type", font=font, fill="white")
+           "creativecommons.org/licenses/by/4.0/   /   cropped, overlaid type", font=font, fill="white")
     canvas.save(path)
+
+
+def report(rows):
+    for key in dict.fromkeys(row["run"] for row in rows):
+        got = [row for row in rows if row["run"] == key]
+        routes = dict(Counter(r["method"] for r in got))
+        means = ("area_mae", "ink_mae", "rim_mae")
+        print(f"{key} {routes}:", *(f"{k}={np.mean([r[k] for r in got]):.3f}" for k in means),
+              *(f"{k}={sum(r[k] for r in got)}" for k in ("stuck", "strong", "changed_far")))
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--before", type=Path, help="also run a trusted earlier erase.py")
-    p.add_argument("--set", choices=CENTRES, help="default: both")
+    p.add_argument("--set", choices=[*CENTRES, "cjk"], help="default: both Latin sets")
     args = p.parse_args()
     sys.path.insert(0, str(ROOT))
     import erase
@@ -103,6 +157,8 @@ def main():
     if not WEIGHTS.is_file() or fetch_models.sha256(WEIGHTS) != item["files"][WEIGHTS.name]["sha256"]:
         sys.exit("Install the base LaMa weights (see models.json) before running this benchmark.")
     torch.set_num_threads(min(2, torch.get_num_threads()))
+    editions = [args.set] if args.set else CENTRES
+    sets = {k: cjk_cases() if k == "cjk" else cases(k) for k in editions}
     runs = {}
     if args.before:
         if not args.before.is_file() or args.before.suffix != ".py":
@@ -114,14 +170,15 @@ def main():
     for mod in runs.values():
         mod.DEV = "cpu"
     models = {k: mod.Lama(WEIGHTS) for k, mod in runs.items()}
-    for edition in ([args.set] if args.set else CENTRES):
+    pooled = []
+    for edition, examples in sets.items():
         dest = OUT / edition
         dest.mkdir(exist_ok=True, parents=True)
         rows = []
         print(edition, " | ".join(["input", *runs, "truth"]), flush=True)
-        for case, truth, src, glyphs, ink in cases(edition):
+        for case, truth, src, glyphs, ink in examples:
             x, y, w, h = cv2.boundingRect(glyphs.astype(np.uint8))
-            images = {"Input (synthetic type)": src}
+            images = {"Input (transferred)" if edition == "cjk" else "Input (synthetic type)": src}
             for key, mod in runs.items():
                 region = {"box_i": [x, y, x + w, y + h]}
                 out, mask, log = mod.ours(src.copy(), [region], glyphs.copy(), [], models[key])
@@ -132,13 +189,23 @@ def main():
                 rows.append(dict(case=case, run=key, method=method, **score(truth, src, ink, out)))
             images["Original art"] = truth
             sheet(dest / f"{case}.png", images)
-        for key in runs:
-            got = [row for row in rows if row["run"] == key]
-            routes = dict(Counter(r["method"] for r in got))
-            means = ("area_mae", "ink_mae", "rim_mae")
-            print(f"{key} {routes}:", *(f"{k}={np.mean([r[k] for r in got]):.3f}" for k in means),
-                  *(f"{k}={sum(r[k] for r in got)}" for k in ("stuck", "strong", "changed_far")))
+        report(rows)
+        pooled.extend(rows)
         (dest / "scores.json").write_text(json.dumps(rows, indent=2, allow_nan=False) + "\n")
+    if len(sets) > 1:
+        print("Pooled across editions:")
+        report(pooled)
+    if args.before:
+        # A few corrected flat fills can dominate the mean. Show the typical change and matched routes too.
+        pairs = list(zip(pooled[::2], pooled[1::2], strict=True))
+        assert all(a["case"] == b["case"] and (a["run"], b["run"]) == ("before", "current") for a, b in pairs)
+        gain = np.array([a["area_mae"] - b["area_mae"] for a, b in pairs])
+        print(f"Area MAE (before − current): median {np.median(gain):.3f}, "
+              f"{sum(gain > 0)} improved, {sum(gain == 0)} tied, {sum(gain < 0)} worse")
+        both = [r for a, b in pairs if a["method"] == b["method"] == "lama" for r in (a, b)]
+        if both:
+            print(f"LaMa in both versions ({len(both) // 2}/{len(pairs)} cases):")
+            report(both)
 
 
 if __name__ == "__main__":

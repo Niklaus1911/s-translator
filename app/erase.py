@@ -279,36 +279,38 @@ def repair_bubble(bub, g, img, grow=12):
 def card_outline(delta, holes):
     """A thick outline clipped to the detector box can look like a solid label. Look
     outside too: its colour follows the letters for a few pixels, then falls off on
-    all sides. Allow several antialiased edge pixels, but require a real notch."""
+    all sides. Only extend the sharp-edge rule when the silhouette has a real notch."""
+    if not holes.any():
+        return None
     d = cv2.distanceTransform((~holes).astype(np.uint8), cv2.DIST_L2, 5)
     rings = np.rint(d).astype(np.int32)
     counts = np.bincount(rings.ravel(), minlength=21)
     share = np.bincount(rings[delta < 10], minlength=len(counts)) / np.maximum(counts, 1)
-    for r in range(4, 17):
-        if share[2:r + 1].min() < 0.9:  # skip the antialiased edge at 1 px
-            break
-        edge = next((i for i in range(r + 2, r + 5) if counts[i] and share[i] <= 0.1), None)
-        if edge is None:
-            continue
-        x, y, w, h = cv2.boundingRect(holes.astype(np.uint8))
-        if min(x, y, holes.shape[1] - x - w, holes.shape[0] - y - h) <= edge:
-            break  # can't see the whole contour
-        # Stray matching specks just beyond a real tag can inflate the convex hull.
-        # Use only the area connected to the lettering, within the measured reach.
-        obj = (delta < 28) | holes
-        _, lab = cv2.connectedComponents((obj & (d <= edge)).astype(np.uint8))
+    # Distance 1 can be antialiased. A contiguous run from 2 through at least 4
+    # must be near-solid, followed by a sharp drop within a few pixels.
+    radius = next((i - 1 for i in range(2, 17) if share[i] < 0.9), 16)
+    edge = next((i for i in range(6, radius + 5) if counts[i] and share[i] <= 0.1), None)
+    if radius < 4 or edge is None:
+        return None
+    x, y, w, h = cv2.boundingRect(holes.astype(np.uint8))
+    if min(x, y, holes.shape[1] - x - w, holes.shape[0] - y - h) <= edge:
+        return None  # can't see the whole contour
+    # Keep the original test for outlines up to 12 px with a drop within 2 px.
+    # For thicker or softer edges, don't let disconnected matching specks inflate
+    # the convex hull of a rounded tag, or a few missing pixels count as a notch.
+    extended = edge > min(radius, 12) + 2
+    obj = (delta < 28) | holes
+    local = obj & (d <= edge)
+    if extended:
+        _, lab = cv2.connectedComponents(local.astype(np.uint8))
         local = np.isin(lab, np.unique(lab[holes]))
-        points = cv2.findNonZero(local.astype(np.uint8))
-        if points is None:
-            break
-        hull = cv2.convexHull(points)
-        inside = cv2.fillConvexPoly(np.zeros_like(rings, np.uint8), hull, 1) > 0
-        # A halftone or a rounded corner can account for a few missing pixels.
-        # Demand a missing patch at least three pixels wide, not just speckle.
-        if obj[inside].mean() < 0.98 and cv2.erode((inside & ~obj).astype(np.uint8), disk(1)).any():
-            return d <= edge
-        break
-    return None
+    hull = cv2.convexHull(cv2.findNonZero(local.astype(np.uint8)))
+    inside = cv2.fillConvexPoly(np.zeros_like(rings, np.uint8), hull, 1) > 0
+    if obj[inside].mean() >= 0.98:
+        return None
+    if extended and not cv2.erode((inside & ~obj).astype(np.uint8), disk(1)).any():
+        return None
+    return d <= edge
 
 
 def respect_panels(mask, gray, glyph, box):
@@ -387,6 +389,22 @@ def punctuation(ink, zone, max_area, img, colour, tolerance):
     return take[lab]
 
 
+def queue_region(pending, shape, win, mask, index):
+    """Near-duplicate detections get one inpainting call, in detection order. The new region
+    is empty outside win, so only the intersection there can change a queued mask's area."""
+    area = np.count_nonzero(mask)
+    for i, (other, indices, size) in enumerate(pending):
+        overlap = np.count_nonzero(other[win] & mask)
+        if overlap >= 0.8 * min(area, size):
+            other[win] |= mask
+            indices.append(index)
+            pending[i] = (other, indices, size + area - overlap)
+            return
+    region = np.zeros(shape, bool)
+    region[win] = mask
+    pending.append((region, [index], area))
+
+
 def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None, *, skipped=()):
     glyph_full, fallbacks, failed = glyph, [], []
     H, W = glyph.shape
@@ -395,7 +413,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
     all_text = np.zeros_like(full_mask)  # includes the inference margins outside the final write mask
     opacity = np.zeros((H, W), np.uint8) if art_inpaint is None else None
     log = []
-    pending = []  # [full-page mask, log indices] of regions over art (LaMa / FLUX / OSOR)
+    pending = []  # (full-page mask, log indices, area) of regions over art (LaMa / FLUX / OSOR)
     gray_full = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     for r in regions:
         x0, y0, x1, y1 = r["box_i"]
@@ -690,23 +708,14 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 alpha = lama_opacity(m)
             if bub is not None:
                 m &= allowed
-            reg = np.zeros((H, W), bool)
-            reg[win] = m
+            # Capture the full inference mask before respect_panels narrows the write margin.
+            queue_region(pending, (H, W), win, m, len(log))
             all_text[win] |= m  # keep LaMa blind to the whole outline, even in neighbouring crops
             if opacity is not None:
                 if bub is None:
                     respect_panels(m, gray, g, (x0 - WX0, y0 - WY0, x1 - WX0, y1 - WY0))
                 # Where masks overlap, a letter in one can be in another's feathered margin.
                 np.maximum(opacity[win], alpha, out=opacity[win], where=m)
-            # the detector often returns a box and a bigger box around the same text: one region mostly inside
-            # another is erased together with it, once (a second pass costs a diffusion job and overwrites the first)
-            for e in pending:
-                if (reg & e[0]).sum() >= 0.8 * min(reg.sum(), e[0].sum()):
-                    e[0] |= reg
-                    e[1].append(len(log))  # len(log): this region's log entry, appended below
-                    break
-            else:
-                pending.append([reg, [len(log)]])
             method = "lama"
         if not m.any():  # including flat fills with no ink: don't letter a phantom OCR reading
             method = "keep-no-ink"
@@ -719,8 +728,8 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
     # region's pixels are written back. Regions run in order, so later ones see earlier clean fills.
     all_text |= full_mask
     done = np.zeros((H, W), bool)
-    for reg, lis in pending:
-        ys, xs = np.nonzero(reg)
+    for reg, lis, _ in pending:
+        ys, xs = np.flatnonzero(reg.any(1)), np.flatnonzero(reg.any(0))
         X0, Y0 = max(0, xs.min() - 128), max(0, ys.min() - 128)
         X1, Y1 = min(W, xs.max() + 129), min(H, ys.max() + 129)
         crop = (slice(Y0, Y1), slice(X0, X1))
@@ -782,7 +791,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 sub[edge] = np.rint(w * res[edge] + (1 - w) * sub[edge]).astype(np.uint8)
                 target = target & ~edge
             sub[target] = res[target]
-        done |= reg
+        done[crop] |= reg[crop]
     # the region that fell back, not every region inside its crop (an overlapping region whose own diffusion
     # result was kept used to be labelled LaMa as well)
     for li in fallbacks:

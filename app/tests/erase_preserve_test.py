@@ -5,7 +5,9 @@ left alone. CPU, synthetic pages and fake inpainting. Run from app/:
 import json
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -45,13 +47,19 @@ def neighbours():
         print(f"  ok   {method}: sound and English kept in both orders; overlap with the erased line stays erased")
 
 
-def skipped():
+@contextmanager
+def page_job():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
-        erase.OUT_ROOT, erase.DET, erase.PAGES, erase.OUT = tmp, tmp / "detect", tmp / "pages", tmp / "erase"
         crops = tmp / "crops/p"
-        for folder in (erase.DET, erase.PAGES, crops):
-            folder.mkdir(parents=True)
+        with patch.multiple(erase, OUT_ROOT=tmp, DET=tmp / "detect", PAGES=tmp / "pages", OUT=tmp / "erase"):
+            for folder in (erase.DET, erase.PAGES, crops):
+                folder.mkdir(parents=True)
+            yield crops
+
+
+def skipped():
+    with page_job() as crops:
         page = np.random.default_rng(42).integers(65, 195, (*TEXT.shape, 3), dtype=np.uint8)
         page[TEXT | LOGO] = 10
         Image.fromarray(page).save(erase.PAGES / "p.png")
@@ -121,8 +129,112 @@ def punctuation():
     print("  ok   both balloon paths erase missed punctuation, not the nearby drawing or coloured detail")
 
 
+def distinct_readings():
+    # A wide ogkalu detection hits both the small logo and a nearby line. Only the
+    # line can grow to the full box under the 2.5x rule. Growing it would erase
+    # OFF without translating it, or mistake the whole line for a sound effect.
+    logo, line = [36, 69, 101, 99], [111, 69, 241, 99]
+    page = np.full((160, 280, 3), 255, np.uint8)
+    left = np.zeros(page.shape[:2], bool)
+    right = np.zeros_like(left)
+    left[72:96, 40:48] = left[72:96, 97:101] = True
+    right[72:96, 111:117] = right[72:96, 202:215] = True
+    page[left | right] = 10
+    with page_job() as crops:
+        Image.fromarray(page).save(erase.PAGES / "p.png")
+        Image.fromarray((left | right).astype(np.uint8) * 255).save(erase.DET / "p.glyphs.png")
+        np.savez(erase.DET / "p.masks.npz")
+        boxes = [{"file": "a", "box": logo}, {"file": "b", "box": line}]
+        (crops / "boxes.json").write_text(json.dumps(boxes))
+        for order in ((logo, line), (line, logo)):
+            det = {"page": "p.png", "koharu": [{"cls": "text", "box": b} for b in order]}
+            for x0 in (36, 75):  # includes less than half of the logo in the second case
+                det["ogkalu"] = [{"cls": "text_free", "box": [x0, 69, 241, 99]}]
+                (erase.DET / "p.json").write_text(json.dumps(det))
+                for mode in ("latin", "sfx", "manual", "not_text"):
+                    a = {"lang": "en", "text": "OFF"} if mode == "latin" else {"lang": "ja", "text": "ドドド"}
+                    if mode == "not_text":
+                        a["not_text"] = True
+                    (crops / "skip.json").write_text(json.dumps(["a"] if mode == "manual" else []))
+                    routed = {"a": a, "b": {"lang": "zh", "text": "你好世界"}}
+                    (crops / "ocr_routed.json").write_text(json.dumps(routed))
+                    erase.erase_page("p", None, "lama", None, None, None)
+                    out = np.asarray(Image.open(erase.OUT / "p.ours.png"))
+                    mask = np.asarray(Image.open(erase.OUT / "p.ours_mask.png")) > 0
+                    log = json.loads((erase.OUT / "p.regions.json").read_text())
+                    assert (out[left] == 10).all() and not mask[left].any()
+                    assert (out[right] == 255).all() and mask[right].all()
+                    assert [(r["box"], r["ocr"]) for r in log if r["method"] == "flat"] == [(line, "你好世界")]
+    # The same reading boxed twice can still grow into a neighbouring missed letter.
+    nested = {"koharu": [{"cls": "text", "box": b} for b in (line, [112, 70, 236, 98])],
+              "ogkalu": [{"cls": "text_free", "box": [93, 69, 241, 99]}]}
+    assert erase.merged_boxes(nested, union=True) == [{"src": "union", "box": [93, 69, 241, 99]}]
+    print("  ok   separate readings survive broad and partial unions in either order; duplicates still merge")
+
+
+def no_ink():
+    # OCR can return a confident-looking reading of an entirely blank area.
+    # Otsu should still recover a real mark with an empty segmenter mask.
+    empty = np.zeros_like(TEXT)
+    for level in (0, 20, 127, 245, 255):
+        src = np.full((*TEXT.shape, 3), level, np.uint8)
+        region = [{"box_i": BOX, "ocr": "字"}]
+        out, mask, log = erase.ours(src, region, empty, [], None)
+        assert log[0]["method"] == "keep-no-ink" and not mask.any() and np.array_equal(out, src)
+        src[TEXT] = 0 if level >= 128 else 255
+        out, mask, log = erase.ours(src, region, empty, [], None)
+        assert log[0]["method"] == "flat" and mask[TEXT].all() and (out[TEXT] == level).all()
+    art = np.random.default_rng(2).integers(60, 185, src.shape, dtype=np.uint8)
+    art[50:98, 64:100] = 120
+    out, mask, log = erase.ours(art, region, empty, [], None)
+    assert log[0]["method"] == "keep-no-ink" and not mask.any() and np.array_equal(out, art)
+    print("  ok   no ghost lettering or empty inpainting calls; Otsu still recovers actual letters")
+
+
+def gradient_sound():
+    page = np.broadcast_to(np.arange(240, dtype=np.uint8)[None, :, None], (*TEXT.shape, 3)).copy()
+    page[TEXT] = 255
+    _, mask, log = erase.ours(page, [{"box_i": BOX}], TEXT, [], None)
+    assert log[0]["method"] == "gradient" and mask[TEXT].all()
+    out, mask, log = erase.ours(page, [{"box_i": BOX, "sfx": True}], TEXT, [], None)
+    assert log[0]["method"] == "keep-sfx" and not mask.any() and np.array_equal(page, out)
+    print("  ok   non-balloon sound effects survive gradients just like flat paper and busy artwork")
+
+
+def clipped_edges():
+    # A detector can centre a valid partial word at x == width or y == height.
+    # A negative crop index mustn't wrap; a balloon lookup mustn't go off-page.
+    with page_job() as crops:
+        (crops / "ocr_routed.json").write_text(json.dumps({"a": {"lang": "zh", "text": "你好世界"}}))
+        np.savez(erase.DET / "p.masks.npz", bubble=np.ones((180, 180), np.uint8))
+        for raw, clipped in (([155.57, 48, 203.95, 80], [156, 48, 180, 80]),
+                             ([48, 155.57, 80, 203.95], [48, 156, 80, 180]),
+                             ([-26, 48, 24.1, 80], [0, 48, 24, 80])):
+            text = np.zeros((180, 180), bool)
+            x0, y0, x1, y1 = clipped
+            text[y0 + 3:y1 - 3, x0 + 6:x0 + 10] = True
+            page = np.full((180, 180, 3), 255, np.uint8)
+            page[text] = 0
+            Image.fromarray(page).save(erase.PAGES / "p.png")
+            Image.fromarray(text.astype(np.uint8) * 255).save(erase.DET / "p.glyphs.png")
+            det = {"page": "p.png", "ogkalu": [],
+                   "koharu": [{"cls": "text", "box": raw}, {"cls": "text", "box": [190, 0, 220, 20]},
+                              {"cls": "bubble", "box": [0, 0, 180, 180], "mask_id": "bubble"}]}
+            (erase.DET / "p.json").write_text(json.dumps(det))
+            (crops / "boxes.json").write_text(json.dumps([{"file": "a", "box": clipped}]))
+            erase.erase_page("p", None, "lama", None, None, None)
+            log = json.loads((erase.OUT / "p.regions.json").read_text())
+            assert [r["box"] for r in log] == [clipped] and log[0]["in_bubble"]
+            assert (np.asarray(Image.open(erase.OUT / "p.ours.png")) == 255).all()
+    print("  ok   clip the visible part of a word before balloon lookup, ignore boxes wholly off-page")
+
+
 if __name__ == "__main__":
     neighbours()
     skipped()
     punctuation()
+    distinct_readings()
+    no_ink()
+    gradient_sound()
+    clipped_edges()
     print("all passed")

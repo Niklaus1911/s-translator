@@ -57,10 +57,10 @@ def outlines():
             assert log[0]["method"] == "card" and np.array_equal(out, expected), (tag, text, log)
     print("  ok   actual rectangular and rounded tags stay intact, even around a single exclamation mark")
 
-    # A soft transition into a thick outline can take several pixels. A blurred
-    # round tag around a one-stroke glyph can have almost the same radial profile:
-    # only a genuine notch in the silhouette distinguishes the two reliably.
-    for text, size, radius, tag in (("M", 60, 16, False), ("!", 58, 8, True)):
+    # Preserve the old decision for an isolated mark. A wider, softer outline
+    # can take several pixels to transition into art; require a genuine notch
+    # rather than treating every close-fitting rounded label as a contour.
+    for text, size, radius, tag in (("M", 60, 16, False), ("!", 58, 8, False), ("!", 58, 16, True)):
         _, g, boxes, _ = text_case(text, size, radius, "white", "round" if tag else False)
         layer = Image.new("L", (232, 182))
         draw = ImageDraw.Draw(layer)
@@ -123,6 +123,24 @@ def compositing():
     print("  ok   overlapping masks and clipping to a balloon never soften the type itself")
 
 
+def merged_regions():
+    # The first two overlap by exactly 80%. The third overlaps 9/12 of their union:
+    # using the first mask's stale size (10) would incorrectly merge it too. The final
+    # crop fits inside both groups; only the first may take it.
+    pending = []
+    for i, (left, right) in enumerate(((2, 12), (4, 14), (5, 17), (7, 13))):
+        window = (slice(0, 3), slice(left - 1, right + 1))
+        mask = np.zeros((3, right - left + 2), bool)
+        mask[1, 1:-1] = True
+        erase.queue_region(pending, (7, 18), window, mask, i)
+        mask[:] = False  # the write mask can be clipped after queuing
+    assert len(pending) == 2
+    for (region, indices, area), left, expected in zip(pending, (2, 5), ([0, 1, 3], [2])):
+        assert area == 12 == region.sum() and region[1, left:left + 12].all()
+        assert indices == expected
+    print("  ok   80% inclusive, union area updated and first matching region wins")
+
+
 def panels():
     # A straight black rule seven pixels past the type. The inference mask still
     # spans the rule, but the result must not alter it or anything on its far side.
@@ -175,5 +193,6 @@ def panels():
 if __name__ == "__main__":
     outlines()
     compositing()
+    merged_regions()
     panels()
     print("all passed")

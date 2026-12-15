@@ -3813,6 +3813,55 @@ The app still uses the same OCR engines, translation models and normal request c
   From `app/`: `.venv/bin/python -I benchmarks/fast_speed.py /path/to/4bb41ce/app 3`.
 
 
+### Follow-up verification on recovered sources
+
+- **Four real-page stages:** Fast rejects irrelevant detector masks before expanding them,
+  narrows overlap checks for art erasures while keeping the same first matching region and
+  inference crop, and shares the decoded glyph and balloon masks with the letterer.
+  On two real Koharu outputs from bundled Pepper&Carrot pages, the number of expanded
+  masks fell from 160 to 17 and from 160 to 37. The final 16 and 20 detections,
+  scores, boxes and mask pixels were exact. Replaying only that postprocessor reduced
+  measured CPU process peak RSS from 2,417 to 1,326 MiB. This is not GPU memory or a
+  measurement of the detection model itself.
+- **Lettering:** after setting the replacement text, restore an unreadable block's original
+  pixels only within its own box and its share of the 6 px margin. In 176 paired controlled
+  renders this removed 21,504 leftover source pixels across the 80 affected cases, while
+  matching replacement layouts and leaving all 88 all-original controls exact. The fixtures
+  vary gap, orientation, clipped strokes and drawing order; they do not estimate how often
+  this occurs in real chapters. Tight same-text English fits and accent clipping are also covered.
+- **Translation reply handling:** reject duplicate top-level keys, keep valid lines from
+  intact partial replies, and distinguish typographic fractions and superscripts in numeric
+  checks. With 47 normal replies the number of logical calls stayed 47. For 47 deliberate
+  single-null replies with intact keys it fell from 1,188 to 94 with the same recovered text.
+  For 93 corrupt duplicate-key replies, rejecting ambiguity used a more expensive fallback
+  (1,233 to 2,374 logical calls) rather than silently choosing one value. These are mocks, not
+  provider latency, fault rates or a measurement of semantic translation quality. No new
+  model or production settings. Earlier local CPU attempts timed out; a separate bounded
+  CPU smoke with the exact Hy-MT2-7B Q8_0 and llama.cpp b11429 completed two short,
+  scripted Chinese/Korean pages in about 13–14 s each. Each used one valid keyed reply.
+  Replaying both raw responses through main and this branch produced identical prompts and
+  parsed English. See the [smoke inputs and outputs](benchmarks/results/fast_offline_smoke.json).
+  This verifies the live local path for these cases, not a speed or translation-quality gain.
+- **Undo and resume:** stale read or erase revisions invalidate dependent artifacts before
+  a worker starts. Valid complete and partial resumes keep their existing results. Erased
+  cache PNGs may use different lossless bytes, not different pixels. The desktop and HTTP
+  Edit Text tests passed on a finished four-page Pepper&Carrot job with pinned CPU detection,
+  Hayai fallback OCR, LaMa erasure and the bundled translation script. The desktop check
+  exercised the edited-page-only write, retaining it on resume, undo and the unchanged
+  machine script. This does not test the separate desktop single-instance socket launcher.
+  A broader run of seven distinct bundled pages with captured reading and erasure stages
+  gave byte-identical JPEGs and layouts at one and three workers. Resuming the three-worker
+  job to change only the output format gave the same seven PNGs as a fresh PNG run and
+  left all 108 stored input, read and erase files unchanged. No translation endpoint
+  was called.
+- **Test scope:** 46 standalone Python suites and five web-logic tests passed on Linux CPU.
+  All 35 target languages in the lettering language check were exercised. On four newly
+  captured public pages, all 24 native group records matched main. Deliberate full and
+  partial detector splits in 27 cases recovered the original group/order in all 27
+  (0 before); this measures recovery from those perturbations, not general reading accuracy.
+  The two [CPU replays](benchmarks/results/fast_cpu_replay.md) hold model outputs fixed,
+  and the [artwork report](benchmarks/results/fast_art.md) lists remaining misses.
+
 ## Open items
 1. Translation step (DeepSeek): per-block text from the automatic grouping, both OCR readings for ZH/KO, and
    a shorter rewrite for blocks flagged `tight`, with the space as a character budget. A one-word block
