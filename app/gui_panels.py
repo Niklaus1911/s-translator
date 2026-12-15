@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cli
 import languages
+import runtime_os
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STEPS, STOPPED, STOPPING,
                       THUMB_H, THUMB_W, chips, deepseek_key, fix_names, glossary_problem, learned_names, provider,
                       set_provider, thumbnail, tilde)
@@ -283,8 +284,14 @@ class Options(QtWidgets.QWidget):
                              "both modes.")
         self.quality.setToolTip("Text over artwork is redrawn with FLUX.2-klein: the best result, several times "
                                 "slower. Text in balloons is removed the same way in both modes.")
-        self.tiles = (Tile(self.fast, "~7 min / 50 pages", "Text on art: LaMa"),
-                      Tile(self.quality, "15–25 min / 50 pages", "Text on art: FLUX.2"))
+        # Linux GPU timing estimates do not apply on Windows. Read setup's choice without loading a model.
+        if runtime_os.WINDOWS:
+            import dml_runtime
+            fast, quality = dml_runtime.mode_labels()
+        else:
+            fast, quality = "~7 min / 50 pages", "15–25 min / 50 pages"
+        self.tiles = (Tile(self.fast, fast, "Text on art: LaMa"),
+                      Tile(self.quality, quality, "Text on art: FLUX.2"))
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(8)
         for tile in self.tiles:
@@ -295,7 +302,7 @@ class Options(QtWidgets.QWidget):
         self.flux3.setToolTip("Quality mode with FLUX in 3 steps instead of 4: a fifth less time per region. A small "
                               "drawing right beside the text can come out smeared.")
         v.addWidget(self.flux3)
-        v.addWidget(hint("About a sixth quicker · a small drawing beside the text can smear"))
+        v.addWidget(hint("One fewer step · a small drawing beside the text can smear"))
 
         v.addWidget(section("Translation"))
         self.target = WheelSafeCombo()

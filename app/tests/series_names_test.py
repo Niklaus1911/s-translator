@@ -29,19 +29,24 @@ def expect(name, ok):
         fails.append(name)
 
 
+def files(folder):  # (Windows' glossary lock is a file of its own that stays, by design: runtime_os.folder_lock)
+    return [f.name for f in folder.iterdir() if f.name != ".s-translator-glossary.lock"]
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         g = tmp / "series.json"
         g.write_text(json.dumps({"カイエン": "Cayenne"}, ensure_ascii=False))
         os.chmod(g, 0o600)
+        mode = g.stat().st_mode & 0o777  # (0o600; Windows keeps 0o666: it has only a read-only flag)
         n = len(translate.learn(g, {"カイエン": "Kaien", "コモナ": "Komona", "ペッパー": "Pepper"}))
         have = json.loads(g.read_text())
         expect("the names it lacks are added, and counted",
                n == 2 and have == {"カイエン": "Cayenne", "コモナ": "Komona", "ペッパー": "Pepper"})
         expect("what the glossary holds is never changed (the owner's Cayenne stays)", have["カイエン"] == "Cayenne")
         expect("the file keeps its mode, and no temporary file is left",
-               g.stat().st_mode & 0o777 == 0o600 and [f.name for f in tmp.iterdir()] == ["series.json"])
+               g.stat().st_mode & 0o777 == mode and files(tmp) == ["series.json"])
         before = g.read_bytes()
         expect("nothing new: nothing is written", translate.learn(g, {"コモナ": "Comona"}) == {}
                and g.read_bytes() == before)
@@ -56,15 +61,17 @@ def main():
         ro = tmp / "ro"
         ro.mkdir()
         (ro / "g.json").write_text("{}")
-        os.chmod(ro, 0o500)
+        # (Windows ignores a folder's read-only flag: there the glossary itself is read-only, which replacing honours)
+        locked = ro / "g.json" if os.name == "nt" else ro
+        os.chmod(locked, 0o400 if os.name == "nt" else 0o500)
         try:
             translate.learn(ro / "g.json", {"コモナ": "Komona"})
             raised = False
         except OSError:
             raised = True
-        os.chmod(ro, 0o700)
+        os.chmod(locked, 0o600 if os.name == "nt" else 0o700)
         expect("a glossary that can't be written: OSError, and the file as it was, no temporary file",
-               raised and (ro / "g.json").read_text() == "{}" and [f.name for f in ro.iterdir()] == ["g.json"])
+               raised and (ro / "g.json").read_text() == "{}" and files(ro) == ["g.json"])
         expect("a glossary that isn't there is not made", translate.learn(tmp / "none.json", {"a": "b"}) == {}
                and not (tmp / "none.json").exists())
         shipped = ROOT / "glossaries" / "pepper_carrot.zh.json"

@@ -3,11 +3,9 @@ the command that translates it and what the command says while it runs (Chapter)
 come (Page), read from the job folder as the pipeline leaves it (job_pages) or, without a job, from the input and
 the .en.cbz (input_pages). Shared by the desktop app (gui_*.py) and the web app (web.py)."""
 import contextlib
-import fcntl
 import json
 import os
 import re
-import tempfile
 import time
 import urllib.parse
 import zipfile
@@ -16,6 +14,8 @@ from pathlib import Path
 
 import cli  # (standard library only at import time, as pipeline.py and runner.py are)
 import languages
+import runtime_os
+from private_storage import write_private
 from pipeline import digest, learned_of, natural
 
 ROOT = Path(__file__).resolve().parent
@@ -87,8 +87,8 @@ def out_problem(ch, chapters):
     there too; another chapter's input is there, or ch's input is another's translation (file_clash); or someone
     else's file is there (a raw named like a translation into a language the app reads: languages.stranger)."""
     others = [c for c in chapters if c is not ch]
-    if languages.too_long(ch.out):
-        return "its translation's file name would be too long (for this language's name in it)"
+    if (why := languages.too_long(ch.out)):
+        return f"its translation's {why}" + (" (for this language's name in it)" if why.startswith("file") else "")
     if (o := next((c for c in others if c.out == ch.out), None)) is not None:
         return f"its translation would be saved as {ch.out.name}, like {o.label}'s"
     if (o := file_clash(ch, others)) is not None:
@@ -120,7 +120,7 @@ def deepseek_key():
     if os.environ.get("DEEPSEEK_API_KEY", "").strip():
         return True
     try:
-        lines = (ROOT.parent / ".env").read_text(errors="replace").splitlines()
+        lines = (ROOT.parent / ".env").read_text(encoding="utf-8-sig", errors="replace").splitlines()
     except OSError:
         return False
     for line in lines:
@@ -175,15 +175,7 @@ def set_provider(url, key, model):
         else:
             out.append(line)
     out += [f"{k}={v}" for k, v in new.items() if v and k not in done]
-    f = translate.env_path()
-    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".env.", suffix=".tmp")  # (made readable only by its owner)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(out) + "\n")
-        os.replace(tmp, f)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    write_private(translate.env_path(), "\n".join(out) + "\n")
 
 
 def glossary_problem(text):
@@ -192,7 +184,7 @@ def glossary_problem(text):
         return None
     p = Path(text.strip()).expanduser()
     try:
-        if not isinstance(json.loads(p.read_text()), dict):
+        if not isinstance(json.loads(p.read_text(encoding="utf-8-sig")), dict):
             return "not a JSON object {\"source name\": \"English name\"}"
     except OSError as e:
         return e.strerror or str(e)
@@ -207,12 +199,12 @@ def learned_names(job, glossary, most=2):
     page order: [{"name", "english", "uses", "lines": [{"page", "src", "en"}]}]. None when the job is gone (a chapter
     that deleted its job when done), [] when it added none to this glossary or the glossary no longer has them."""
     try:
-        meta = json.loads((Path(job) / "job.json").read_text())
+        meta = json.loads((Path(job) / "job.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, TypeError):
         return None
     want = learned_of(meta, glossary)
     try:
-        have = json.loads(Path(glossary).expanduser().read_text()) if want else {}
+        have = json.loads(Path(glossary).expanduser().read_text(encoding="utf-8-sig")) if want else {}
     except (OSError, ValueError):
         have = {}
     have = {k: v for k, v in have.items() if isinstance(k, str) and isinstance(v, str) and digest(k) in want} \
@@ -220,7 +212,7 @@ def learned_names(job, glossary, most=2):
     script = {}
     for f in ("translation_final.json", "translation.json") if have else ():  # (the English as it was lettered)
         try:
-            script = json.loads((Path(job) / f).read_text())
+            script = json.loads((Path(job) / f).read_text(encoding="utf-8-sig"))
             break
         except (OSError, ValueError):
             continue
@@ -247,12 +239,12 @@ def learned_count(job, glossary):
     """How many names the job's chapter added to this glossary that it still has (job.json's names_learned), None
     if the job can't tell (gone, or not read yet)."""
     try:
-        meta = json.loads((Path(job) / "job.json").read_text())
+        meta = json.loads((Path(job) / "job.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, TypeError):
         return None
     want = learned_of(meta, glossary)
     try:
-        have = json.loads(Path(glossary).expanduser().read_text()) if want else {}
+        have = json.loads(Path(glossary).expanduser().read_text(encoding="utf-8-sig")) if want else {}
     except (OSError, ValueError):
         have = {}
     return sum(isinstance(k, str) and digest(k) in want for k in have) if isinstance(have, dict) else 0
@@ -273,7 +265,7 @@ def fix_names(glossary, changes):
             for k, c in changes.items()):
         raise ValueError("not a list of changes")
     with glossary_lock(p):
-        have = json.loads(p.read_text())
+        have = json.loads(p.read_text(encoding="utf-8-sig"))
         if not isinstance(have, dict) or not all(isinstance(v, str) for v in have.values()):
             raise ValueError("not a names glossary")
         moved = [k for k, (was, _) in changes.items() if have.get(k) != was]
@@ -292,8 +284,8 @@ def fix_names(glossary, changes):
 
 def tilde(path):
     """A path as shown: the home folder as ~."""
-    home, p = str(Path.home()), str(path)
-    return "~" + p[len(home):] if p == home or p.startswith(home + "/") else p
+    p = Path(path)
+    return str(Path("~") / p.relative_to(Path.home())) if p.is_relative_to(Path.home()) else str(path)
 
 
 def time_left(s):
@@ -328,7 +320,7 @@ def job_pages(job, running=True, settle=0.4):
     the job runs, the page each lane is on (progress/_current.<lane>; a stopped or killed job leaves these behind
     for --resume, so they mean nothing then)."""
     try:
-        meta = json.loads((job / "job.json").read_text())
+        meta = json.loads((job / "job.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
     prog = job / "progress"
@@ -343,7 +335,7 @@ def job_pages(job, running=True, settle=0.4):
     working = {}
     for lane in ("gpu", "net") if running else ():
         try:
-            step, stem = (prog / f"_current.{lane}").read_text().split(" ", 1)
+            step, stem = (prog / f"_current.{lane}").read_text(encoding="utf-8-sig").split(" ", 1)
         except (OSError, ValueError):
             continue
         working[stem.strip()] = WORKING.get(step)
@@ -380,7 +372,7 @@ def input_pages(paths, out, target=None):
     found = []
     for inp in map(Path, paths):
         if inp.is_dir():
-            found += [(str(f.relative_to(inp)), (str(f), None)) for f in inp.rglob("*")
+            found += [(f.relative_to(inp).as_posix(), (str(f), None)) for f in inp.rglob("*")
                       if f.is_file() and f.suffix.lower() in cli.IMAGE_EXT]
         elif inp.suffix.lower() in (".cbz", ".zip"):
             try:
@@ -396,14 +388,14 @@ def input_pages(paths, out, target=None):
         try:
             with zipfile.ZipFile(out) as z:
                 if target not in languages.READ_FROM or languages.marked_for(z.comment, target):
-                    done = {str(Path(n).with_suffix("")): n for n in z.namelist()
+                    done = {Path(n).with_suffix("").as_posix(): n for n in z.namelist()
                             if Path(n).suffix.lower() in cli.IMAGE_EXT}
         except ZIP_ERRORS:
             pass
     pages = []
     for i, (name, (path, member)) in enumerate(sorted(found, key=lambda x: natural(x[0])), 1):
         v = {"original": (path, member, stamp(path))}
-        if (k := str(Path(name).with_suffix(""))) in done:
+        if (k := Path(name).with_suffix("").as_posix()) in done:
             v["translated"] = (str(out), done[k], done_st)
         pages.append(Page(i, name, v))
     return pages
@@ -457,7 +449,8 @@ class Chapter:
     def command(self, jobs):
         """The s-translator command for this chapter (option values as --opt=VALUE: a value may start with -)."""
         o = self.opts
-        cmd = [str(cli.PY), "-I", str(ROOT / "cli.py"), *self.paths, f"--out={self.out}", f"--jobs-dir={jobs}"]
+        cmd = [str(cli.PY), *runtime_os.PY_FLAGS, str(ROOT / "cli.py"), *self.paths,
+               f"--out={self.out}", f"--jobs-dir={jobs}"]
         cmd += ["--quality"] if o["mode"] == "quality" else []
         cmd += ["--flux-steps=3"] if o["mode"] == "quality" and o["flux_steps"] == 3 else []
         cmd += ["--offline"] if o["offline"] else ["--think"] if o["think"] else []
@@ -602,12 +595,12 @@ class Chapter:
 def job_busy(job):
     """Whether a pipeline run (or a re-letter) holds the job's lock (<job>.lock) right now."""
     try:
-        with open(job.with_name(job.name + ".lock"), "a") as f:
+        with open(job.with_name(job.name + ".lock"), "a+b") as f:
             try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                runtime_os.lock(f, blocking=False)
             except OSError:
                 return True
-            fcntl.flock(f, fcntl.LOCK_UN)
+            runtime_os.unlock(f)
             return False
     except OSError:
         return False

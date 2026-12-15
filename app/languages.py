@@ -11,10 +11,21 @@ import os
 import errno
 from pathlib import Path
 
+import runtime_os
+
 ROOT = Path(__file__).resolve().parent
 NOTO = ROOT / "models" / "fonts_noto"  # fetched by setup.sh (models.json, group "fonts")
 SHAPED = ("arabic", "hebrew", "indic", "tibetan")  # scripts set only with Pillow's raqm layout (right to left, shaping)
 _RAQM = {}
+
+# Pillow's _imagingft looks up FriBiDi when imported. Load our verified copy by
+# absolute name first, without changing PATH or the system DLL search order.
+if os.name == "nt":
+    import ctypes
+    try:
+        _FRIBIDI = ctypes.WinDLL(str(ROOT / ".tools" / "fribidi" / "fribidi.dll"))
+    except OSError:
+        _FRIBIDI = None  # below, check actual Pillow support; unshaped scripts still work
 
 
 def raqm():
@@ -62,8 +73,11 @@ class Lang:
             return (f"Hy-MT2 (offline) doesn't write {self.name} in the {self.script.capitalize()} alphabet the "
                     "letterer sets: choose DeepSeek for it")
         if not self.fonts_present():
-            return f"the font for {self.name} isn't installed: ./setup.sh --models=fonts"
+            setup = r".\setup.cmd" if os.name == "nt" else "./setup.sh"
+            return f"the font for {self.name} isn't installed: {setup} --models=fonts"
         if self.script in SHAPED and not raqm():
+            if os.name == "nt":
+                return rf"lettering {self.name} needs FriBiDi: run .\setup.cmd --models=fonts"
             return (f"lettering {self.name} needs FriBiDi, a system library (libfribidi.so.0: the fribidi package), "
                     "which this system lacks")
         return None
@@ -195,24 +209,37 @@ def stranger(path, code):
 
 
 def too_long(path):
-    """Whether a translation's file name, or the temp file written beside it (.part), passes 255 bytes."""
-    return len(os.fsencode(Path(path).name + ".part")) > 255
+    """Why a translation can't be saved at path, or None: its name with the staging suffix past the file system's
+    component limit, or (Windows without long paths) the whole path past 260 characters. Checked before any work."""
+    part = Path(path).with_name(Path(path).name + ".part")
+    if runtime_os.name_length(part.name) > 255:
+        return "file name would be too long"
+    # (publish also gives it, or the file there, a staging name of its own in the folder: .incoming, .previous)
+    if any(runtime_os.path_too_long(p) for p in (part, part.with_name(".s-translator-00000000.previous"))):
+        return ("path would be too long for Windows (over 260 characters): use a shorter folder or name, or turn on "
+                "Windows' long paths")
+    return None
 
 
 def _renameat2(old, new, flags):
     """Linux's renameat2 (glibc >= 2.28): flags 1 = RENAME_NOREPLACE (fails if new exists), 2 = RENAME_EXCHANGE (swaps
     the two names). OSError as the system gives it, or ENOSYS/EINVAL where the file system can't."""
+    if runtime_os.WINDOWS:
+        if flags == 1:  # Unlike POSIX rename, Windows rename always refuses an occupied destination.
+            os.rename(old, new)
+            return
+        raise OSError(errno.ENOSYS, "atomic exchange not available")
     import ctypes
-    import os
     libc = ctypes.CDLL(None, use_errno=True)
     if not hasattr(libc, "renameat2"):
-        raise OSError(38, "renameat2 not available")
+        raise OSError(errno.ENOSYS, "renameat2 not available")
     if libc.renameat2(-100, os.fsencode(old), -100, os.fsencode(new), flags) != 0:  # (-100: AT_FDCWD)
         e = ctypes.get_errno()
         raise OSError(e, os.strerror(e))
 
 
-UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP)  # (a file system without these renames)
+NOT_SUPPORTED = getattr(errno, "EOPNOTSUPP", errno.ENOSYS)
+UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, NOT_SUPPORTED, getattr(errno, "ENOTSUP", NOT_SUPPORTED))
 
 
 def _noreplace(src, dst):
@@ -230,7 +257,7 @@ def _noreplace(src, dst):
         os.link(src, dst)
     except OSError as e:
         if e.errno in (errno.EPERM,) + UNSUPPORTED:  # (no hard links here either: vfat, some FUSE)
-            raise OSError(errno.EOPNOTSUPP, "this file system can't rename without replacing") from e
+            raise OSError(NOT_SUPPORTED, "this file system can't rename without replacing") from e
         raise
     os.unlink(src)
 

@@ -13,7 +13,6 @@ Prints {"balloons": [...], "fixes": how many of the job's fixes apply} as JSON (
 the app that asked, never to a log). Holds the job's lock (<job>.lock, as pipeline.py does while it runs), so it
 never letters a page while the pipeline works on the same job: then it exits 4 and changes nothing."""
 import contextlib
-import fcntl
 import json
 import os
 import sys
@@ -21,6 +20,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+import runtime_os  # noqa: E402
 
 
 def setup(job):
@@ -28,7 +29,6 @@ def setup(job):
     os.environ["BENCH_OUT"], os.environ["PAGES_DIR"] = str(job), str(job / "pages")
     for k in ("ERASE_OUT", "LETTER_OUT", "LETTER_SCRIPT", "LETTER_GROUPS"):
         os.environ.pop(k, None)
-    sys.path.insert(0, str(ROOT))
 
 
 class Busy(Exception):
@@ -37,10 +37,10 @@ class Busy(Exception):
 
 def lock(job):
     """The job's lock, or Busy while the pipeline (or another re-letter) holds it."""
-    f = open(job.with_name(job.name + ".lock"), "w")
+    f = open(job.with_name(job.name + ".lock"), "a+b")
     try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        runtime_os.lock(f, blocking=False)
+    except BlockingIOError:
         f.close()
         raise Busy("the chapter is being translated (its job is in use); try again when it has finished")
     return f
@@ -53,7 +53,7 @@ def balloons(job, stem):
     fixes = edits.load(job).get(stem, {})
     shown = edits.apply(entry, fixes)
     try:
-        layout = json.loads((job / "letter" / f"{stem}.layout.json").read_text())
+        layout = json.loads((job / "letter" / f"{stem}.layout.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         layout = []
     by_file = {f: i for i, b in enumerate(entry["blocks"]) for f in b["files"]}
@@ -80,17 +80,17 @@ def chapter_size(job, stem):
 
     def size(s):
         try:
-            return next((x["page_size"] for x in json.loads((job / "letter" / f"{s}.layout.json").read_text())
+            return next((x["page_size"] for x in json.loads((job / "letter" / f"{s}.layout.json").read_text(encoding="utf-8-sig"))
                          if x.get("page_size")), None)
         except (OSError, ValueError):
             return None
     if (own := size(stem)) is not None:
         return own
-    stems = [p["stem"] for p in json.loads((job / "job.json").read_text())["pages"]]
+    stems = [p["stem"] for p in json.loads((job / "job.json").read_text(encoding="utf-8-sig"))["pages"]]
     dims = {}
     for s in stems:
         try:
-            dims[s] = tuple(json.loads((job / "detect" / f"{s}.json").read_text())["size"])
+            dims[s] = tuple(json.loads((job / "detect" / f"{s}.json").read_text(encoding="utf-8-sig"))["size"])
         except (OSError, ValueError, KeyError):
             pass
     if stem not in dims:
@@ -108,7 +108,7 @@ def page(job, stem, out_cbz, changes):
     if not out_cbz.is_file():
         raise FileNotFoundError(f"{out_cbz.name} isn't there (moved or deleted); nothing was changed")
     held = lock(job)  # noqa: F841  (released when the process ends)
-    meta = json.loads((job / "job.json").read_text())
+    meta = json.loads((job / "job.json").read_text(encoding="utf-8-sig"))
     import languages
     target = meta.get("options", {}).get("target", "en")
     if languages.stranger(out_cbz, target):
@@ -134,10 +134,12 @@ def page(job, stem, out_cbz, changes):
     part = out_cbz.with_name(out_cbz.name + ".part")
     try:
         img.save(tmp, quality=92) if final.suffix.lower() in (".jpg", ".jpeg") else img.save(tmp)
-        tmp_layout.write_text(json.dumps(layout, indent=1))
+        tmp_layout.write_text(json.dumps(layout, indent=1), encoding="utf-8")
         # the .en.cbz: every entry as it was, this page's lettered version in its place (the page's original, if
         # it had been kept untranslated); written whole or not at all, like the pipeline writes it
-        name, kept_name = str(Path(p["name"]).with_suffix(final.suffix)), p["name"]
+        # ZIP member names use forward slashes even on Windows, including nested pages.
+        kept_name = Path(p["name"]).as_posix()
+        name = Path(kept_name).with_suffix(final.suffix).as_posix()
         placed = False
         part.unlink(missing_ok=True)  # (a new file: never written into one left behind, whatever it is)
         with zipfile.ZipFile(out_cbz) as zin, zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as zout:
@@ -151,7 +153,7 @@ def page(job, stem, out_cbz, changes):
             if not placed:
                 zout.write(tmp, name)
             zout.comment = zin.comment  # (our mark, for a translation into another language)
-        with open(part, "rb") as f:
+        with open(part, "rb+") as f:
             os.fsync(f.fileno())
         # everything is written: the fixes first (if this fails, nothing else changes; if a rename after it fails,
         # the fix is kept and the next lettering puts it in), then the CBZ, the job's page and its layout
@@ -160,9 +162,9 @@ def page(job, stem, out_cbz, changes):
             if target in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
                 languages.publish(part, out_cbz, target, kept="")
             else:
-                os.replace(part, out_cbz)
-            os.replace(tmp, final)
-            os.replace(tmp_layout, layout_f)
+                runtime_os.replace(part, out_cbz)
+            runtime_os.replace(tmp, final)
+            runtime_os.replace(tmp_layout, layout_f)
         except FileExistsError as e:  # (publish: someone else's file there, or a folder that can't take it safely)
             raise OSError(f"the fix is saved, but the page couldn't be replaced: {e}") from e
         except OSError as e:
@@ -180,6 +182,7 @@ def result(job, bs):
 
 
 def main(argv):
+    runtime_os.configure_utf8()
     if len(argv) < 3 or argv[0] not in ("balloons", "page") or (argv[0] == "page") != (len(argv) == 4):
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

@@ -100,6 +100,24 @@
   }
  },
  {
+  "dir": "google__siglip2-base-patch16-naflex",
+  "group": "base",
+  "for": "Hayai vision encoder and image preprocessing (configuration only)",
+  "hf": "google/siglip2-base-patch16-naflex",
+  "rev": "b53b807d3a2d5e2b3911292f2d69e5341cdc064c",
+  "license": "Apache-2.0",
+  "files": {
+   "config.json": {
+    "size": 329,
+    "sha256": "c0b8c2e7f0527b0bea1b1d9abe0381c0f294352df92439c54590b8420e539118"
+   },
+   "preprocessor_config.json": {
+    "size": 393,
+    "sha256": "1125703e5446d5b6ff4d5893a33bac128cdd21dc12e3dad2469a648fb0ae3bf7"
+   }
+  }
+ },
+ {
   "dir": "muscgab__manga-ocr-base-CPT-flex",
   "group": "base",
   "for": "OCR: Japanese (CPT-flex)",

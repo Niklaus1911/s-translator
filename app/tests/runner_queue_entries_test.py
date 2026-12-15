@@ -24,11 +24,21 @@ def check(name, test):
         print(f"ok: {name}")
 
 
+def dangling(path, target):
+    """A broken link, where this account may make one (Windows: Developer Mode or an administrator)."""
+    try:
+        path.symlink_to(target)
+    except OSError as e:
+        if os.name != "nt" or getattr(e, "winerror", None) != 1314:
+            raise
+        print("skip broken links: this Windows account can't make symlinks")
+
+
 with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
     tmp = Path(directory)
     inbox = tmp / "queue"
     inbox.mkdir()
-    (inbox / "broken.cbz").symlink_to(inbox / "missing")
+    dangling(inbox / "broken.cbz", inbox / "missing")
     (inbox / "folder.cbz").mkdir()
     first, last = inbox / "first.cbz", inbox / "last.ZIP"
     first.write_bytes(b"first")
@@ -62,7 +72,7 @@ with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
     def once():
         home = tmp / "runner"
         (home / "inbox/folder.cbz").mkdir(parents=True)
-        (home / "inbox/broken.zip").symlink_to(home / "gone")
+        dangling(home / "inbox/broken.zip", home / "gone")
         result = subprocess.run([sys.executable, "-I", str(ROOT / "runner.py"), "--root", str(home), "--once"],
                                 capture_output=True, text=True, timeout=2)
         assert result.returncode == 0, result.stderr

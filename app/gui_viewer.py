@@ -4,6 +4,7 @@ import json
 import time
 
 import cli
+import runtime_os
 from chapters import into, out_problem
 from gui_jobs import DONE, EXISTS, ROOT, STAGE_TEXT, STAGES, job_busy, load_image, side_by_side
 from gui_look import GREEN, ICON, ORANGE, Segmented, icon, label, restyle, section, tones
@@ -327,6 +328,9 @@ class Viewer(QtWidgets.QWidget):
         says what went wrong (an error's last line: no page text)."""
         proc = QtCore.QProcess(self)
         proc.setWorkingDirectory(str(ROOT))
+        if runtime_os.WINDOWS:
+            from gui_windows import guard_child
+            guard_child(proc)
 
         def finished(code, status):
             out, err = bytes(proc.readAllStandardOutput()), bytes(proc.readAllStandardError())
@@ -355,7 +359,7 @@ class Viewer(QtWidgets.QWidget):
         proc.finished.connect(finished)
         proc.errorOccurred.connect(error)
         self.helper = proc
-        proc.start(str(cli.PY), ["-I", str(ROOT / "reletter.py"), *map(str, args)])
+        proc.start(str(cli.PY), [*runtime_os.PY_FLAGS, str(ROOT / "reletter.py"), *map(str, args)])
         if stdin is not None:
             proc.write(stdin)
         proc.closeWriteChannel()

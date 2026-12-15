@@ -74,7 +74,8 @@ def hard_fail(t, lang):
 def load_json(f, default=None):
     """A JSON file, or default ({}) when it is missing or unreadable (a cache cut short by a crash or a hang)."""
     try:
-        return json.loads(Path(f).read_text())
+        # Windows PowerShell may add a UTF-8 BOM to hand-edited skip.json.
+        return json.loads(Path(f).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {} if default is None else default
 
@@ -82,7 +83,7 @@ def load_json(f, default=None):
 def write_json(f, obj):
     """Replace a JSON file whole (a temporary file, then a rename): a crash leaves the old version or the new."""
     tmp = Path(f).with_name(Path(f).name + ".tmp")
-    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1))
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, f)
 
 
@@ -143,7 +144,7 @@ def route(stems):
 
 def route_page(stem, cached):
     """Route and read every crop of one page; writes out/crops/<stem>/ocr_routed.json."""
-    bl = json.loads((CROPS / stem / "boxes.json").read_text())
+    bl = json.loads((CROPS / stem / "boxes.json").read_text(encoding="utf-8"))
     files, boxes = [b["file"] for b in bl], {b["file"]: b["box"] for b in bl}
     hay = cached(stem, "hayai", files, boxes)
     langs = {x: script_lang(hay[x]) for x in files}
@@ -195,7 +196,7 @@ def route_page(stem, cached):
         # as drawn and out of the translation (not_text_crops, for group.py and erase.py)
         if not hay[x].strip() and sum(c.isalnum() for c in out[x]["text"]) <= 1:
             out[x]["not_text"] = True
-    (CROPS / stem / "ocr_routed.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
+    (CROPS / stem / "ocr_routed.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     n = {}
     for v in out.values():
         n[v["engine"]] = n.get(v["engine"], 0) + 1

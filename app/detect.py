@@ -9,12 +9,16 @@ import sys
 import time
 from pathlib import Path
 
+os.environ.setdefault("NO_ALBUMENTATIONS_UPDATE", "1")  # no version check on the network when importing RF-DETR
+
 import cv2
 import numpy as np
 import torch
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))  # standalone python -I detect.py on Windows
 OUT_ROOT = Path(os.environ.get("BENCH_OUT") or ROOT / "out")  # BENCH_OUT: a pipeline job's own folder
 MODELS = ROOT / "models"
 PAGES = Path(os.environ.get("PAGES_DIR") or ROOT.parent / "samples" / "demo" / "full")
@@ -85,7 +89,7 @@ def load_koharu():
     names = ["text", "onomatopoeia", "bubble", "panel"]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        m = RFDETRSeg2XLarge(pretrain_weights=None, resolution=1152, num_select=160, num_classes=4)
+        m = RFDETRSeg2XLarge(pretrain_weights=None, resolution=1152, num_select=160, num_classes=4, device=DEV)
     m.model.model.load_state_dict(load_file(str(MODELS / "mayocream__koharu-layout-rfdetr-seg-2xl-1152/model.safetensors"),
                                             device="cpu"), strict=True)
     m.model.class_names = names
@@ -108,8 +112,8 @@ def load_koharu():
 def load_ogkalu():
     from transformers import RTDetrImageProcessor, RTDetrV2ForObjectDetection
     d = MODELS / "ogkalu__comic-text-and-bubble-detector"
-    proc = RTDetrImageProcessor.from_pretrained(d)
-    model = RTDetrV2ForObjectDetection.from_pretrained(d).to(DEV).eval()
+    proc = RTDetrImageProcessor.from_pretrained(d, local_files_only=True)
+    model = RTDetrV2ForObjectDetection.from_pretrained(d, local_files_only=True).to(DEV).eval()
 
     def run(im):
         x = proc(images=im, return_tensors="pt").to(DEV)
@@ -121,7 +125,11 @@ def load_ogkalu():
     return run
 
 
-def load_glyphseg():
+GLYPH_WEIGHTS = MODELS / "a-b-c-x-y-z__Manga-Text-Segmentation-2025/model.pth"
+
+
+def glyph_net():
+    """The same CPU network is the source of the PyTorch reader and the local DirectML export."""
     import segmentation_models_pytorch as smp
     import torch.nn as nn
 
@@ -137,16 +145,45 @@ def load_glyphseg():
     net = smp.UnetPlusPlus(encoder_name="tu-efficientnetv2_rw_m", encoder_weights=None, in_channels=3, classes=1,
                            activation=None, decoder_attention_type="scse")
     bn_to_gn(net.decoder)
-    sd = torch.load(MODELS / "a-b-c-x-y-z__Manga-Text-Segmentation-2025/model.pth", map_location="cpu", weights_only=True)
+    sd = torch.load(GLYPH_WEIGHTS, map_location="cpu", weights_only=True)
     net.load_state_dict(sd)
-    net.to(DEV).eval()
+    return net.eval()
+
+
+def glyph_pytorch(device):
+    net = glyph_net().to(device)
+
+    def predict(tile):
+        with torch.no_grad():
+            return torch.sigmoid(net(torch.from_numpy(tile).to(device))).float().cpu().numpy()
+    return predict
+
+
+def glyph_pixels(im):
     mean = np.array([0.485, 0.456, 0.406], np.float32)
     std = np.array([0.229, 0.224, 0.225], np.float32)
+    return (np.asarray(im.convert("RGB"), np.float32) / 255.0 - mean) / std
 
+
+def load_glyphseg():
+    if os.name == "nt":
+        import dml_runtime
+        if dml_runtime.requested():
+            from export_glyph import ensure_model
+            try:
+                path = ensure_model(check=True)
+            except (OSError, RuntimeError, ValueError) as e:
+                raise dml_runtime.DirectMLError(f"Glyph model: {e}") from e
+            return glyph_reader(dml_runtime.open_model("glyph", path, required_ops={"Conv"}))
+    return glyph_reader(glyph_pytorch(DEV))
+
+
+def glyph_reader(predict):
+    """Both runtimes use the same reflection, overlap/averaging and final mask threshold. Never stretch a tile."""
     TILE, OV = 1024, 128
 
     def run(im):
-        a = (np.asarray(im.convert("RGB"), np.float32) / 255.0 - mean) / std
+        a = glyph_pixels(im)
         h, w = a.shape[:2]
         prob = np.zeros((h, w), np.float32)
         weight = np.zeros((h, w), np.float32)
@@ -159,9 +196,7 @@ def load_glyphseg():
                 th, tw = tile.shape[:2]
                 ph, pw = (32 - th % 32) % 32, (32 - tw % 32) % 32
                 tile = np.pad(tile, ((0, ph), (0, pw), (0, 0)), mode="reflect")
-                t = torch.from_numpy(np.ascontiguousarray(tile.transpose(2, 0, 1)))[None].to(DEV)
-                with torch.no_grad():
-                    p = torch.sigmoid(net(t))[0, 0, :th, :tw].float().cpu().numpy()
+                p = predict(np.ascontiguousarray(tile.transpose(2, 0, 1))[None])[0, 0, :th, :tw]
                 prob[y0_:y1, x0_:x1] += p
                 weight[y0_:y1, x0_:x1] += 1
         return ((prob / np.maximum(weight, 1)) > 0.5).astype(np.uint8) * 255
@@ -203,7 +238,8 @@ def detect_page(models, p, preview=True):
     overlay .jpg for looking at. Returns a one-line summary."""
     kor, ogk, seg = models
     OUT.mkdir(parents=True, exist_ok=True)
-    im = Image.open(p).convert("RGB")
+    with Image.open(p) as original:
+        im = original.convert("RGB")
     t = time.time(); kd = kor(im); tk = time.time() - t
     t = time.time(); od = ogk(im); to = time.time() - t
     t = time.time(); gl = seg(im); tg = time.time() - t
@@ -218,7 +254,7 @@ def detect_page(models, p, preview=True):
         x.pop("mask", None)
     np.savez_compressed(OUT / f"{p.stem}.masks.npz", **masks)
     (OUT / f"{p.stem}.json").write_text(json.dumps({"page": p.name, "size": [im.width, im.height],
-                                                    "koharu": kd, "ogkalu": od}, indent=1))
+                                                    "koharu": kd, "ogkalu": od}, indent=1), encoding="utf-8")
     cnt = lambda ds: {c: sum(x["cls"] == c for x in ds) for c in sorted({x["cls"] for x in ds})}
     return f"{p.name:<26} koharu {cnt(kd)} ({tk:.1f}s) | ogkalu {cnt(od)} ({to:.1f}s) | glyphseg {tg:.1f}s"
 

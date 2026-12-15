@@ -27,11 +27,16 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-import cv2
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+# Before Pillow's fonts: on Windows this loads our FriBiDi, so the overlays are laid out with raqm as on Linux.
+# Without it Pillow's basic layout draws the type a little differently, and a punctuation case flipped routes.
+import languages  # noqa: E402,F401
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image, ImageDraw, ImageFont  # noqa: E402
+
 OUT = ROOT / "out" / "fast_art"
 WEIGHTS = ROOT / "models/lama/anime-manga-big-lama.pt"
 

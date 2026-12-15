@@ -578,7 +578,7 @@ function buildSettings() {
     st.timer = setTimeout(() => st.flush().catch(tell), 350);
   };
   const tile = (mode, name, a, b) => h("button", {type: "button", class: "tile", onclick: () => send({mode})},
-    h("b", {text: name}), h("span", {text: a}), h("span", {text: b}));
+    h("b", {text: name}), h("span", {class: "platform-note", text: a}), h("span", {text: b}));
   const check = (key, text, hint, value) => {
     const box = h("input", {type: "checkbox", onchange: () => send({[key]: value ? value(box.checked) : box.checked})});
     return {box, el: h("label", {class: "check"}, box, h("span", null, text, hint && h("span", {class: "hint", text: hint})))};
@@ -586,7 +586,7 @@ function buildSettings() {
   const fast = tile("fast", "Fast", "~7 min / 50 pages", "Text on art: LaMa");
   const quality = tile("quality", "Quality", "15–25 min / 50 pages", "Text on art: FLUX.2");
   const flux3 = check("flux_steps", "Quicker: FLUX in 3 steps",
-    "About a sixth quicker · a small drawing beside the text can smear", on => on ? 3 : 4);
+    "One fewer step · a small drawing beside the text can smear", on => on ? 3 : 4);
   const online = button("", null, "DeepSeek · online", () => send({offline: false}));
   const offline_ = button("", null, "Hy-MT2 · offline", () => send({offline: true}));
   const keyok = h("div", {class: "box good", text: "✓ DeepSeek key found"});
@@ -619,6 +619,10 @@ function buildSettings() {
     })));
   st.update = s => {
     const o = {...s.options, ...st.pending};  // (what was just chosen shows at once, before the PC has answered)
+    if (s.mode_labels) {
+      set(fast.querySelector(".platform-note"), s.mode_labels[0]);
+      set(quality.querySelector(".platform-note"), s.mode_labels[1]);
+    }
     fast.setAttribute("aria-pressed", o.mode !== "quality");
     quality.setAttribute("aria-pressed", o.mode === "quality");
     flux3.box.checked = o.flux_steps === 3;

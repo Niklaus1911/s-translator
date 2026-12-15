@@ -10,8 +10,8 @@
 
 A job stopped by a crash, a kill, a reboot or a hang resumes where it stopped the next time the runner starts
 (pipeline.py --resume; a page that stopped the job twice in the same step is left out by the pipeline). The
-runner waits while another program holds the GPU's memory, and writes the system log (sys_log.sh) beside every
-job so a hang leaves evidence.
+runner and CLI share a lock. On Linux the runner also waits while another program holds the GPU's memory
+and writes a system log (sys_log.sh) beside every job so a hang leaves evidence.
 
 Settings (runner.json, then <name>.json; every key optional):
   {"mode": "fast" | "quality", "flux_steps": 4 | 3, "translator": "deepseek" | "hymt",
@@ -26,8 +26,8 @@ private (default true): page names and text stay out of the console and the repo
 Usage: .venv/bin/python -I runner.py [--root DIR] [--once]     (--once: stop when the inbox is empty)
 """
 import argparse
+import contextlib
 import errno
-import fcntl
 import json
 import os
 import shutil
@@ -42,8 +42,9 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from pipeline import InputRefused, check_inputs  # noqa: E402  (stdlib-only at import time)
 import languages  # noqa: E402
+import runtime_os  # noqa: E402
 
-PY = ROOT / ".venv" / "bin" / "python"
+PY = runtime_os.PYTHON
 MAX_ATTEMPTS = 5            # starts per job before it is given up (resumes after crashes or reboots count)
 GPU_BUSY_MB = 3000          # VRAM held by other programs above which a job waits (the desktop needs ~1 GB)
 DEFAULTS = {"mode": "fast", "flux_steps": 4, "translator": "deepseek", "about": "", "names": None, "private": True,
@@ -61,13 +62,35 @@ def log(root, msg):
     msg = msg.encode("utf-8", "backslashreplace").decode("utf-8")
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
     print(line, flush=True)
-    with open(root / "runner.log", "a") as f:
+    with open(root / "runner.log", "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
 def die_with_parent():
+    if runtime_os.WINDOWS:  # no preexec_fn: runtime_os.popen uses a kernel job instead
+        return
     import ctypes
     ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+
+
+@contextlib.contextmanager
+def system_log(folder):
+    """Linux-only sensors. Native Windows runs do not depend on bash or a /proc mount."""
+    if runtime_os.WINDOWS:
+        yield
+        return
+    logger = subprocess.Popen(["bash", str(ROOT / "sys_log.sh"), str(folder)],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=die_with_parent)
+    try:
+        yield
+    finally:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "stop").touch()
+        try:
+            logger.wait(10)
+        except subprocess.TimeoutExpired:
+            logger.kill()
+            logger.wait()
 
 
 def write_whole(path, text):
@@ -76,7 +99,7 @@ def write_whole(path, text):
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    runtime_os.replace(tmp, path)
 
 
 def ready_inputs(inbox, seen):
@@ -92,15 +115,18 @@ def ready_inputs(inbox, seen):
             continue
         sig = (st.st_size, st.st_mtime)
         if seen.get(f) == sig and time.time() - st.st_mtime > 5:
-            out.append((st.st_mtime, f))
+            if not (runtime_os.WINDOWS and runtime_os.win_native.inbox_busy(f)):
+                out.append((st.st_mtime, f))
         seen[f] = sig
     return [f for _, f in sorted(out, key=lambda item: item[0])]
 
 
 def gpu_used_mb():
+    if runtime_os.WINDOWS:
+        return 0  # no Linux DRM telemetry; still serialize the CLI and runner through GpuLock
     for f in sorted(Path("/sys/class/drm").glob("card*/device/mem_info_vram_used")):
         try:
-            return int(f.read_text()) // 2**20
+            return int(f.read_text(encoding="utf-8-sig")) // 2**20
         except (OSError, ValueError):
             pass
     return 0
@@ -119,13 +145,20 @@ class GpuLock:
     def __enter__(self):
         d = Path.home() / "s-translator-jobs"
         d.mkdir(parents=True, exist_ok=True)
-        self.f = open(d / "gpu.lock", "w")
+        self.f = open(d / "gpu.lock", "a+b")
+        try:
+            return self.acquire()
+        except BaseException:
+            self.f.close()
+            raise
+
+    def acquire(self):
         told = False
         while True:
             try:
-                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                runtime_os.lock(self.f, blocking=False)
                 break
-            except OSError:
+            except BlockingIOError:
                 if not told:
                     self.say("waiting: another translation (the runner or s-translator) is using the GPU")
                     told = True
@@ -140,13 +173,11 @@ class GpuLock:
 
     def wait(self):
         if self.stopped():
-            self.f.close()
             raise Stopped()
         time.sleep(2)
 
     def __exit__(self, *e):
-        fcntl.flock(self.f, fcntl.LOCK_UN)
-        self.f.close()
+        self.f.close()  # releases the lock on both platforms
 
 
 def settings(root, cbz=None):
@@ -157,8 +188,10 @@ def settings(root, cbz=None):
     sidecar = cbz.with_suffix(".json") if cbz is not None else None
     for f in (defaults, sidecar):
         if f is not None:
+            if f == sidecar and runtime_os.name_length(f.name) > 255:
+                continue
             try:
-                got = json.loads(f.read_text())
+                got = json.loads(f.read_text(encoding="utf-8-sig"))
             except FileNotFoundError:
                 continue
             except OSError as e:
@@ -184,7 +217,7 @@ def last_refusal(path):
     """The reason in the pipeline's "REFUSED: " line in a console log's last run (after its last "--- " line),
     or None."""
     try:
-        lines = Path(path).read_text(errors="replace").splitlines()
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return None
     for ln in reversed(lines):
@@ -224,17 +257,23 @@ def move_aside(src, folder):
     side = src.with_suffix(".json") if src.suffix.lower() in (".cbz", ".zip") else None
     paired = side is not None and there(side, Path.is_file)
 
+    def fits(d):
+        return all(runtime_os.name_length(f.name) <= 255 and not runtime_os.path_too_long(f)
+                   for f in (d, d.with_suffix(".json")))
+
     def taken(d):
-        return len(os.fsencode(d.with_suffix(".json").name)) > 255 or there(d) or any(
-            there(d.with_suffix(x)) for x in (".cbz", ".zip", ".CBZ", ".ZIP", ".json"))
+        return there(d) or any(there(d.with_suffix(x)) for x in (".cbz", ".zip", ".CBZ", ".ZIP", ".json"))
 
     dst, k = folder / src.name, 2
-    while taken(dst):  # (numbered; a name too long for that, or for its settings beside it, gets a short one)
-        dst = folder / (f"{src.stem} ({k}){src.suffix}" if len(os.fsencode(f"{src.stem} ({k}).json")) <= 255 else
-                        f"inbox file ({k}){src.suffix}")
+    while not fits(dst) or taken(dst):
+        dst = folder / f"{src.stem} ({k}){src.suffix}"
+        if not fits(dst):
+            dst = folder / f"inbox file ({k}){src.suffix}"
+            if not fits(dst):
+                raise OSError(errno.ENAMETOOLONG, "destination path too long for the archive and its settings")
         k += 1
-    shared = paired and any(f.name != src.name and f.stem == src.stem and f.suffix.lower() in (".cbz", ".zip")
-                            and f.is_file() for f in src.parent.iterdir())
+    shared = paired and any(f != src and os.path.normcase(f.stem) == os.path.normcase(src.stem)
+                            and f.suffix.lower() in (".cbz", ".zip") and f.is_file() for f in src.parent.iterdir())
     shutil.move(str(src), str(dst))
     if paired:
         try:
@@ -251,8 +290,8 @@ def report(root, cbz, work, out, code, s, attempts):
                             + (f", into {languages.lang(s['to']).name}" if s["to"] != "en" else "")]
     t = work / "timing.json"
     if t.exists() and isinstance(code, int):
-        sm = json.loads(t.read_text())["summary"]
-        pages = json.loads((work / "job.json").read_text())["pages"]
+        sm = json.loads(t.read_text(encoding="utf-8-sig"))["summary"]
+        pages = json.loads((work / "job.json").read_text(encoding="utf-8-sig"))["pages"]
         num = {p["stem"]: i for i, p in enumerate(pages, 1)}
         lines += [f"pages: {sm['pages']}, translated: {sm['pages'] - sm['kept_untranslated']}, "
                   f"kept untranslated: {sm['kept_untranslated']}",
@@ -294,7 +333,7 @@ def run_job(root, cbz):
     work = root / "work" / jid
     work.mkdir(parents=True, exist_ok=True)
     att_f = work / "runner_attempts"
-    attempts = (int(att_f.read_text() or 0) if att_f.exists() else 0) + 1
+    attempts = (int(att_f.read_text(encoding="utf-8-sig") or 0) if att_f.exists() else 0) + 1
     write_whole(att_f, str(attempts))
     out_f = work / "output_name"  # chosen once, so a resumed job writes the same file
     end = languages.suffix(s["to"]) + ".cbz"
@@ -312,9 +351,10 @@ def run_job(root, cbz):
         elif not mine:  # (a job from before reservations, nothing in the way: its names taken now)
             write_whole(rep, f"{cbz.name}\nnot finished yet\njob: {jid}\n")
     if out is None:
-        def fits(name):  # (its .part file and its report's temp file within the file system's 255 bytes)
-            return max(len(os.fsencode(name + ".part")),
-                       len(os.fsencode(report_of(Path(name), s["to"]).name + ".tmp"))) <= 255
+        def fits(name):  # (its .part file and its report's temp file within the file system's limits)
+            part, tmp = name + ".part", report_of(Path(name), s["to"]).name + ".tmp"
+            return (max(runtime_os.name_length(part), runtime_os.name_length(tmp)) <= 255
+                    and not any(runtime_os.path_too_long(root / "outbox" / f) for f in (part, tmp)))
 
         def name_for(k):  # (numbered from 2; a name too long for that gets a short one)
             name = f"{cbz.stem}{end}" if k == 1 else f"{cbz.stem} ({k}){end}"
@@ -333,7 +373,7 @@ def run_job(root, cbz):
         report(root, cbz, work / "job", out, "gave up", s, attempts - 1)
         move_aside(cbz, root / "failed")
         return
-    cmd = [str(PY), "-I", str(ROOT / "pipeline.py"), str(cbz), "--job", str(work / "job"), "--resume",
+    cmd = [str(PY), *runtime_os.PY_FLAGS, str(ROOT / "pipeline.py"), str(cbz), "--job", str(work / "job"), "--resume",
            "-o", str(out), "--mode", s["mode"], "--translator", s["translator"], "--vram", str(s["vram"])]
     if s["mode"] == "quality" and s["flux_steps"] != 4:  # (ignored in fast mode: LaMa has no steps)
         cmd += ["--flux-steps", str(s["flux_steps"])]
@@ -349,33 +389,38 @@ def run_job(root, cbz):
         cmd += ["--workers", str(s["workers"])]
     before = output_stamp(out)
     log(root, f"{jid}: start {attempts} ({s['mode']}, {s['translator']})")
-    sysl = subprocess.Popen(["bash", str(ROOT / "sys_log.sh"), str(work / f"sys{attempts}")],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=die_with_parent)
-    try:
-        with open(work / "console.log", "a") as con:
+
+    def run(args):
+        p = runtime_os.popen(args, cwd=ROOT, stdout=con, stderr=subprocess.STDOUT, preexec_fn=die_with_parent)
+        STOP["child"] = p
+        try:
+            if STOP["now"]:
+                p.terminate()
+            # An indefinite WaitForSingleObject doesn't dispatch Python signal handlers on Windows.
+            while True:
+                try:
+                    return p.wait(0.25) if runtime_os.WINDOWS else p.wait()
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            STOP["child"] = None
+
+    with system_log(work / f"sys{attempts}"):
+        with open(work / "console.log", "a", encoding="utf-8") as con:
             con.write(f"--- start {attempts} {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
             con.flush()
-            p = subprocess.Popen(cmd, cwd=ROOT, stdout=con, stderr=subprocess.STDOUT, preexec_fn=die_with_parent)
-            STOP["child"] = p
-            code = p.wait()
-            STOP["child"] = None
-            if code == 3:  # the job folder holds other settings (the .json changed): start this job over
+            code = run(cmd)
+            if code == 3 and not STOP["now"]:  # the job folder holds other settings (the .json changed)
                 log(root, f"{jid}: settings changed since the job started; starting over")
-                p = subprocess.Popen([c for c in cmd if c != "--resume"], cwd=ROOT, stdout=con,
-                                     stderr=subprocess.STDOUT, preexec_fn=die_with_parent)
-                STOP["child"] = p
-                code = p.wait()
-                STOP["child"] = None
-    finally:
-        (work / f"sys{attempts}").mkdir(parents=True, exist_ok=True)
-        (work / f"sys{attempts}" / "stop").touch()
-        try:
-            sysl.wait(10)
-        except subprocess.TimeoutExpired:
-            sysl.kill()
+                code = run([c for c in cmd if c != "--resume"])
     if STOP["now"]:
         log(root, f"{jid}: stopped (exit {code}); it resumes on the next start")
         return
+    if code == 6:  # adapter failure is global, not an issue with this input or a retryable crash
+        from dml_runtime import RECOVERY
+        write_whole(att_f, str(attempts - 1))
+        log(root, f"{jid}: {RECOVERY}")
+        raise Stopped()
     published = output_stamp(out) if code in (0, 1) else None
     if published is not None and published != before:
         rep = report(root, cbz, work / "job", out, code, s, attempts)
@@ -397,13 +442,14 @@ def main(argv):
     ap.add_argument("--root", default=str(Path.home() / "s-translator-jobs"))
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args(argv)
-    root = Path(a.root).expanduser()
+    root = Path(a.root).expanduser().resolve()
     for d in ("inbox", "outbox", "done", "failed", "work"):
         (root / d).mkdir(parents=True, exist_ok=True)
-    lock = open(root / "runner.lock", "w")
+    lock = open(root / "runner.lock", "a+b")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        runtime_os.lock(lock, blocking=False)
+    except BlockingIOError:
+        lock.close()
         sys.exit(f"another runner is already using {root}")
 
     def stop(signum, frame):  # Ctrl-C or SIGTERM: end the current job cleanly; it resumes next time
@@ -411,6 +457,8 @@ def main(argv):
         if STOP["child"] is not None:
             STOP["child"].terminate()
     signal.signal(signal.SIGTERM, stop)
+    if runtime_os.WINDOWS:
+        signal.signal(signal.SIGBREAK, stop)
     signal.signal(signal.SIGINT, stop)
     log(root, f"runner started on {root}")
     seen, waiting, skipped = {}, False, set()
@@ -441,7 +489,10 @@ def main(argv):
         cbz = todo[0]
         try:
             # the sizes first: testzip() would unpack a ZIP bomb in full (slowly, in small pieces)
-            ok = zipfile.is_zipfile(cbz) and check_inputs([cbz]) is None and zipfile.ZipFile(cbz).testzip() is None
+            ok = zipfile.is_zipfile(cbz) and check_inputs([cbz]) is None
+            if ok:
+                with zipfile.ZipFile(cbz) as archive:
+                    ok = archive.testzip() is None
         except InputRefused as e:
             log(root, f"an inbox file was refused ({e}); moved to failed/")
             aside(cbz, "failed")
@@ -485,4 +536,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    runtime_os.configure_utf8()
+    runtime_os.protect_children()
     main(sys.argv[1:])

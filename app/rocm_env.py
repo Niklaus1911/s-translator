@@ -92,6 +92,8 @@ def server_env(binary):
     """The environment to start a HIP server binary with: PyTorch's ROCm and the binary's own folder first. Without
     a ROCm PyTorch in this Python, the environment as it is (the distro's ROCm, as before)."""
     env = dict(os.environ)
+    if os.name == "nt":  # Native Windows servers load DLLs alongside their .exe, not Linux ROCm .so links.
+        return env
     lib = torch_lib()
     if lib is None:
         return env

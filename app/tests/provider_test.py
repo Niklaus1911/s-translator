@@ -4,11 +4,13 @@ ds_endpoint); the desktop app's Provider window (offscreen); the web app showing
 temporary folder, never the repo's own. No GPU, no network, a few seconds. Run from app/:
   .venv/bin/python -I tests/provider_test.py
 """
+import contextlib
 import json
 import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 APP = Path(__file__).resolve().parents[1]
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -16,7 +18,9 @@ os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"  # (no taskbar
 NAMES = ("DEEPSEEK_URL", "DEEPSEEK_API_KEY", "MODEL")
 for k in NAMES:  # (the environment's own would win over the test's file)
     os.environ.pop(k, None)
+sys.path.insert(0, str(APP / "tests"))
 sys.path.insert(0, str(APP))
+from private_file_check import private_to_owner  # noqa: E402
 import chapters  # noqa: E402
 import translate  # noqa: E402
 
@@ -56,7 +60,7 @@ def main():
         p = chapters.provider()
         expect("saved: the address, the key and the model; the file readable only by its owner, no temporary file",
                (p["host"], p["model"], p["key"]) == ("host.example", "deepseek-v4-flash", True)
-               and env.stat().st_mode & 0o777 == 0o600 and sorted(f.name for f in tmp.iterdir()) == [".env", "app"])
+               and private_to_owner(env) and sorted(f.name for f in tmp.iterdir()) == [".env", "app"])
         expect("the key is never in what provider() gives", KEY not in json.dumps(p))
         expect("translate.py sends with the same: the endpoint, the key and the model",
                used() == ("https://host.example/v1/chat/completions", KEY, "deepseek-v4-flash"))
@@ -99,13 +103,13 @@ def main():
         env.write_text(f"# my notes\nOTHER=1\nexport DEEPSEEK_API_KEY='{KEY}'\nDEEPSEEK_URL=https://a.example\n"
                        "DEEPSEEK_URL=https://b.example\n# OLD_DEEPSEEK_API_KEY=old")
         chapters.set_provider("https://c.example/v1", None, "")
-        lines = env.read_text().splitlines()
+        lines = env.read_text(encoding="utf-8").splitlines()
         expect("another address, the key kept: the other lines and comments stay, the address once",
                lines == ["# my notes", "OTHER=1", f"export DEEPSEEK_API_KEY='{KEY}'", "DEEPSEEK_URL=https://c.example/v1",
                          "# OLD_DEEPSEEK_API_KEY=old"] and chapters.provider()["model"] == "deepseek-flash")
         chapters.set_provider("", None, "")
         expect("an empty address: DeepSeek's own again (the line goes)",
-               "DEEPSEEK_URL" not in env.read_text() and chapters.provider()["host"] == "api.deepseek.com")
+               "DEEPSEEK_URL" not in env.read_text(encoding="utf-8") and chapters.provider()["host"] == "api.deepseek.com")
         before = env.read_bytes()
         for args, why in ((("http://c.example/v1", None, ""), "an address that isn't https"),
                           (("https://", None, ""), "an address without a host"),
@@ -123,13 +127,19 @@ def main():
             except ValueError:
                 raised = True
             expect(f"refused: {why}, the file as it was", raised and env.read_bytes() == before)
-        os.chmod(env, 0)
+        # chmod(0) does not deny reads on Windows or for a POSIX superuser.
+        chmod = os.name != "nt" and os.geteuid() != 0
+        if chmod:
+            os.chmod(env, 0)
         try:
-            chapters.set_provider("https://d.example/v1", None, "")
+            with contextlib.nullcontext() if chmod else patch.object(Path, "read_text", side_effect=PermissionError):
+                chapters.set_provider("https://d.example/v1", None, "")
             err = None
         except OSError as e:
             err = e
-        os.chmod(env, 0o600)
+        finally:
+            if chmod:
+                os.chmod(env, 0o600)
         expect("a .env that can't be read is never written over (its key and lines would be lost)",
                isinstance(err, PermissionError) and env.read_bytes() == before)
         env.write_bytes(before + b"NOTE=\xff\xfe\n")
@@ -161,13 +171,14 @@ def main():
         w.url.setText("http://host.example/v1")
         w.save()
         expect("desktop: a plain-http address is not saved, and says why",
-               "Not saved" in w.status.text() and "host.example/v1" in env.read_text()
-               and "http://host" not in env.read_text())
+               "Not saved" in w.status.text() and "host.example/v1" in env.read_text(encoding="utf-8")
+               and "http://host" not in env.read_text(encoding="utf-8"))
         w.url.setText("https://other.example/v1")
         w.save()
         app.processEvents()
         expect("desktop: saved with the key kept (its field left empty); the settings follow",
-               chapters.provider()["host"] == "other.example" and f"DEEPSEEK_API_KEY={KEY}" in env.read_text()
+               chapters.provider()["host"] == "other.example" and f"DEEPSEEK_API_KEY={KEY}" in env.read_text(encoding="utf-8")
+               and private_to_owner(env)
                and opts.provider_b.text() == "Provider: other.example · change" and not w.isVisible())
 
         # the web app: the host, never the key

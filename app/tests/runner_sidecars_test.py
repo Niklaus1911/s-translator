@@ -1,4 +1,5 @@
 """Runner archives and their settings move together, including collisions and failures. No GPU."""
+import errno
 import json
 import sys
 import tempfile
@@ -76,6 +77,34 @@ with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
         assert target.with_suffix(".json").read_bytes() == b"new settings"
         assert (done / "book.json").read_bytes() == b"old settings"
     check("a settings-only collision reserves a new basename for both files", metadata_collision)
+
+    def windows_collision():
+        inbox, done = tmp / "inbox", tmp / "done"
+        inbox.mkdir()
+        done.mkdir()
+        rt = runner.runtime_os
+        with patch.object(rt, "WINDOWS", True), patch.object(rt, "long_paths", return_value=False):
+            # Numbering adds four units, moving to done saves one. At 256 only the settings overflow.
+            for length, ext in ((256, ".zip"), (257, ".cbz")):
+                src = inbox / ("a" * (length - rt.name_length(str(inbox)) - 5) + ext)
+                src.write_bytes(b"archive")
+                src.with_suffix(".json").write_bytes(b"settings")
+                original = done / src.name
+                original.write_bytes(b"previous")
+                dst = runner.move_aside(src, done)
+                assert not rt.path_too_long(dst) and not rt.path_too_long(dst.with_suffix(".json"))
+                assert dst.read_bytes() == b"archive" and dst.with_suffix(".json").read_bytes() == b"settings"
+                assert original.read_bytes() == b"previous" and not src.with_suffix(".json").exists()
+            src = inbox / "short.cbz"
+            src.touch()
+            with patch.object(rt, "path_too_long", return_value=True):
+                try:
+                    runner.move_aside(src, done)
+                except OSError as e:
+                    assert e.errno == errno.ENAMETOOLONG and src.exists()
+                else:
+                    raise AssertionError("even the fallback name was too long")
+    check("Windows collisions keep both paths below MAX_PATH or leave the input in place", windows_collision)
 
     def no_sidecar():
         cbz = tmp / "plain.CBZ"

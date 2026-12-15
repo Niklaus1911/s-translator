@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parent
 BASE = ROOT / "models/sdxl-inpaint"
 WEIGHTS = ROOT / "models/osor/osor-sdxlinpainting/weights/sdxlinpainting_phase2.pth"
 PROMPT = ROOT / "models/osor/fixed_prompt_embeds.safetensors"
-DEV = "cuda"
-DT = torch.bfloat16
+DEV = "cuda" if torch.cuda.is_available() else "cpu"
+DT = torch.bfloat16 if DEV == "cuda" else torch.float32
 LORA_MODULES = ["to_k", "to_q", "to_v", "to_out.0", "conv", "conv1", "conv2", "conv_shortcut", "proj_in",
                 "proj_out", "ff.net.2", "ff.net.0.proj"]
 
@@ -31,10 +31,11 @@ def cache_prompt():
     from transformers import CLIPTextModel, CLIPTextModelWithProjection, CLIPTokenizer
     text = "Remove the instance of object"
     t1 = CLIPTokenizer.from_pretrained(BASE, subfolder="tokenizer")
-    e1 = CLIPTextModel.from_pretrained(BASE, subfolder="text_encoder", variant="fp16", torch_dtype=torch.float16).to(DEV)
+    dtype = torch.float16 if DEV == "cuda" else torch.float32
+    e1 = CLIPTextModel.from_pretrained(BASE, subfolder="text_encoder", variant="fp16", torch_dtype=dtype).to(DEV)
     t2 = CLIPTokenizer.from_pretrained(BASE, subfolder="tokenizer_2")
     e2 = CLIPTextModelWithProjection.from_pretrained(BASE, subfolder="text_encoder_2", variant="fp16",
-                                                     torch_dtype=torch.float16).to(DEV)
+                                                     torch_dtype=dtype).to(DEV)
     with torch.no_grad():
         i1 = t1(text, padding="max_length", max_length=t1.model_max_length, truncation=True, return_tensors="pt").input_ids.to(DEV)
         h1 = e1(i1, output_hidden_states=True).hidden_states[-2]
@@ -43,7 +44,8 @@ def cache_prompt():
         emb = torch.cat([h1, o2.hidden_states[-2]], -1)
     save_file({"prompt_embeds": emb.cpu().contiguous(), "pooled_prompt_embeds": o2.text_embeds.cpu().contiguous()}, str(PROMPT))
     del e1, e2
-    torch.cuda.empty_cache()
+    if DEV == "cuda":
+        torch.cuda.empty_cache()
 
 
 class Osor:

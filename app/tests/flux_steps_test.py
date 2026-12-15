@@ -89,6 +89,14 @@ def main():
         expect("a fast job from before the option resumes", run(*old_f) == "reached")
         new_f = job("fast", {"art": "lama", "flux_steps": None})
         expect("a fast job resumes", run(*new_f) == "reached")
+        # A change of glyph backend invalidates the read step in place (see dml_runtime_test).
+        from unittest.mock import patch
+        with patch.object(pipeline.dml_runtime, "requested", return_value=True):
+            expect("a CPU job can switch to DirectML without starting over", run(*new_f) == "reached")
+            dml = job("fast_dml", {"art": "lama", "flux_steps": None, "glyph": "directml"})
+            expect("a DirectML job resumes with DirectML", run(*dml) == "reached")
+        with patch.object(pipeline.dml_runtime, "requested", return_value=False):
+            expect("a DirectML job can switch back to CPU without starting over", run(*dml) == "reached")
     print("all passed" if not fails else f"{len(fails)} FAILED: {fails}")
     return 1 if fails else 0
 

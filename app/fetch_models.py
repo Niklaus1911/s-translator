@@ -50,7 +50,7 @@ def gb(n):
 
 
 def load(groups):
-    items = json.loads(MANIFEST.read_text())
+    items = json.loads(MANIFEST.read_text(encoding="utf-8"))
     return [i for i in items if i["group"] in groups]
 
 
@@ -70,7 +70,8 @@ def sha256(path):
 
 
 def git(*args, cwd=None):
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                          encoding="utf-8", errors="replace").stdout.strip()
 
 
 def git_head(dest):
@@ -245,7 +246,8 @@ def check(root, groups, required, verify):
         if not bad:
             print(f"  ok       models: {g} ({gb(total)}; {GROUPS[g]})")
         elif g not in required and all(r[2] == "missing" for r in bad) and len(bad) == len(rows):
-            print(f"  note     models: {g} not downloaded ({gb(total)}; {GROUPS[g]}): ./setup.sh --models={g}")
+            setup = "setup.cmd" if os.name == "nt" else "./setup.sh"
+            print(f"  note     models: {g} not downloaded ({gb(total)}; {GROUPS[g]}): {setup} --models={g}")
         else:
             problems += 1
             shown = ", ".join(f"{r[0]} ({r[2]})" for r in bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
@@ -254,7 +256,7 @@ def check(root, groups, required, verify):
 
 
 def listing():
-    items = json.loads(MANIFEST.read_text())
+    items = json.loads(MANIFEST.read_text(encoding="utf-8"))
     for g in GROUPS:
         rows = [i for i in items if i["group"] == g]
         total = sum(f["size"] for i in rows for f in i.get("files", {}).values())

@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as d:
     expect(f"a folder over the total limit is refused ({r})", r is not None and "MB" in r)
     pipeline.LIMITS.update(saved)
 
-    p = subprocess.run([str(ROOT / ".venv/bin/python"), "-I", str(ROOT / "pipeline.py"), str(bomb),
+    p = subprocess.run([sys.executable, "-I", str(ROOT / "pipeline.py"), str(bomb),
                         "--job", str(d / "bombjob"), "-o", str(d / "out.cbz")], capture_output=True, text=True)
     expect(f"pipeline.py exits 5 on a ZIP bomb (exit {p.returncode})",
            p.returncode == 5 and "INPUT REFUSED" in p.stdout and not (d / "out.cbz").exists())

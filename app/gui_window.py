@@ -3,11 +3,13 @@ settings beside it, the Pages and Messages panel under it, and the list kept bet
 import concurrent.futures
 import json
 import os
+import secrets
 import shutil
 import time
 from pathlib import Path
 
 import cli
+import runtime_os
 import edits  # (the owner's fixes to a translation; standard library only)
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STAGES, STATE_TEXT, STOPPED,
                       STOPPING, Chapter, carry, deepseek_key, first_page, input_pages, job_pages, one_pass,
@@ -29,6 +31,7 @@ class Main(QtWidgets.QMainWindow):
         self.chapters, self.items = [], {}
         self.active = False      # the list is being worked through (Translate pressed, not stopped)
         self.current = self.proc = None
+        self.stop_id = self.tray = None
         self.buf, self.quitting, self.loading, self.log_of, self.last_run = b"", False, False, None, None
         self.shown_progress = None  # (title, taskbar fraction) last set
         self.panel_which, self.panel_h, self.pages_of, self.viewer = None, 280, None, None
@@ -461,7 +464,7 @@ class Main(QtWidgets.QMainWindow):
             return
         self.shown_progress = (title, frac)
         self.setWindowTitle(title)
-        if QtDBus is not None:
+        if not runtime_os.WINDOWS and QtDBus is not None:
             msg = QtDBus.QDBusMessage.createSignal("/s_translator", "com.canonical.Unity.LauncherEntry", "Update")
             msg.setArguments([f"application://{DESKTOP_ID}",
                               {"progress": float(frac or 0.0), "progress-visible": frac is not None}])
@@ -702,13 +705,22 @@ class Main(QtWidgets.QMainWindow):
         proc = QtCore.QProcess(self)
         proc.setProcessChannelMode(QtCore.QProcess.ProcessChannelMode.MergedChannels)
         proc.setWorkingDirectory(str(ROOT))
+        if runtime_os.WINDOWS:
+            from gui_windows import guard_child
+            guard_child(proc)
+            # A venv's python.exe can be a redirector: the PID Qt sees need not be the CLI's.
+            self.stop_id = secrets.token_hex(16)
+            env = QtCore.QProcessEnvironment.systemEnvironment()
+            env.insert("S_TRANSLATOR_STOP_ID", self.stop_id)
+            env.insert("S_TRANSLATOR_PARENT_PID", str(os.getpid()))
+            proc.setProcessEnvironment(env)
         proc.readyReadStandardOutput.connect(self.read_output)
         proc.finished.connect(self.finished)
         proc.errorOccurred.connect(self.proc_error)
         self.current, self.proc, self.buf, self.last_run = ch, proc, b"", ch
         self.selection_changed()
         self.on_line(ch, f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} " + ("translating again" if ch.force else "started"))
-        setpriv = shutil.which("setpriv")
+        setpriv = None if runtime_os.WINDOWS else shutil.which("setpriv")
         if setpriv:  # the command gets SIGTERM (its clean stop) if this app dies
             proc.start(setpriv, ["--pdeathsig", "TERM", "--", *cmd])
         else:
@@ -746,7 +758,7 @@ class Main(QtWidgets.QMainWindow):
         stopped = ch.state == STOPPING
         ch.ended(code, crashed=status == QtCore.QProcess.ExitStatus.CrashExit, stopped=stopped)
         self.on_line(ch, f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {STATE_TEXT[ch.state].lower()}")
-        self.current = self.proc = None
+        self.current = self.proc = self.stop_id = None
         proc.deleteLater()
         if ch.state in (DONE, FAILED, REFUSED):
             self.notify(ch)
@@ -764,6 +776,9 @@ class Main(QtWidgets.QMainWindow):
         ch = self.current
         if ch is None:
             return
+        # Stop may have been pressed before the CLI created its event. Retry only until signalled.
+        if ch.state == STOPPING and self.stop_id and runtime_os.request_stop(self.stop_id):
+            self.stop_id = None
         if self.job_of(ch, self.run_pool) is not None:
             st = cli.read_status(ch.job, ch.started - 1)  # this run's status.json, not one an earlier run left
             if st is not None:
@@ -778,8 +793,23 @@ class Main(QtWidgets.QMainWindow):
         ch, proc = self.current, self.proc
         if proc is not None and ch.state == RUNNING:
             ch.state = STOPPING
-            proc.terminate()  # SIGTERM: the command stops the pipeline (its servers and workers go with it)
-            QtCore.QTimer.singleShot(STOP_KILL_S * 1000, lambda: self.proc is proc and proc.kill())
+            stop_id = self.stop_id
+            if runtime_os.WINDOWS:  # QProcess.terminate() sends WM_CLOSE, which a console process ignores
+                if runtime_os.request_stop(stop_id):
+                    self.stop_id = None
+            else:
+                proc.terminate()  # SIGTERM: the command stops the pipeline (its servers and workers go with it)
+
+            def force_stop():
+                if self.proc is proc:
+                    try:
+                        if stop_id:  # kill the CLI tree too, not just the venv redirector
+                            runtime_os.terminate_job(stop_id)
+                    finally:
+                        if self.proc is proc:
+                            proc.kill()
+
+            QtCore.QTimer.singleShot(STOP_KILL_S * 1000, force_stop)
         self.refresh()
 
     # --- a chapter's actions
@@ -853,7 +883,12 @@ class Main(QtWidgets.QMainWindow):
         return menu
 
     def show_in_folder(self, path):
-        """The file selected in the file manager (Dolphin), or else its folder opened."""
+        """Select the file in Explorer or the desktop file manager; fall back to opening its folder."""
+        if runtime_os.WINDOWS:
+            from gui_windows import reveal
+            if not (path.is_file() and reveal(path)):
+                QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(path.parent if path.is_file() else path)))
+            return
         url = QtCore.QUrl.fromLocalFile(str(path)).toString()
         ok = shutil.which("dbus-send") and QtCore.QProcess.startDetached("dbus-send", [
             "--session", "--type=method_call", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
@@ -1041,18 +1076,36 @@ class Main(QtWidgets.QMainWindow):
 
     def notify(self, ch):
         """A desktop notification when a chapter ends, unless this window is the one being looked at."""
-        if QtWidgets.QApplication.activeWindow() is not None or not shutil.which("notify-send"):
+        if QtWidgets.QApplication.activeWindow() is not None:
             return
         title = {DONE: "Chapter translated", FAILED: "Translation failed", REFUSED: "Chapter refused"}[ch.state]
         body = ("A chapter" if ch.opts["private"] else ch.label) + (f": {ch.note}" if ch.state == DONE else "")
-        QtCore.QProcess.startDetached("notify-send", ["-a", "s-translator", "-i", str(ICON), title, body])
+        if runtime_os.WINDOWS:
+            tray = QtWidgets.QSystemTrayIcon
+            if not tray.isSystemTrayAvailable() or not tray.supportsMessages():
+                QtWidgets.QApplication.alert(self)
+                return
+            if self.tray is None:
+                self.tray = tray(self.windowIcon(), self)
+                self.tray.setToolTip("s-translator")
+                self.tray.messageClicked.connect(self.bring_forward)
+                self.tray.activated.connect(lambda _: self.bring_forward())
+                self.tray.show()
+            self.tray.showMessage(title, body)
+        elif shutil.which("notify-send"):
+            QtCore.QProcess.startDetached("notify-send", ["-a", "s-translator", "-i", str(ICON), title, body])
 
     # --- one window per list: a second launch hands its chapters over
     def serve(self, name):
-        QtNetwork.QLocalServer.removeServer(name)  # a socket left by a crash
         self.server = QtNetwork.QLocalServer(self)
+        if runtime_os.WINDOWS:
+            self.server.setSocketOptions(QtNetwork.QLocalServer.SocketOption.UserAccessOption)
+        else:
+            QtNetwork.QLocalServer.removeServer(name)  # a socket left by a crash
         self.server.newConnection.connect(self.handed_over)
-        self.server.listen(name)
+        if not self.server.listen(name):
+            self.statusBar().showMessage(f"Other launches cannot hand over chapters: {self.server.errorString()}",
+                                         15000)
 
     def handed_over(self):
         """A second launch's chapters: it writes a JSON list of paths and disconnects at once, so each connection is
@@ -1075,16 +1128,19 @@ class Main(QtWidgets.QMainWindow):
                 got = []
             if isinstance(got, list) and all(isinstance(x, str) for x in got):
                 inputs += got
+        self.bring_forward()
+        if inputs:
+            self.add_inputs(inputs)
+
+    def bring_forward(self):
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.raise_()
         self.activateWindow()
-        if inputs:
-            self.add_inputs(inputs)
 
     # --- kept between sessions
     def load(self):
         try:
-            data = json.loads(self.state_file.read_text())
+            data = json.loads(self.state_file.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             data = {}
         if not isinstance(data, dict):
@@ -1119,8 +1175,8 @@ class Main(QtWidgets.QMainWindow):
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_file.with_name(self.state_file.name + ".tmp")
-            tmp.write_text(json.dumps(data, indent=1))
-            os.replace(tmp, self.state_file)
+            tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            runtime_os.replace(tmp, self.state_file)
         except OSError as e:
             self.statusBar().showMessage(f"The list couldn't be saved: {e}")
 
@@ -1144,6 +1200,8 @@ class Main(QtWidgets.QMainWindow):
             e.ignore()  # closed by finished() once the command has stopped
             return
         self.timer.stop()
+        if self.tray is not None:
+            self.tray.hide()
         if getattr(self, "server", None) is not None:
             self.server.close()  # a second launch from now on starts its own window instead of handing over to this
         self.current = None

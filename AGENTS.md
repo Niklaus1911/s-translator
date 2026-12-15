@@ -108,7 +108,8 @@ file is the rules and the working habits that aren't obvious from the code.
 - Resuming: `<job>/progress/<stem>.<read|erase|translate>` marks (written after `os.sync()`), `translation_final.json`
   marks the shortening step, `_current.<lane>` the step in progress (a page that is in it at two stops is left out).
   `PIPELINE_KILL_AT=<step>:<stem>:before|after` (or `letter:first-pass`, `shorten:after`, `learn:after`) SIGKILLs the
-  job at that point, for resume tests. On `--resume`, `job.json`'s options are compared in three groups: `IMAGE_OPTS`
+  job at that point, for resume tests. On `--resume`, a change of glyph backend (`glyph` is present only for
+  DirectML) repeats reading and later steps in place, keeping `edits.json`. Of the other options, `IMAGE_OPTS`
   (eraser, FLUX's steps, `--private`), the target language (`--to`; a job from before it is English) and the input
   start the job over (exit 3; a job from before `--flux-steps` counts as a 4-step job; test: `tests/flux_steps_test.py`, no GPU job, ~10 s); `LETTER_OPTS` (`--format`) only letter
   again (`forget_lettering`); any other change, or `--retranslate`, runs `forget_translation` (translate marks,

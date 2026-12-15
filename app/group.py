@@ -103,8 +103,8 @@ def read_masks(directory, stem, det):
 
 def group_blocks(stem, *, masks=None):
     """The letterer already has this page's (glyph, balloon masks). Reuse them within that call only."""
-    det = json.loads((DET / f"{stem}.json").read_text())
-    boxes = json.loads((CROPS / stem / "boxes.json").read_text())
+    det = json.loads((DET / f"{stem}.json").read_text(encoding="utf-8"))
+    boxes = json.loads((CROPS / stem / "boxes.json").read_text(encoding="utf-8"))
     from ocr_route import not_text_crops
     skip = not_text_crops(CROPS / stem)
     boxes = [b for b in boxes if b["file"] not in skip]
@@ -284,7 +284,7 @@ def group_blocks(stem, *, masks=None):
 
 
 def main(stems):
-    script = json.loads((ROOT / "sample_script.json").read_text())
+    script = json.loads((ROOT / "sample_script.json").read_text(encoding="utf-8"))
     total_bad = 0
     for stem in stems or [k for k in script if not k.startswith("_") and "@" not in k]:
         groups = group_blocks(stem)

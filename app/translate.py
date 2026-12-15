@@ -26,7 +26,6 @@ Usage:
       re-translates the blocks the letterer flagged "tight" with a character budget (shorter wording)
 """
 import contextlib
-import fcntl
 import json
 import os
 import re
@@ -42,6 +41,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 OUT_ROOT = Path(os.environ.get("BENCH_OUT") or ROOT / "out")  # BENCH_OUT: a pipeline job's own folder
 sys.path.insert(0, str(ROOT))
+import runtime_os  # noqa: E402
+from model_runtime import open_model_url  # noqa: E402
 CROPS = OUT_ROOT / "crops"
 ERASE = OUT_ROOT / "erase"
 URL = os.environ.get("MT_URL", "http://127.0.0.1:8083")
@@ -78,7 +79,8 @@ def missing_han(code):
     import languages
     try:
         from fontTools.ttLib import TTFont
-        have = TTFont(languages.lang(code).font, fontNumber=0, lazy=True).getBestCmap()
+        with TTFont(languages.lang(code).font, fontNumber=0, lazy=True) as font:
+            have = font.getBestCmap()
     except Exception:
         return ""
     out, start = [], None
@@ -155,7 +157,7 @@ def env_lines(strict=False):
     """The repo's .env as lines ([] when there is none). strict: a file that can't be read, or isn't UTF-8 text,
     raises (OSError, UnicodeDecodeError) instead of counting as none (before it is written again)."""
     try:
-        return env_path().read_text(encoding="utf-8").splitlines()
+        return env_path().read_text(encoding="utf-8-sig").splitlines()
     except FileNotFoundError:
         return []
     except (OSError, UnicodeDecodeError):
@@ -499,6 +501,8 @@ def learn(path, names):
     JSON object of strings).
     -> the names added {source: English}; OSError if the file can't be written (it is then as it was)"""
     p = Path(path).expanduser().resolve()
+    if p.parent == (ROOT / "glossaries").resolve():  # (never locked either: on Windows the lock is a file there)
+        return {}
     with glossary_lock(p):
         have = learnable(p)  # read again: it may have been edited while the chapter ran
         new = {k: v for k, v in names.items() if have is not None and k not in have and not k.endswith(HONORIFICS)}
@@ -519,7 +523,7 @@ def learnable(p):
     if p.parent == (ROOT / "glossaries").resolve():
         return None
     try:
-        have = json.loads(p.read_text())
+        have = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None
     return have if isinstance(have, dict) and all(isinstance(v, str) for v in have.values()) else None
@@ -530,23 +534,26 @@ def glossary_lock(path):
     """Held while a names glossary is read and written again (learn; the apps' saves, chapters.fix_names and the
     web app's editor), so a chapter that learns names and a save made meanwhile don't undo each other. The lock is
     on the file's folder: the file itself is replaced whole. OSError if the folder can't be opened."""
-    fd = os.open(Path(path).parent, os.O_RDONLY)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with runtime_os.folder_lock(Path(path).parent):
         yield
-    finally:
-        os.close(fd)
 
 
 def write_glossary(p, names):
-    """A names glossary written whole or not at all, keeping the file's permissions."""
-    tmp = p.with_name(p.name + ".tmp")
+    """A names glossary written whole or not at all, keeping the file's permissions. The temporary file is one this
+    call made (a new name, created exclusively): only that one is ever removed, never a file someone else left."""
+    import tempfile
+    fd, name = tempfile.mkstemp(prefix=p.name + ".", suffix=".tmp", dir=p.parent)
+    tmp = Path(name)
     try:
-        tmp.write_text(json.dumps(names, ensure_ascii=False, indent=1))
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(names, ensure_ascii=False, indent=1))
         os.chmod(tmp, p.stat().st_mode & 0o777)
-        os.replace(tmp, p)
+        runtime_os.replace(tmp, p)
     finally:
-        tmp.unlink(missing_ok=True)
+        if tmp.exists():
+            if runtime_os.WINDOWS:  # (a read-only glossary's copy: Windows won't delete it as it is)
+                os.chmod(tmp, 0o600)
+            tmp.unlink()
 
 
 EARLIER_PAGES, EARLIER_LINES = 8, 120  # a page's context: at most this many earlier pages, and balloons in them
@@ -625,7 +632,7 @@ def chat(prompt, max_tokens=2048, tries=3):
         try:
             req = urllib.request.Request(URL + "/v1/chat/completions", data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with open_model_url(req, timeout=300) as r:
                 content = json.load(r)["choices"][0]["message"]["content"]
                 if isinstance(content, str) and _SURROGATE.search(content):
                     raise UnicodeError("completion contains a lone surrogate")
@@ -769,13 +776,13 @@ def translate_page(stem, glossary, about, previous, names=None):
     """One page's entry for the script. names: the chapter's names so far (remember()); the names this page used
     come back in the entry's "names" (DeepSeek only)."""
     from group import group_blocks
-    boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text())}
-    routed = json.loads((CROPS / stem / "ocr_routed.json").read_text())
+    boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text(encoding="utf-8-sig"))}
+    routed = json.loads((CROPS / stem / "ocr_routed.json").read_text(encoding="utf-8-sig"))
     # the eraser decides what disappears from the page; whatever it erased must get text back. Text it kept
     # (sound effects over art, English, or a box with no ink to remove) is not translated;
     # English it erased is lettered again as it is.
     regf = ERASE / f"{stem}.regions.json"
-    regs = json.loads(regf.read_text()) if regf.exists() else []
+    regs = json.loads(regf.read_text(encoding="utf-8-sig")) if regf.exists() else []
     kept = [r["box"] for r in regs if r["method"] in ("keep-sfx", "skip-english")]
     empty = [r["box"] for r in regs if r["method"] == "keep-no-ink"]
     erased = [r["box"] for r in regs if r["method"] not in ("keep-sfx", "skip-english", "keep-no-ink")]
@@ -878,13 +885,13 @@ def shorten(script_path, layout_dir):
     """The letterer flags a block "tight" when its balloon is too small for the wording (set below 0.75x the page
     size). Such a block is translated again in Hy-MT2's style mode with a character budget: the length that
     would fit at about the page size (area scales with the square of the size)."""
-    script = json.loads(Path(script_path).read_text())
+    script = json.loads(Path(script_path).read_text(encoding="utf-8-sig"))
     n = 0
     for stem, entry in script.items():
         lf = Path(layout_dir) / f"{stem}.layout.json"
         if lf.exists():
-            n += shorten_page(stem, entry, json.loads(lf.read_text()))
-    Path(script_path).write_text(json.dumps(script, ensure_ascii=False, indent=1))
+            n += shorten_page(stem, entry, json.loads(lf.read_text(encoding="utf-8-sig")))
+    Path(script_path).write_text(json.dumps(script, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{n} blocks shortened")
     if USAGE["requests"]:
         print(f"DeepSeek: {USAGE['requests']} requests, {USAGE['prompt']} prompt tokens, {USAGE['completion']} completion tokens")
@@ -922,7 +929,7 @@ def shorten_page(stem, entry, layout, keep=()):
     import languages
     lg = languages.lang(entry.get("lang") or TARGET["code"])  # (the page's own language: translate.py --shorten too)
     n = 0
-    boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text())}
+    boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text(encoding="utf-8-sig"))}
     for lay in layout:
         if not lay.get("tight"):
             continue
@@ -1018,7 +1025,7 @@ def main(argv):
             print(f"the names glossary is for English: not used for {target().name}")
             glossary_path = None
     if glossary_path:
-        glossary = json.loads(Path(glossary_path).read_text())
+        glossary = json.loads(Path(glossary_path).read_text(encoding="utf-8-sig"))
     script, names = {}, {}
     out.parent.mkdir(parents=True, exist_ok=True)
     for stem in stems:
@@ -1031,7 +1038,7 @@ def main(argv):
         except Exception as e:  # one bad page must not cost the others: record it and go on
             print(f"{stem}: translation FAILED ({type(e).__name__}: {e})", flush=True)
             script[stem] = {"lang": TARGET["code"], "error": f"{type(e).__name__}: {e}", "blocks": [], "skipped": []}
-        out.write_text(json.dumps(script, ensure_ascii=False, indent=1))  # after every page: nothing is lost
+        out.write_text(json.dumps(script, ensure_ascii=False, indent=1), encoding="utf-8")  # after every page: nothing is lost
     print("wrote", out)
     if glossary_path:  # as pipeline.py: the names the pages used go into the glossary
         try:

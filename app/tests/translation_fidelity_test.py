@@ -101,7 +101,7 @@ class TranslationFidelity(unittest.TestCase):
             return io.BytesIO(json.dumps({"choices": [{"message": {"content": text}}]}).encode())
         page = r'{"1":"Go \ud83d","2":null,"3":"Cheers \ud83d\ude00!"}'
         blocks, todo = [{"src": s} for s in ("一", "二", "三")], {"1": 0, "2": 1, "3": 2}
-        with patch.object(tr.urllib.request, "urlopen", side_effect=[raw(page), raw("Go!"),
+        with patch.object(tr, "open_model_url", side_effect=[raw(page), raw("Go!"),
                           raw("Wait \udc00!"), raw("Wait!")]) as request, patch.object(tr.time, "sleep"):
             out, mode = tr.hy_translate("p", blocks, todo, {}, "", [])
         self.assertEqual(out, {"1": "Go!", "2": "Wait!", "3": "Cheers 😀!"})
@@ -129,7 +129,7 @@ class TranslationFidelity(unittest.TestCase):
     def test_bad_offline_envelope_cannot_abort_shortening(self):
         broken = json.dumps({"choices": [{"message": {"content": None}}]}).encode()
         entry = {"blocks": [{"files": ["a"], "src": "x", "text": "Wait here for me!"}]}
-        with patch.object(tr.urllib.request, "urlopen", side_effect=lambda *a, **k: io.BytesIO(broken)), \
+        with patch.object(tr, "open_model_url", side_effect=lambda *a, **k: io.BytesIO(broken)), \
                 patch.object(tr.time, "sleep"):
             self.assertEqual(tr.shorten_page("p", entry, self.layout), 0)
         self.assertEqual(entry["blocks"][0]["text"], "Wait here for me!")

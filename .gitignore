@@ -16,6 +16,9 @@ app/out/*
 samples/demo/*
 !samples/demo/sources.json
 
+# Windows' glossary lock (runtime_os.folder_lock): a file left in a glossary's folder by design
+.s-translator-glossary.lock
+
 # GPU / process crash dumps
 gpucore.*
 core

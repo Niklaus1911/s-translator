@@ -49,7 +49,7 @@ def main():
             cached.mkdir()
             try:
                 erase.erase_page("p", None, "lama", None, None, None, extras=False)
-            except IsADirectoryError:
+            except (IsADirectoryError, PermissionError):  # (Windows refuses to open a folder as a file)
                 pass
             else:
                 raise AssertionError("write failure hidden")
