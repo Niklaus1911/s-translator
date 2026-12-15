@@ -1306,8 +1306,8 @@ def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     page = Image.open(PAGES / det["page"]).convert("RGB")
     rgb = np.asarray(page).copy()
     glyph = np.asarray(Image.open(DET / f"{stem}.glyphs.png")) > 0
-    npz = np.load(DET / f"{stem}.masks.npz")
-    bubbles = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
+    with np.load(DET / f"{stem}.masks.npz") as npz:  # (closed at once: Windows can't delete an open file)
+        bubbles = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
     regions = merged_boxes(det, union=True, glyph=glyph)
     from ocr_route import load_json, not_text_crops
     crops = OUT_ROOT / "crops" / stem

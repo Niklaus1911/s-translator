@@ -24,6 +24,7 @@ import cli  # noqa: E402
 import group  # noqa: E402
 import pipeline  # noqa: E402
 import languages  # noqa: E402
+import runtime_os  # noqa: E402
 import letter  # noqa: E402
 import translate  # noqa: E402
 
@@ -429,54 +430,57 @@ def strangers(tmp):
            and zipfile.ZipFile(raw).namelist() == ["1.png"] and new.stat().st_nlink == 1 and mine.stat().st_nlink == 1
            and not [f for f in tmp.iterdir() if f.name.endswith(".incoming")])
     import errno
-    real, calls = languages._renameat2, []
+    if runtime_os.WINDOWS:  # (no RENAME_EXCHANGE: publish moves the file there aside, review_regression_test)
+        print("  skip swapping a raw back and a file turning up between the swaps: Linux's renameat2 only")
+    else:
+        real, calls = languages._renameat2, []
 
-    def back_fails(x, y, flag):
-        calls.append(flag)
-        if flag == 2 and calls.count(2) == 2:
-            raise OSError(errno.EIO, "I/O error")
-        return real(x, y, flag)
-    raw2 = tmp / "r2.ja.cbz"
-    with zipfile.ZipFile(raw2, "w") as z:
-        z.writestr("1.png", b"theirs")
-    ours_zip(tmp_cbz, b"ours")
-    languages._renameat2 = back_fails
-    try:
-        languages.publish(tmp_cbz, raw2, "ja", "the output file")
-        said = ""
-    except FileExistsError as e:
-        said = str(e)
-    finally:
-        languages._renameat2 = real
-    staged = [f for f in tmp.iterdir() if f.name.endswith(".incoming")]
-    expect("...if swapping a raw back fails, it is kept under its staging name (the error says it), never deleted",
-           "rename it back" in said and "r2" not in said and len(staged) == 1 and what(staged[0]) == b"theirs")
-    staged[0].unlink()
+        def back_fails(x, y, flag):
+            calls.append(flag)
+            if flag == 2 and calls.count(2) == 2:
+                raise OSError(errno.EIO, "I/O error")
+            return real(x, y, flag)
+        raw2 = tmp / "r2.ja.cbz"
+        with zipfile.ZipFile(raw2, "w") as z:
+            z.writestr("1.png", b"theirs")
+        ours_zip(tmp_cbz, b"ours")
+        languages._renameat2 = back_fails
+        try:
+            languages.publish(tmp_cbz, raw2, "ja", "the output file")
+            said = ""
+        except FileExistsError as e:
+            said = str(e)
+        finally:
+            languages._renameat2 = real
+        staged = [f for f in tmp.iterdir() if f.name.endswith(".incoming")]
+        expect("...if swapping a raw back fails, it is kept under its staging name (the error says it), never deleted",
+               "rename it back" in said and "r2" not in said and len(staged) == 1 and what(staged[0]) == b"theirs")
+        staged[0].unlink()
 
-    def another_turns_up(x, y, flag):  # (between the two swaps, yet another file replaces ours at the output)
-        if flag == 2 and not calls2:
-            calls2.append(1)
-            real(x, y, flag)
-            with zipfile.ZipFile(tmp / "late.zip", "w") as z:
-                z.writestr("1.png", b"late")
-            os.replace(tmp / "late.zip", y)
-            return
-        return real(x, y, flag)
-    calls2 = []
-    raw3 = tmp / "r3.ja.cbz"
-    with zipfile.ZipFile(raw3, "w") as z:
-        z.writestr("1.png", b"theirs")
-    ours_zip(tmp_cbz, b"ours")
-    languages._renameat2 = another_turns_up
-    try:
-        languages.publish(tmp_cbz, raw3, "ja")
-    except FileExistsError:
-        pass
-    finally:
-        languages._renameat2 = real
-    staged = [f for f in tmp.iterdir() if f.name.endswith(".incoming")]
-    expect("...and a file that turned up between the swaps is kept under the staging name too, not deleted",
-           what(raw3) == b"theirs" and len(staged) == 1 and what(staged[0]) == b"late")
+        def another_turns_up(x, y, flag):  # (between the two swaps, yet another file replaces ours at the output)
+            if flag == 2 and not calls2:
+                calls2.append(1)
+                real(x, y, flag)
+                with zipfile.ZipFile(tmp / "late.zip", "w") as z:
+                    z.writestr("1.png", b"late")
+                os.replace(tmp / "late.zip", y)
+                return
+            return real(x, y, flag)
+        calls2 = []
+        raw3 = tmp / "r3.ja.cbz"
+        with zipfile.ZipFile(raw3, "w") as z:
+            z.writestr("1.png", b"theirs")
+        ours_zip(tmp_cbz, b"ours")
+        languages._renameat2 = another_turns_up
+        try:
+            languages.publish(tmp_cbz, raw3, "ja")
+        except FileExistsError:
+            pass
+        finally:
+            languages._renameat2 = real
+        staged = [f for f in tmp.iterdir() if f.name.endswith(".incoming")]
+        expect("...and a file that turned up between the swaps is kept under the staging name too, not deleted",
+               what(raw3) == b"theirs" and len(staged) == 1 and what(staged[0]) == b"late")
 
     def unsupported(x, y, flag):
         raise OSError(errno.EINVAL, "Invalid argument")
@@ -499,8 +503,16 @@ def strangers(tmp):
     expect("without rename flags or hard links, publishing keeps the temp archive",
            refused and what(tmp_cbz) == b"ours" and not blocked.exists())
     long_out = tmp / ("x" * 240 + ".ja.cbz")
-    languages.publish(tmp_cbz, long_out, "ja")
-    expect("...a name near the file system's limit is published too (the staging name is short)", what(long_out) == b"ours")
+    try:
+        languages.publish(tmp_cbz, long_out, "ja")
+    except FileNotFoundError:  # Windows without long paths: the folder and the name pass 260 characters together
+        if not runtime_os.WINDOWS or len(str(long_out)) < 260:
+            raise
+        print("  skip a name near the file system's limit: the path passes Windows' 260 characters "
+              "(LongPathsEnabled is off)")
+    else:
+        expect("...a name near the file system's limit is published too (the staging name is short)",
+               what(long_out) == b"ours")
 
 
 def runner_jobs(tmp):
@@ -588,16 +600,23 @@ def runner_jobs(tmp):
            and new.exists() and "no output (refused" in new.read_text())
     # a name too long for its translation's (and its report's temp file) gets a short numbered one, never a stall
     long_cbz = root / "inbox" / ("n" * 244 + ".cbz")
-    long_cbz.write_bytes(b"pk, long")
-    (root / "inbox" / ("n" * 244 + ".json")).write_text('{"to": "zh-Hant"}')
-    sp.Popen = Done
     try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            runner.run_job(root, long_cbz)
-    finally:
-        sp.Popen = popen
-    expect("the runner: a name too long for its translation's gets a short one (no stall)",
-           (root / "outbox" / "inbox file (1).zh-Hant.report.txt").exists())
+        long_cbz.write_bytes(b"pk, long")
+    except FileNotFoundError:  # Windows without long paths: no such file can be in the inbox at all
+        if not runtime_os.WINDOWS or len(str(long_cbz)) < 260:
+            raise
+        print("  skip a name too long for its translation's: the path passes Windows' 260 characters "
+              "(LongPathsEnabled is off)")
+    else:
+        (root / "inbox" / ("n" * 244 + ".json")).write_text('{"to": "zh-Hant"}')
+        sp.Popen = Done
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                runner.run_job(root, long_cbz)
+        finally:
+            sp.Popen = popen
+        expect("the runner: a name too long for its translation's gets a short one (no stall)",
+               (root / "outbox" / "inbox file (1).zh-Hant.report.txt").exists())
     # settings beside an archive that can't be read or moved stay where they are: the archive still goes on
     a_cbz, a_json = root / "inbox" / "one.cbz", root / "inbox" / "one.json"
     a_cbz.write_bytes(b"pk")

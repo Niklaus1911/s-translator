@@ -158,7 +158,12 @@ class ReviewRegressions(unittest.TestCase):
         self.assertFalse(languages.stranger(out, "ja"))
         with patch.object(Path, "stat", side_effect=OSError(errno.EIO, "cannot inspect the path")):
             self.assertTrue(languages.stranger(out, "ja"))
-        out.symlink_to(self.root / "missing")
+        try:
+            out.symlink_to(self.root / "missing")
+        except OSError as e:  # (Windows: symlinks need Developer Mode or an administrator)
+            if os.name != "nt" or getattr(e, "winerror", None) != 1314:
+                raise
+            self.skipTest("a dangling link: this Windows account can't make symlinks")
         self.assertTrue(languages.stranger(out, "ja"))
 
     def test_unreadable_displaced_file_is_not_proof_of_ownership(self):
@@ -192,7 +197,12 @@ class ReviewRegressions(unittest.TestCase):
         inbox.mkdir()
         # A 255-byte sidecar is valid and must still override the defaults.
         limit = inbox / ("n" * 250 + ".cbz")
-        limit.with_suffix(".json").write_text('{"about": "from sidecar"}')
+        try:
+            limit.with_suffix(".json").write_text('{"about": "from sidecar"}')
+        except FileNotFoundError:  # Windows without long paths: no such file can be in the inbox at all
+            if os.name != "nt" or len(str(limit)) < 260:
+                raise
+            self.skipTest("the path passes Windows' 260 characters (LongPathsEnabled is off)")
         self.assertEqual(runner.settings(self.root, limit)["about"], "from sidecar")
         # This archive fits exactly. Its *optional* sidecar would require 256 bytes.
         source = inbox / ("n" * 251 + ".cbz")
