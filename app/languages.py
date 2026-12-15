@@ -16,6 +16,15 @@ NOTO = ROOT / "models" / "fonts_noto"  # fetched by setup.sh (models.json, group
 SHAPED = ("arabic", "hebrew", "indic", "tibetan")  # scripts set only with Pillow's raqm layout (right to left, shaping)
 _RAQM = {}
 
+# Pillow's _imagingft looks up FriBiDi when imported. Load our verified copy by
+# absolute name first, without changing PATH or the system DLL search order.
+if os.name == "nt":
+    import ctypes
+    try:
+        _FRIBIDI = ctypes.WinDLL(str(ROOT / ".tools" / "fribidi" / "fribidi.dll"))
+    except OSError:
+        _FRIBIDI = None  # below, check actual Pillow support; unshaped scripts still work
+
 
 def raqm():
     """Whether Pillow lays text out with raqm. Pillow's wheel has raqm and HarfBuzz, but loads FriBiDi from the
@@ -62,8 +71,11 @@ class Lang:
             return (f"Hy-MT2 (offline) doesn't write {self.name} in the {self.script.capitalize()} alphabet the "
                     "letterer sets: choose DeepSeek for it")
         if not self.fonts_present():
-            return f"the font for {self.name} isn't installed: ./setup.sh --models=fonts"
+            setup = r".\setup.cmd" if os.name == "nt" else "./setup.sh"
+            return f"the font for {self.name} isn't installed: {setup} --models=fonts"
         if self.script in SHAPED and not raqm():
+            if os.name == "nt":
+                return rf"lettering {self.name} needs FriBiDi: run .\setup.cmd --models=fonts"
             return (f"lettering {self.name} needs FriBiDi, a system library (libfribidi.so.0: the fribidi package), "
                     "which this system lacks")
         return None
@@ -212,7 +224,8 @@ def _renameat2(old, new, flags):
         raise OSError(e, os.strerror(e))
 
 
-UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP)  # (a file system without these renames)
+NOT_SUPPORTED = getattr(errno, "EOPNOTSUPP", errno.ENOSYS)
+UNSUPPORTED = (errno.ENOSYS, errno.EINVAL, NOT_SUPPORTED, getattr(errno, "ENOTSUP", NOT_SUPPORTED))
 
 
 def _noreplace(src, dst):
@@ -230,7 +243,7 @@ def _noreplace(src, dst):
         os.link(src, dst)
     except OSError as e:
         if e.errno in (errno.EPERM,) + UNSUPPORTED:  # (no hard links here either: vfat, some FUSE)
-            raise OSError(errno.EOPNOTSUPP, "this file system can't rename without replacing") from e
+            raise OSError(NOT_SUPPORTED, "this file system can't rename without replacing") from e
         raise
     os.unlink(src)
 

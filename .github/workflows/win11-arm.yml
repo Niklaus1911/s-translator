@@ -1,0 +1,38 @@
+name: Windows 11 text portability
+on:
+  push:
+    branches: [dot/windows-11]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  text:
+    # Desktop Windows, x64 CPython via ARM64 emulation, no GPU or model downloads.
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Record actual Windows edition and Python architecture
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture
+          python -I -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform()); assert sysconfig.get_platform() == 'win-amd64'"
+      - name: Install only the locked text test dependencies
+        working-directory: app
+        run: |
+          python -I -c "import pathlib,tomllib; packages = tomllib.loads(pathlib.Path('uv.lock').read_text(encoding='utf-8'))['package']; print(*(p['name']+'=='+p['version'] for p in packages if p['name'] in {'pillow','pyphen','fonttools','numpy','opencv-python-headless'}), sep=chr(10))" > text-versions.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install --only-binary=:all: --no-deps -r text-versions.txt
+      - name: Read and letter with UTF-8 mode off
+        working-directory: app
+        run: python -I -X utf8=0 tests/text_portability_test.py
