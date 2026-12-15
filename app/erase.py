@@ -341,6 +341,226 @@ def respect_panels(mask, gray, glyph, box):
                 view[:, left:] = False
 
 
+def punctuation_pair(glyph):
+    """One compact body with a plausible detached dot directly below it."""
+    x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+    if not (24 <= h <= 104 and 6 <= w <= 0.85 * h):
+        return False
+    n, _, stats, centres = cv2.connectedComponentsWithStats(
+        glyph[y:y + h, x:x + w].astype(np.uint8), connectivity=8)
+    if n != 3:
+        return False
+    top, dot = sorted((1, 2), key=lambda i: stats[i, cv2.CC_STAT_TOP])
+    _, ay, aw, ah, area = stats[top]
+    _, dy, dw, dh, da = stats[dot]
+    return (ay + ah < dy and 0.08 <= da / area <= 0.38
+            and 0.65 <= dw / dh <= 1.5 and abs(centres[dot, 0] - centres[top, 0]) <= 0.32 * aw)
+
+
+def offset_contour(img, glyph, tight):
+    """Match the direction of visible colour edges against translated ink contours.
+
+    The copied contour can be faint, blurred, and a different colour on each
+    side of the mark. Ignore the actual ink when smoothing the artwork, and
+    cap gradients so a few strong drawn edges cannot win the correlation.
+    """
+    radius, margin = 16, 5
+    x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+    pad = radius + margin
+    if min(x, y, img.shape[1] - x - w, img.shape[0] - y - h) < pad:
+        return True
+    crop = np.s_[y - pad:y + h + pad, x - pad:x + w + pad]
+    visible = (~tight[crop]).astype(np.float32)
+    red, green, blue = cv2.split(img[crop].astype(np.float32))
+    channels = cv2.merge(((red + green + blue) / 3, red - green, blue - green, red - blue))
+
+    sigma = 0.8
+    support = cv2.GaussianBlur(visible, (0, 0), sigma)
+    art = cv2.GaussianBlur(channels * visible[..., None], (0, 0), sigma)
+    art /= np.maximum(support[..., None], 0.01)
+    visible[support < 0.45] = 0
+    template = glyph[crop][radius:-radius, radius:-radius].astype(np.float32)
+    template = cv2.dilate(template, np.ones((3, 3), np.uint8))
+    template = cv2.GaussianBlur(template, (0, 0), 1.0)
+
+    def gradient(a):
+        return (cv2.Sobel(a, cv2.CV_32F, 1, 0, scale=1/8),
+                cv2.Sobel(a, cv2.CV_32F, 0, 1, scale=1/8))
+
+    def corr(a, b):
+        return cv2.matchTemplate(a, b, cv2.TM_CCORR)
+
+    gx, gy = gradient(template)
+    weight = np.hypot(gx, gy)
+    # Require support from a sizable arc, not a few isolated pixels.
+    denom = np.maximum(corr(visible, weight), 0.30 * weight.sum())
+    dx, dy = gradient(art)
+    scale = visible[..., None] / np.maximum(np.hypot(dx, dy), 4.)
+    for ax, ay in zip(cv2.split(dx * scale), cv2.split(dy * scale)):
+        if (np.abs(corr(ax, gx) + corr(ay, gy)) >= 0.44 * denom).any():
+            return True
+    return False
+
+
+def punctuation_shadow(img, glyph, tight):
+    """Look for the same offset contour on both the hook and its detached dot.
+
+    A shadow may cover just one side of the glyph, too little to dominate a
+    full ring. Reject a tight mask if its exposed crescents share a colour
+    and a clear outer edge, or show consistent brightening/darkening.
+    """
+    x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+    # With a clipped search, absence of evidence isn't a safe negative.
+    # Match the wide LaMa mask's safety margin. An offset beyond it is
+    # not a feature this narrow-mask shortcut can promise to handle.
+    radius, edge = 16, 3
+    soft_edge = 7
+    pad = radius + 2 * soft_edge + 1
+    if min(x, y, img.shape[1] - x - w, img.shape[0] - y - h) < pad:
+        return True
+    crop = np.s_[y - pad:y + h + pad, x - pad:x + w + pad]
+    patch, g, t = img[crop].astype(np.int16), glyph[crop], tight[crop]
+    count, labels = cv2.connectedComponents(g.astype(np.uint8), connectivity=8)
+    if count != 3:
+        return True
+    parts = [np.nonzero(labels == i) for i in (1, 2)]
+    # Smooth only chroma for the last, weak-evidence check: printed
+    # halftone dots are smaller than a diffused shadow.
+    r, green, b = patch.transpose(2, 0, 1)
+    chroma = cv2.GaussianBlur(np.stack((r - green, b - green, r - b), axis=2).astype(np.float32),
+                              (0, 0), 1.1)
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            distance = max(abs(dx), abs(dy))
+            if distance < 4:
+                continue
+            # Compare the exposed translated shape with pixels three pixels
+            # farther in the same direction, not with the original ink.
+            jx, jy = round(edge * dx / distance), round(edge * dy / distance)
+            # For a diffuse shadow the short edge can be too weak. Compare
+            # two longer steps and subtract the surrounding colour slope:
+            # gradients in the artwork alone should not support a shadow.
+            kx, ky = round(soft_edge * dx / distance), round(soft_edge * dy / distance)
+            pixels, delta, soft, tint = [], [], [], []
+            for sy, sx in parts:
+                yy, xx = sy + dy, sx + dx
+                exposed = ~(t[yy, xx] | g[sy + jy, sx + jx])
+                yy, xx = yy[exposed], xx[exposed]
+                if len(yy) < max(8, len(sy) // 12):
+                    break
+                rgb = patch[yy, xx]
+                pixels.append(rgb)
+                delta.append(patch[yy + jy, xx + jx] - rgb)
+                outer = patch[yy + ky, xx + kx]
+                soft.append((outer - rgb, 2 * outer - rgb - patch[yy + 2 * ky, xx + 2 * kx]))
+                py, px = sy + dy, sx + dx
+                long_exposed = ~(t[py, px] | g[sy + ky, sx + kx])
+                py, px = py[long_exposed], px[long_exposed]
+                inside_tint = chroma[py, px]
+                outer_tint = chroma[py + ky, px + kx]
+                tint.append((outer_tint - inside_tint,
+                             2 * outer_tint - inside_tint - chroma[py + 2 * ky, px + 2 * kx]))
+            if len(delta) != 2:
+                continue
+            # A translucent tint may change colour much more than luminance
+            # and can inherit different base colours from behind each piece.
+            # Look for the same signed transition on both displaced shapes.
+            def evidence(d):
+                r, g, b = d.T
+                return np.column_stack((d.sum(1), r - g, b - g, r - b))
+            one, two = map(evidence, delta)
+            thresholds = np.array([45, 14, 14, 14])
+            fractions = np.array([0.60, 0.68, 0.68, 0.68])
+            for sign in (-1, 1):
+                if np.any(np.minimum((sign * one >= thresholds).mean(0),
+                                     (sign * two >= thresholds).mean(0)) >= fractions):
+                    return True
+            # Accept weaker tinted transitions only when the change and its
+            # falloff agree on almost the whole exposed hook and dot.
+            for sign in (-1, 1):
+                weak = [np.minimum((sign * evidence(d) >= (27, 9, 9, 9)).mean(0),
+                                   (sign * evidence(dd) >= (18, 6, 6, 6)).mean(0))
+                        for d, dd in soft]
+                if np.any(np.minimum(*weak) >= 0.83):
+                    return True
+            # A pale tint may be nearly invisible over one of the two
+            # pieces. On its own, a single piece must show a broad and
+            # coherent departure from the surrounding chroma slope.
+            change, falloff = tint[0 if len(parts[0][0]) >= len(parts[1][0]) else 1]
+            if len(change) >= 48:
+                for sign in (-1, 1):
+                    if np.any(np.minimum((sign * change >= 7).mean(0),
+                                         (sign * falloff >= 5).mean(0)) >= 0.79):
+                        return True
+            if all((np.abs(d).max(1) >= 24).mean() >= 0.35 for d in delta):
+                colour = np.median(np.concatenate(pixels), axis=0)
+                if all((np.abs(rgb - colour).max(1) <= 16).mean() >= 0.68 for rgb in pixels):
+                    return True
+    return False
+
+
+def compact_punctuation_mask(img, glyph, outline, ocr, box):
+    """Use a tight LaMa mask only for a clean, dark, isolated ?/! over art.
+
+    Losing known pixels is particularly destructive where a thin drawing edge
+    crosses punctuation. Other marks retain the wider anti-halo margin.
+    """
+    if not ocr or ocr.strip() not in ("?", "!", "？", "！"):
+        return None
+    x0, y0, x1, y1 = box
+    if not (12 <= y1 - y0 <= 112 and 6 <= x1 - x0 <= 94):
+        return None
+    core = img[glyph].astype(np.float32)
+    colour = np.median(core, axis=0)
+    if colour.max() > 84 or (np.abs(core - colour).max(1) <= 18).mean() < 0.92:
+        return None
+    seed = glyph
+    if not punctuation_pair(glyph):
+        # The segmenter can see the hook but miss its dot. Only recover two
+        # solid components matching the seed ink within the OCR box (+4 px).
+        y = slice(max(0, y0 - 4), y1 + 4)
+        x = slice(max(0, x0 - 4), x1 + 4)
+        similar = np.abs(img[y, x].astype(np.float32) - colour).max(2) <= 18
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(similar.astype(np.uint8), connectivity=8)
+        solid = (stats[:, cv2.CC_STAT_AREA] >= max(6, int(glyph.sum()) // 40))
+        solid[0] = False
+        if n < 3 or solid.sum() != 2:
+            return None
+        pair = solid[labels]
+        if pair[0].any() or pair[-1].any() or pair[:, 0].any() or pair[:, -1].any():
+            return None
+        clean = np.zeros_like(glyph)
+        clean[y, x] = pair
+        if (clean & glyph).sum() < 0.9 * glyph.sum() or not punctuation_pair(clean):
+            return None
+        # A colour-recovered mark includes edges the segmenter skipped.
+        # Test for shadows on the original seed and the recovered interior;
+        # erase the full recovered pair only after these checks pass.
+        seed = glyph | (cv2.erode(clean.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
+        if not punctuation_pair(seed):
+            return None
+        glyph = clean
+
+    tight = dilate(glyph, 3)
+    if (outline & ~tight).any():  # known contrasting border
+        return None
+    # Reject same-colour spill, coloured outlines and uniform surroundings.
+    # An outline forms a uniform ring even when its colour is neither black nor white.
+    distance = cv2.distanceTransform((~glyph).astype(np.uint8), cv2.DIST_L2, 5)
+    for lower, upper in ((2.4, 3.2), (3, 4.6), (4.6, 6.1), (6.1, 8)):
+        ring = img[(distance > lower) & (distance <= upper)].astype(np.int32)
+        if len(ring) < 30 or (lower >= 3 and (np.abs(ring - colour).max(1) <= 24).mean() > 0.04):
+            return None
+        bins = (ring // 16) @ np.array([256, 16, 1])
+        mode = np.median(ring[bins == np.bincount(bins).argmax()], axis=0)
+        if (np.abs(ring - mode).max(1) <= 24).mean() > 0.72:
+            return None
+    probe = tight if seed is glyph else dilate(seed, 3)
+    if offset_contour(img, seed, probe) or punctuation_shadow(img, seed, probe):
+        return None
+    return tight
+
+
 def lama_opacity(mask):
     """Keep LaMa blind to the whole safety margin, but mix back artwork at its very edge. The mask
     extends at least 16 px past the glyphs and 6 past the contrasting outline. Only the outer 4 px
@@ -428,7 +648,8 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
         bx = np.zeros(img.shape[:2], bool)
         bx[max(0, y0 - pad - WY0):y1 + pad - WY0, max(0, x0 - pad - WX0):x1 + pad - WX0] = True
         g = glyph[win] & bx
-        if g.sum() < 15:  # segmenter missed it: Otsu inside the box, minority class = text
+        has_glyph = g.sum() >= 15
+        if not has_glyph:  # segmenter missed it: Otsu inside the box, minority class = text
             sub = gray_full[y0:y1, x0:x1]
             _, th = cv2.threshold(sub, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             t = th == 0 if (th == 0).mean() < 0.5 else th > 0
@@ -704,7 +925,15 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 outline |= contour  # includes coloured outlines the black/white test can miss
             k = max(16, int(round(sw)) + 4)  # measured: 16 px of margin was spotless where 8 px left halos
             m = dilate(outline, 6) | dilate(g, k)
-            if opacity is not None:
+            tight = None
+            if (opacity is not None and has_glyph and bub is None and not r.get("sfx")
+                    and not r.get("hint") and contour is None):
+                tight = compact_punctuation_mask(img, g, outline, r.get("ocr"),
+                                                 (x0 - WX0, y0 - WY0, x1 - WX0, y1 - WY0))
+            if tight is not None:
+                m, k = tight, 3
+                alpha = m.astype(np.uint8) * 255  # do not feather old ink back into the tight edge
+            elif opacity is not None:
                 alpha = lama_opacity(m)
             if bub is not None:
                 m &= allowed

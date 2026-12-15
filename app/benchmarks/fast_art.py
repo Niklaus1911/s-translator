@@ -175,12 +175,17 @@ def main():
         dest = OUT / edition
         dest.mkdir(exist_ok=True, parents=True)
         rows = []
+        # Supply known isolated punctuation labels like the OCR result in production.
+        # Both arms get the same label; this still never runs an OCR model.
+        punctuation = ({f"{page}-{i}": STYLES[2 * j + i][0]
+                        for j, (page, *_) in enumerate(CENTRES[edition]) for i in range(2)
+                        if STYLES[2 * j + i][0] in ("?", "!")} if edition in CENTRES else {})
         print(edition, " | ".join(["input", *runs, "truth"]), flush=True)
         for case, truth, src, glyphs, ink in examples:
             x, y, w, h = cv2.boundingRect(glyphs.astype(np.uint8))
             images = {"Input (transferred)" if edition == "cjk" else "Input (synthetic type)": src}
             for key, mod in runs.items():
-                region = {"box_i": [x, y, x + w, y + h]}
+                region = {"box_i": [x, y, x + w, y + h], "ocr": punctuation.get(case)}
                 out, mask, log = mod.ours(src.copy(), [region], glyphs.copy(), [], models[key])
                 if np.any(out[~mask] != src[~mask]):
                     sys.exit(f"{case} {key}: changed pixels outside erase mask")
