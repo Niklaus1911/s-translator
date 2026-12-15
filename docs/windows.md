@@ -78,6 +78,9 @@ adapter and GPU execution**, then tests one public page. No key, API calls or pe
   To switch to CPU and test the public page, run `.\setup.cmd --models=base --backend=cpu --test-page`.
   To switch back, run the enabling DirectML command again without `--check`.
   Without `--backend`, setup keeps your prior selection. A fresh checkout defaults to CPU.
+- When you resume a chapter after switching between CPU and DirectML, the app reads the pages again
+  because the two backends can find slightly different letter shapes. It keeps your saved edits and
+  reapplies each one if the crop files and source text still match.
 
 Windows uses one [ONNX Runtime DirectML wheel](https://pypi.org/project/onnxruntime-directml/1.24.4/),
 including its CPU provider. Don't also install `onnxruntime` or `onnxruntime-gpu` into this environment:

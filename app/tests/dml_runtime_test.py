@@ -16,6 +16,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import dml_runtime as dml
+import edits
 import pipeline
 
 INTEL = dict(index=0, name="Integrated", vendor=0x8086, device=1, subsystem=1, memory_mib=512)
@@ -142,6 +143,43 @@ class DirectML(unittest.TestCase):
             self.assertFalse(self.config.exists())
             with self.assertRaises(RuntimeError):
                 dml.setup_backend("directml", check=True, base=True, adapter=None)
+
+    def test_switch_backend_restarts_reading_and_keeps_edits_even_if_loading_fails(self):
+        page, job = self.home / "page.png", self.home / "job"
+        Image.new("RGB", (64, 64), "white").save(page)
+        args = [str(page), "--sequential", "--job", str(job), "--resume"]
+        record = job / "job.json"
+        self.enterContext(patch.dict(os.environ))
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.enterContext(patch.object(pipeline.runtime_os, "sync_files"))
+        load = self.enterContext(patch.object(pipeline, "GpuLane", side_effect=dml.DirectMLError("load failed")))
+        with patch.object(dml, "requested", return_value=False):
+            self.assertEqual(pipeline.main(args), dml.FAILED)
+        stem = json.loads(record.read_bytes())["pages"][0]["stem"]
+        fixes = {stem: {"00.png": {"src": "こんにちは", "text": "Hi!"}}}
+        edits.save(job, fixes)
+        progress = pipeline.Progress(job)
+        for directml in (True, False):
+            for step in progress.STEPS:
+                (progress.d / f"{stem}.{step}").touch()
+            complete = progress.d / "_complete"
+            complete.touch()
+            script = job / "translation_final.json"
+            script.write_text("{}", encoding="utf-8")
+            load.reset_mock()
+            with patch.object(dml, "requested", side_effect=dml.DirectMLError("invalid selection")):
+                self.assertEqual(pipeline.main(args), dml.FAILED)
+            load.assert_not_called()
+            self.assertTrue(complete.exists() and script.exists())
+            with patch.object(dml, "requested", return_value=directml):
+                self.assertEqual(pipeline.main(args), dml.FAILED)
+            load.assert_called_once()
+            self.assertFalse(any(progress.done(stem, step) for step in progress.STEPS))
+            self.assertFalse(complete.exists() or script.exists())
+            options = json.loads(record.read_bytes())["options"]
+            self.assertEqual(options.get("glyph"), "directml" if directml else None)
+            self.assertEqual(edits.load(job), fixes)
 
     def test_failed_adapter_does_not_publish_or_poison_resume(self):
         class Lost:

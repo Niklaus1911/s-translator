@@ -39,6 +39,7 @@ Usage: .venv/bin/python -I pipeline.py IN [IN ...] [-o OUT.cbz] [--mode fast|qua
                 (translator, --think, --about, --names, --script, --format) the pages already read and erased
                 are kept and only translating and lettering run again; --retranslate does that with the same
                 settings. Another input, eraser, --flux-steps or --private setting starts the job over (exit 3).
+                Switching between CPU and DirectML glyphs repeats reading and later steps, keeping saved edits.
 Writes OUT.cbz (default <job>/<input name>.en.cbz) and <job>/timing.json. Exit status: 0 every page translated,
 1 the CBZ was written but some pages are kept untranslated, 3 the job folder belongs to another input, eraser,
 --flux-steps or --private setting, 4 the job folder isn't one, 5 the input was refused (over pipeline.LIMITS: a
@@ -264,11 +265,9 @@ class Progress:
 # boxed is read whole (make_crops.unread_line). Erase 7: preserve protected regions and reject unsafe tight
 # punctuation masks. Resume a revision-6 job from erasing, retaining its read results.
 STEP_REVS = {"read": 4, "erase": 7}
-IMAGE_OPTS = ("art", "flux_steps", "private", "glyph")  # what reading and erasing depend on: a change starts over
-# ("glyph": "directml" when Windows' DirectML reads the glyphs, its masks a hair from PyTorch's; absent otherwise,
-# so a CPU job, and every Linux job, records what it always did)
+IMAGE_OPTS = ("art", "flux_steps", "private")  # what reading and erasing depend on: a change starts the job over
 LETTER_OPTS = ("format",)        # what only the lettered pages depend on: a change letters them again
-# every other option is the translation's: a change translates again, keeping the pages read and erased
+# A glyph backend change repeats reading in place. Other translation settings keep the pages read and erased.
 
 
 def forget_lettering(job, prog):
@@ -1036,8 +1035,7 @@ def _main(argv, stack):
     job.parent.mkdir(parents=True, exist_ok=True)
     job_lock = stack.enter_context(open(job.with_name(job.name + ".lock"), "a+b"))
     runtime_os.lock(job_lock)
-    # what the output depends on. Reading and erasing depend only on the pages, the eraser and --private (it
-    # names the pages); the other settings only on translating and lettering, so a change there keeps them
+    # CPU jobs (including older jobs) have no glyph option. DirectML can produce slightly different masks.
     opts = {"art": art, "flux_steps": a.flux_steps if art == "flux" else None,
             "translator": a.translator, "think": think, "about": a.about, "format": a.format,
             "target": target.code,
@@ -1045,8 +1043,9 @@ def _main(argv, stack):
             "script": sha256_of([a.script]) if a.script else None}
     try:
         directml = dml_runtime.requested()
-    except dml_runtime.DirectMLError:  # (a damaged selection: DirectML was chosen; reading it fails with the reason)
-        directml = True
+    except dml_runtime.DirectMLError:
+        print(dml_runtime.RECOVERY, flush=True)
+        return dml_runtime.FAILED
     if directml:
         opts["glyph"] = "directml"
     sha = sha256_of(a.inputs)
@@ -1067,9 +1066,8 @@ def _main(argv, stack):
         old.setdefault("target", "en")  # ...and from before --to
         if meta is not None and (meta.get("sha256") != sha or any(old.get(k) != opts.get(k) for k in IMAGE_OPTS)
                                  or old["target"] != opts["target"]):  # (a job holds one language: its fixes, names)
-            print(f"{job} holds a job for another input, eraser, --flux-steps, --private setting, glyph backend or "
-                  "language; run "
-                  "without --resume to start over", file=sys.stderr)
+            print(f"{job} holds a job for another input, eraser, --flux-steps, --private setting or language; "
+                  "run without --resume to start over", file=sys.stderr)
             sys.exit(3)
         was = meta.get("names_glossary") if meta else None
         if old.get("names") != opts["names"] and isinstance(was, dict) and isinstance(names_now, dict):
@@ -1088,7 +1086,7 @@ def _main(argv, stack):
                 # translated so far hold: they would have been spelled another way there, so then it translates again
                 old["names"] = opts["names"]
         if meta is not None:
-            changed = sorted(k for k in opts if old.get(k) != opts[k])
+            changed = sorted(k for k in opts if k != "glyph" and old.get(k) != opts[k])
             text = [k for k in changed if k not in LETTER_OPTS]
             retranslate = (f"other translation settings ({', '.join(text)})" if text
                            else "asked to translate again (--retranslate)" if a.retranslate else None)
@@ -1129,6 +1127,10 @@ def _main(argv, stack):
     stale = []
     if meta is not None:
         stale = [st for st in Progress.STEPS[:2] if meta.get("revs", {}).get(st, 1) != STEP_REVS[st]]
+        if old.get("glyph") != opts.get("glyph"):
+            # Exit 3 makes the front ends delete the job, including edits.json. Redo detection
+            # and everything downstream, retaining fixes for crops whose keys and source still match.
+            stale = ["read"]
         if stale or retranslate:
             # A reset drops the old translation attempts, including the network lane, as before.
             kept = forget_translation(job, prog)

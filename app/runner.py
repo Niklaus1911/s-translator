@@ -257,14 +257,20 @@ def move_aside(src, folder):
     side = src.with_suffix(".json") if src.suffix.lower() in (".cbz", ".zip") else None
     paired = side is not None and there(side, Path.is_file)
 
+    def fits(d):
+        return all(runtime_os.name_length(f.name) <= 255 and not runtime_os.path_too_long(f)
+                   for f in (d, d.with_suffix(".json")))
+
     def taken(d):
-        return runtime_os.name_length(d.with_suffix(".json").name) > 255 or there(d) or any(
-            there(d.with_suffix(x)) for x in (".cbz", ".zip", ".CBZ", ".ZIP", ".json"))
+        return there(d) or any(there(d.with_suffix(x)) for x in (".cbz", ".zip", ".CBZ", ".ZIP", ".json"))
 
     dst, k = folder / src.name, 2
-    while taken(dst):  # (numbered; a name too long for that, or for its settings beside it, gets a short one)
-        dst = folder / (f"{src.stem} ({k}){src.suffix}" if runtime_os.name_length(f"{src.stem} ({k}).json") <= 255 else
-                        f"inbox file ({k}){src.suffix}")
+    while not fits(dst) or taken(dst):
+        dst = folder / f"{src.stem} ({k}){src.suffix}"
+        if not fits(dst):
+            dst = folder / f"inbox file ({k}){src.suffix}"
+            if not fits(dst):
+                raise OSError(errno.ENAMETOOLONG, "destination path too long for the archive and its settings")
         k += 1
     shared = paired and any(f != src and os.path.normcase(f.stem) == os.path.normcase(src.stem)
                             and f.suffix.lower() in (".cbz", ".zip") and f.is_file() for f in src.parent.iterdir())
