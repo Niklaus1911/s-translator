@@ -4,7 +4,9 @@ Fast used to treat some thick outlines as flat signs. It then painted the letter
 colour of the outline, leaving a solid silhouette. Seven such cases now use LaMa.
 They account for most of the drop in error; typical improvements are much smaller.
 
-![Four erasing comparisons, including a missed Korean overlay](../../../docs/images/fast-art-proof.png)
+![Four CPU erasing comparisons: v10 preserves the thumb outline; Korean sky text remains](../../../docs/images/fast-art-proof.png)
+
+The image uses current PR #11 output ([Fast v10 at e5694ae](https://github.com/Niklaus1911/s-translator/commit/e5694ae313d61e34382c33254593924d09f45f00)). All 32 cases were rerun with the original input artwork, glyph cores, LaMa weights and scoring regions. The benchmark supplies the known isolated punctuation labels to both arms; it does not run OCR.
 
 Each test starts with a known 384 × 384 background. We score the full overlay including
 its outline, plus a 16 px rim of surrounding art. **Area MAE** is the mean absolute
@@ -13,16 +15,18 @@ weight and the scoring region is independent of what the eraser chooses to paint
 
 | Overlays | Area MAE, base → Fast | Median paired reduction | Better / tied / worse | Rim alone, base → Fast |
 |---|---:|---:|---:|---:|
-| 16 Latin | 27.701 → 15.461 | 0.551 | 15 / 1 / 0 | 6.650 → 6.739 |
+| 16 Latin | 27.701 → 13.510 | 0.551 | 15 / 1 / 0 | 6.650 → 4.867 |
 | 8 Chinese + 8 Korean | 17.553 → 11.837 | 0.388 | 15 / 1 / 0 | 6.387 → 6.178 |
 
-- **Same inpainting method:** for cases using LaMa in both versions, area MAE fell
-  from 15.399 to 14.878 (10 Latin) and 10.687 to 10.280 (13 Chinese/Korean).
-  The overall Latin rim score rose slightly: a missed outline can leave its rim untouched.
+- **Same inpainting method:** area MAE for cases using LaMa in both versions was 15.399 → 11.755 (10 cases)
+  for Latin and 10.687 → 10.280 (13 cases) for Chinese/Korean.
+- **Thumb restored:** on the exact third-row fixture, `06p04-0`, main scored 24.16.
+  The earlier Fast result scored 22.93; Fast v10 scored 2.25. The tighter mask
+  keeps the outline visible. Relative to the earlier Fast evidence, v10 changed this case and `37p03-0`;
+  of the other 30 results, 24 matched exactly, and 6 shifted by one RGB level at one pixel.
 - **Two ties, both misses:** `06p04-1` still treats the exclamation mark as a sign.
   In `37p03-on-37p01-0`, the smooth-sky gradient hides the letters from the ink selector.
-  Neither version removes the Korean text. Even lower errors can conceal lost detail,
-  like the finger in the third row.
+  Neither version removes the Korean text.
 
 ## Reproduce
 
@@ -43,12 +47,14 @@ lines from white balloons, resizes each onto two different crops and uses alpha 
 as the glyph core. Outlines are synthetic (0–10 px). These are different crops from
 the same eight pages, not new books or detector outputs.
 
-Measured on CPU with PyTorch 2.13.0 and OpenCV 5.0.0.93. After the final queue and
-contour edits, all 32 cases replayed with identical method choices, model inputs,
-masks and deterministic stand-in composites versus the measured candidate.
-This isolates erasing, not detection, OCR, translation, throughput or reader preference.
+Rerun on CPU with PyTorch 2.13.0+cpu and OpenCV 5.0.0. This measures erasing, not
+detection, OCR, translation, chapter throughput or GPU performance. V10 can add
+CPU work on eligible marks without a second inference call. It does not invalidate
+existing cached erasures; use a fresh job to compare.
 
 [**Pepper&Carrot**](https://www.peppercarrot.com/) by David Revoy, [episode 6](../../../samples/zh/LICENSE.txt)
 and [episodes 31 and 37](../../../samples/color/LICENSE.txt), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 Artwork cropped, lettering added or transferred, then erased. The comparison shows
-centre crops from episodes 6 and 37 enlarged 2×, not the full scoring regions.
+centre crops from episodes 6 and 37. The figure assembles exact centre 236 × 124
+pixels of each benchmark panel at 2× nearest-neighbor enlargement, without retouching.
+Scores refer to the full overlay and rim, not only the area visible in the figure.

@@ -3786,14 +3786,14 @@ The app still uses the same OCR engines, translation models and normal request c
   output. With one deliberate null in each of 32 runs, all repaired text matched while local completion
   calls fell from 584 to 64. No live model or paid request was used for this test.
 - **Fast erasing:** pinned anime LaMa on CPU, 16 controlled text overlays on eight Pepper&Carrot pages
-  (David Revoy, CC BY 4.0). RGB MAE on the type and adjacent 16 px went from 27.701 to 15.461;
-  15 cases improved, one tied, and 5/6 false flat-card fills were fixed. Barely changed high-contrast ink
-  pixels fell from 16,407 to 2,044 of 57,103. The tradeoff: all-case rim MAE rose slightly (6.650→6.739)
-  because more missed outlines got inpainted. On the ten cases that used LaMa in both versions, rim MAE
-  improved (10.598→9.807), ink error was unchanged, and no pixels changed outside the evaluation rim.
-  This is known-background reconstruction, not end-to-end OCR or a subjective art score.
-  To replay from `app/`: extract `git show 4bb41ce:app/erase.py` to `out/before.py` and run
-  `.venv/bin/python -I benchmarks/fast_art.py --before out/before.py` with the pinned LaMa checkpoint.
+  (David Revoy, CC BY 4.0). The Fast v10 rerun reduced RGB MAE on the type and adjacent 16 px from
+  27.701 to 13.510; 15 cases improved, one tied, and 5/6 false flat-card fills were fixed.
+  Barely changed high-contrast ink pixels fell from 16,407 to 2,044 of 57,103. Overall rim MAE fell
+  from 6.650 to 4.867; on the ten cases that used LaMa in both versions, rim MAE fell from 10.598
+  to 6.811. No pixels changed outside the evaluation rim in these Latin cases.
+  On the thumb crop, area MAE was 24.16 on main, 22.93 before v10 and 2.25 with v10.
+  This is known-background reconstruction with fixed glyph cores and supplied punctuation labels,
+  not end-to-end OCR or a subjective art score. See the [artwork report and reproduction commands](benchmarks/results/fast_art.md).
   The eraser also protects nearby non-text/SFX/English regions and sizes complete components before
   recovering missed punctuation, rather than counting a clipped bit of line art as punctuation.
 - **Lettering quality:** on the previously reported demo, 5/5 translated name labels fit within their cards,
