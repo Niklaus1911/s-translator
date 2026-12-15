@@ -209,8 +209,15 @@ def stranger(path, code):
 
 
 def too_long(path):
-    """Allow space for the staging suffix within the filesystem's component limit."""
-    return runtime_os.name_length(Path(path).name + ".part") > 255
+    """Why a translation can't be saved at path, or None: its name with the staging suffix past the file system's
+    component limit, or (Windows without long paths) the whole path past 260 characters. Checked before any work."""
+    part = Path(path).with_name(Path(path).name + ".part")
+    if runtime_os.name_length(part.name) > 255:
+        return "file name would be too long"
+    if runtime_os.path_too_long(part):
+        return ("path would be too long for Windows (over 260 characters): use a shorter folder or name, or turn on "
+                "Windows' long paths")
+    return None
 
 
 def _renameat2(old, new, flags):

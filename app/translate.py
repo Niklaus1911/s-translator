@@ -544,6 +544,8 @@ def write_glossary(p, names):
         os.chmod(tmp, p.stat().st_mode & 0o777)
         runtime_os.replace(tmp, p)
     finally:
+        if runtime_os.WINDOWS and tmp.exists():  # (a read-only glossary's copy: Windows won't delete it as it is)
+            os.chmod(tmp, 0o600)
         tmp.unlink(missing_ok=True)
 
 

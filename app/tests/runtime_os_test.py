@@ -123,8 +123,13 @@ def staging(root):
     archive(source, names)
     with patch.object(runtime_os, "WINDOWS", True):  # also exercise cache naming on case-sensitive Linux
         assert runtime_os.name_length("😀中") == 3
-        assert not languages.too_long("中" * 246 + ".cbz")
-        assert languages.too_long("中" * 247 + ".cbz")
+        with patch.object(runtime_os, "long_paths", return_value=True):
+            assert not languages.too_long("中" * 246 + ".cbz")
+            assert "file name" in languages.too_long("中" * 247 + ".cbz")
+        # Without long paths the whole path counts: refused before any work, not when the CBZ is written
+        with patch.object(runtime_os, "long_paths", return_value=False):
+            deep = root / ("d" * (runtime_os.MAX_PATH - len(str(root.absolute())) - 12)) / "ch.ja.cbz"
+            assert "260" in languages.too_long(deep) and not languages.too_long(root / "ch.ja.cbz")
         pages, metadata = pipeline.unpack([source], dest)
         assert metadata == pipeline.unpack_others([source]) == [("ComicInfo.xml", b"metadata")]
         assert len({p["file"].lower() for p in pages}) == len(names)

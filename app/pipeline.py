@@ -1023,6 +1023,9 @@ def _main(argv, stack):
         print(f"REFUSED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
               file=sys.stderr, flush=True)
         sys.exit(2)
+    if (why := languages.too_long(out_cbz)):  # (Windows' 260 characters: refused now, not after the whole chapter)
+        print(f"REFUSED: {shown}'s {why}", file=sys.stderr, flush=True)
+        sys.exit(2)
     if target.code in languages.READ_FROM and (why := languages.probe(out_cbz.parent)):  # (before any GPU work)
         print(f"REFUSED: {why}", file=sys.stderr, flush=True)
         sys.exit(2)

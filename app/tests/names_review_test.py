@@ -52,6 +52,7 @@ def shared(tmp):
     g = tmp / "series.json"
     g.write_text(json.dumps({"ペッパー": "Pepper", "カイエン": "Kaien", "コモナ": "Komona"}, ensure_ascii=False))
     os.chmod(g, 0o640)
+    mode = g.stat().st_mode & 0o777  # (0o640; Windows keeps 0o666: it has only a read-only flag)
     job = make_job(tmp / "job", ["カイエン", "コモナ"], SCRIPT, g)
     got = chapters.learned_names(job, g)
     expect("the names the chapter added, as the glossary has them, the owner's own left out",
@@ -137,7 +138,7 @@ def shared(tmp):
     expect("a correction and a name taken out are saved, the rest as it was",
            moved == [] and have == {"ペッパー": "Pepper", "カイエン": "Cayenne"})
     expect("the file keeps its mode, no temporary file is left",
-           g.stat().st_mode & 0o777 == 0o640 and not (tmp / "series.json.tmp").exists())
+           g.stat().st_mode & 0o777 == mode and not (tmp / "series.json.tmp").exists())
     before = g.read_bytes()
     expect("a name changed since it was shown: refused, nothing written",
            chapters.fix_names(g, {"カイエン": ["Kaien", "Cayen"], "ペッパー": ["Pepper", "Peppa"]}) == ["カイエン"]

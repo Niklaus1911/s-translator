@@ -345,9 +345,10 @@ def run_job(root, cbz):
         elif not mine:  # (a job from before reservations, nothing in the way: its names taken now)
             write_whole(rep, f"{cbz.name}\nnot finished yet\njob: {jid}\n")
     if out is None:
-        def fits(name):  # (its .part file and its report's temp file within the file system's name limit)
-            return max(runtime_os.name_length(name + ".part"),
-                       runtime_os.name_length(report_of(Path(name), s["to"]).name + ".tmp")) <= 255
+        def fits(name):  # (its .part file and its report's temp file within the file system's limits)
+            part, tmp = name + ".part", report_of(Path(name), s["to"]).name + ".tmp"
+            return (max(runtime_os.name_length(part), runtime_os.name_length(tmp)) <= 255
+                    and not any(runtime_os.path_too_long(root / "outbox" / f) for f in (part, tmp)))
 
         def name_for(k):  # (numbered from 2; a name too long for that gets a short one)
             name = f"{cbz.stem}{end}" if k == 1 else f"{cbz.stem} ({k}){end}"

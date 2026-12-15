@@ -25,6 +25,30 @@ def name_length(name):
     return len(name.encode("utf-16-le", "surrogatepass")) // 2 if WINDOWS else len(os.fsencode(name))
 
 
+MAX_PATH = 260  # Windows' path limit, its closing NUL included, where long paths are off
+_LONG_PATHS = []
+
+
+def long_paths():
+    """Whether paths may pass MAX_PATH here: always elsewhere; on Windows, the system's LongPathsEnabled (Python
+    itself is long-path aware). Read once."""
+    if not WINDOWS:
+        return True
+    if not _LONG_PATHS:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\FileSystem") as key:
+                _LONG_PATHS.append(winreg.QueryValueEx(key, "LongPathsEnabled")[0] == 1)
+        except (ImportError, OSError):
+            _LONG_PATHS.append(False)
+    return _LONG_PATHS[0]
+
+
+def path_too_long(path):
+    """Whether a file can't be made at path because the whole path passes Windows' 260 characters."""
+    return not long_paths() and len(str(Path(path).absolute())) >= MAX_PATH
+
+
 def lock(file, blocking=True):
     """Exclusive lock on a dedicated, writable lock file. Closing its handle also releases the lock."""
     if not WINDOWS:

@@ -87,8 +87,8 @@ def out_problem(ch, chapters):
     there too; another chapter's input is there, or ch's input is another's translation (file_clash); or someone
     else's file is there (a raw named like a translation into a language the app reads: languages.stranger)."""
     others = [c for c in chapters if c is not ch]
-    if languages.too_long(ch.out):
-        return "its translation's file name would be too long (for this language's name in it)"
+    if (why := languages.too_long(ch.out)):
+        return f"its translation's {why}" + (" (for this language's name in it)" if why.startswith("file") else "")
     if (o := next((c for c in others if c.out == ch.out), None)) is not None:
         return f"its translation would be saved as {ch.out.name}, like {o.label}'s"
     if (o := file_clash(ch, others)) is not None:
