@@ -5,6 +5,7 @@ Run from app/: .venv/bin/python -I tests/fast_erase_test.py
 """
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -123,6 +124,35 @@ def compositing():
     print("  ok   overlapping masks and clipping to a balloon never soften the type itself")
 
 
+def connected_gradient():
+    # A fit can be good on the sampled ring while drifting across the text box. That makes the
+    # residual connect the text to the whole box, so the component-share guard must recover only
+    # the pixels close to the known glyph core.
+    H, W = 180, 240
+    y, x = np.mgrid[:H, :W]
+    page = np.stack((60 + .06 * x + .02 * y,
+                     120 + .08 * x + .05 * y,
+                     160 + .10 * x + .05 * y), 2).clip(0, 255).astype(np.uint8)
+    glyph = np.zeros((H, W), bool)
+    glyph[70:105, 95:102] = glyph[70:105, 113:120] = True
+    page[glyph] = 0
+    box = {"box_i": [84, 64, 130, 111]}
+    calls = []
+
+    def drifting_fit(rgb, ring, target):
+        calls.append(target is ring)
+        # The first call makes the fitted surface drift through the local box. The second call
+        # still reports a clean sample, matching the acceptance checks in the real fitter.
+        return (rgb[ring].copy() if target is ring else np.zeros((target.sum(), 3), np.uint8)), 0
+
+    with patch.object(erase, "fit_gradient", drifting_fit):
+        out, mask, log = erase.ours(page, [box], glyph, [], None)
+    assert calls == [False, True]
+    assert log[0]["method"] == "gradient" and mask[glyph].all()
+    assert np.array_equal(out[~mask], page[~mask])
+    print("  ok   a gradient residual that joins the box still keeps the glyph and its local margin")
+
+
 def merged_regions():
     # The first two overlap by exactly 80%. The third overlaps 9/12 of their union:
     # using the first mask's stale size (10) would incorrectly merge it too. The final
@@ -193,6 +223,7 @@ def panels():
 if __name__ == "__main__":
     outlines()
     compositing()
+    connected_gradient()
     merged_regions()
     panels()
     print("all passed")
