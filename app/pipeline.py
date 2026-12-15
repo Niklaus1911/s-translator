@@ -890,7 +890,7 @@ def main(argv):
     except ValueError as e:
         ap.error(str(e))
     if (why := target.problem(a.translator == "hymt")):  # (before any GPU work: the letterer would fail every page)
-        print(f"FAILED: {why}", file=sys.stderr)
+        print(f"REFUSED: {why}", file=sys.stderr, flush=True)  # (REFUSED: cli.py and the runner say why)
         sys.exit(2)
     names_unused = bool(a.names) and target.code != "en"  # (its names are English: not for another language yet,
     if names_unused:                                       # nor learned into)
@@ -922,8 +922,11 @@ def main(argv):
         if langs - {target.code}:
             ap.error(f"--script is a translation into {', '.join(sorted(langs))}, not {target.code} (--to)")
     if languages.stranger(out_cbz, target.code):  # (a raw named like the translation: never written over)
-        print(f"FAILED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
-              file=sys.stderr)
+        print(f"REFUSED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
+              file=sys.stderr, flush=True)
+        sys.exit(2)
+    if target.code in languages.READ_FROM and (why := languages.probe(out_cbz.parent)):  # (before any GPU work)
+        print(f"REFUSED: {why}", file=sys.stderr, flush=True)
         sys.exit(2)
     # one run at a time on a job folder: reletter.py (the owner's fixes, desktop app) takes the same lock, so a
     # page is never lettered again while this run deletes, writes or packs the pages (held until the run ends)
@@ -1421,7 +1424,7 @@ def main(argv):
         try:
             languages.publish(tmp_cbz, out_cbz, target.code, shown)
         except FileExistsError as e:
-            say(f"FAILED: {e}")  # (on the console, --private or not: it says where each file is)
+            say(f"REFUSED: {e}")  # (the console, private or not: cli.py and the runner say why)
             sys.exit(2)
     else:
         os.replace(tmp_cbz, out_cbz)

@@ -6,7 +6,7 @@ from pathlib import Path
 from chapters import (BADGE, DEFAULT_OPTS, DONE, EXISTS, FAILED, KEEP_LOG, PHASE_TEXT, QUEUED, REFUSED,  # noqa: F401
                       ROOT, RUNNING, STAGE_TEXT, STAGES, STATE_TEXT, STEPS, STOPPED, STOPPING, WORKING, ZIP_ERRORS,
                       Chapter, Page, carry, chips, deepseek_key, fix_names, glossary_problem, input_pages, out_problem,
-                      job_busy, job_pages, learned_names, provider, set_provider, stamp, tilde, time_left)
+                      job_busy, job_pages, learned_names, one_pass, provider, set_provider, stamp, tilde, time_left)
 from gui_qt import Qt, QtCore, QtGui
 
 THUMB_W, THUMB_H = 120, 170  # the Pages panel's thumbnails

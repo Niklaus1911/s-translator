@@ -351,7 +351,8 @@ def typography(text: str) -> str:
     return "".join(out)
 
 
-CLOSE = set("、。，．,.!！?？:：;；)）」』】〕〉》…‥ー～〜ゃゅょっャュョッァィゥェォぁぃぅぇぉ・%％\u201d\u2019")
+CLOSE = set("、。，．,.!！?？:：;；)）」』】〕〉》］｝〗〙…‥ー～〜ゃゅょっャュョッァィゥェォぁぃぅぇぉゎヵヶ々ゝゞヽヾ・%％"
+            "\u201d\u2019")
 OPEN = set("「『（【〔〈《(\u201c\u2018")
 
 
@@ -362,14 +363,18 @@ def units(text):
     "」" or "。"). Tibetan: a syllable each, with the ་ or ། after it (the last one may have none)."""
     pieces = re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|[\u0F00-\u0F0A\u0F0C\u0F0E-\u0FFF]+[་།]*|[་།]+|.", text) \
         if LANG.script == "tibetan" \
-        else re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|.", text)
+        else re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|\u2014+|.", text)  # (—— one mark: never split)
     out, space, carry = [], False, ""
     for q in pieces:
         if q.isspace():
             space = True
             continue
-        if q in CLOSE and out and not space:
+        if q in CLOSE and carry:  # (「……」: with the opening mark it follows, in their order)
+            carry += q
+            continue
+        if q in CLOSE and out:  # (even after a space: no line starts with it)
             out[-1][0] += q
+            space = False
             continue
         if q in OPEN:
             carry += q
@@ -400,6 +405,16 @@ def parse_words(text: str):
             style = "e"
         if w2:
             words.append((w2.upper() if LANG.code == "en" else LANG.upper(w2), "n" if LANG.rtl else style))
+    if LANG.code != "en":  # (French sets ? ! : ; » off by a space, « too: a mark stays with its word, never a line's)
+        out = []
+        for w, st in words:
+            if out and out[-1][0] in ("«", "‹"):
+                out[-1] = (out[-1][0] + " " + w, st)
+            elif out and all(c in "?!:;»›…‽" for c in w):
+                out[-1] = (out[-1][0] + " " + w, out[-1][1])
+            else:
+                out.append((w, st))
+        words = out
     return words
 
 

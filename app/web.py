@@ -54,8 +54,8 @@ import edits  # noqa: E402
 import qr  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, fix_names, glossary_problem,
-                      input_pages, into, job_busy, job_pages, learned_names, out_problem, provider, same_file,
-                      stamp, tilde)
+                      input_pages, into, job_busy, job_pages, learned_names, one_pass, out_problem, provider,
+                      same_file, stamp, tilde)
 from pipeline import LIMITS, natural  # noqa: E402
 
 HOME = Path.home() / "s-translator-jobs" / "web"
@@ -394,12 +394,17 @@ class Library:
         opts, wrong = self.chapter_opts()
         if wrong:
             return
+        with one_pass():  # (each path resolved once: a pass over a long list)
+            self._follow(opts)
+
+    def _follow(self, opts):
         for ch in self.chapters:
             new = {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}
             if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == new:
                 continue
-            if out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new),
-                           [c for c in self.chapters if c is not ch]) is not None:
+            if out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new), [c for c in self.chapters
+                                                                                  if c is not ch]) is not None \
+                    or self.leaks(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new)):
                 continue  # (it keeps its own, and doesn't start with them: next())
             self.give_opts(ch, new)
             if not ch.force:
@@ -416,6 +421,14 @@ class Library:
         if names:  # (the names its job added to this glossary: none known until the job is found)
             ch.recount_learned(unknown=0)
 
+    def leaks(self, ch):
+        """Whether a chapter's translation is a link that leads out of every --browse folder: never taken, read or
+        sent (a language chosen since it was added names another file)."""
+        try:
+            return ch.out.is_symlink() and not any(ch.out.resolve().is_relative_to(r) for r in self.roots)
+        except (OSError, RuntimeError):
+            return True
+
     def apply(self, ch):
         """Use the current settings: for a chapter that has run (stopped or finished)."""
         opts, wrong = self.chapter_opts()
@@ -427,6 +440,8 @@ class Library:
         if (why := out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new),
                                [c for c in self.chapters if c is not ch])) is not None:
             raise Refused(f"Not with these settings: {why}")
+        if self.leaks(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new)):
+            raise Refused("Not with these settings: its translation links outside the browsable folder")
         self.give_opts(ch, new)
         if ch.state in (DONE, EXISTS, REFUSED):
             ch.state, ch.force, ch.note = (EXISTS, False, "") if ch.out.exists() else (QUEUED, False, "")
@@ -661,7 +676,7 @@ class Library:
                 dirs.append({"name": e.name, "pages": pages_in(e.path)})
             elif e.is_file() and Path(e.name).suffix.lower() in (".cbz", ".zip"):
                 files.append({"name": e.name, "size": e.stat().st_size,
-                              "translation": languages.is_output(e.name)})
+                              "translation": languages.is_output(e.path)})
         rel = "" if d == base else str(d.relative_to(base))
         return {"root": int(root), "name": base.name or "/", "path": rel, "dirs": dirs[:2000], "files": files[:2000],
                 "pages": pages_in(d), "single": len(self.roots) == 1}
@@ -935,7 +950,7 @@ class Library:
             key = (tuple(ch.paths), str(ch.out), stamp(ch.out))
             t_in, k_in, pages = ch.inputs_seen or (0, None, None)
             if pages is None or k_in != key or now - t_in > 10:
-                pages = input_pages(ch.paths, ch.out)
+                pages = input_pages(ch.paths, Path("/nonexistent.en.cbz") if self.leaks(ch) else ch.out)
                 ch.inputs_seen = (now, key, pages)
         ch.scan = (now, pages)
         return pages
@@ -1395,7 +1410,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def download(self, cid):
         """The chapter's .en.cbz, as a file to keep."""
         with self.lib.lock:
-            out = self.lib.by_id(cid).out
+            ch = self.lib.by_id(cid)
+            out, leaks = ch.out, self.lib.leaks(ch)
+        if leaks:
+            return self.fail(404, "The translation links outside the browsable folder")
         try:
             fh = open(out, "rb")
         except OSError:

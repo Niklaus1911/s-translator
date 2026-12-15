@@ -70,7 +70,7 @@ def die_with_parent():
 
 def write_whole(path, text):
     tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w") as f:
+    with open(tmp, "w", errors="surrogateescape") as f:  # (an inbox name that isn't UTF-8 is written as it is)
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
@@ -155,7 +155,7 @@ def settings(root, cbz=None):
         if f is not None and f.exists():
             try:
                 got = json.loads(f.read_text())
-            except ValueError as e:
+            except (ValueError, RecursionError) as e:
                 raise ValueError(f"{f.name} is not valid JSON ({e})")
             except OSError as e:  # (unreadable: as bad as wrong, and never better by trying again)
                 raise ValueError(f"{f.name} can't be read ({e.strerror or e})")
@@ -167,9 +167,24 @@ def settings(root, cbz=None):
             raise ValueError(f"{k!r}: {s[k]!r} can't be used")
     if s["to"] not in languages.LANGS:
         raise ValueError(f'"to": {s["to"]!r} is not a language offered (languages.py)')
-    if s["translator"] == "hymt" and not languages.LANGS[s["to"]].offline:
-        raise ValueError(languages.LANGS[s["to"]].problem(offline=True))
+    if (why := languages.LANGS[s["to"]].problem(s["translator"] == "hymt")):  # (offline, its font, FriBiDi)
+        raise ValueError(why)
     return s
+
+
+def last_refusal(path):
+    """The reason in the pipeline's "REFUSED: " line in a console log's last run (after its last "--- " line),
+    or None."""
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    for ln in reversed(lines):
+        if ln.startswith("--- "):
+            return None
+        if ln.startswith("REFUSED: "):
+            return ln.removeprefix("REFUSED: ")
+    return None
 
 
 def job_id(cbz, private, to="en"):
@@ -243,6 +258,7 @@ def report(root, cbz, work, out, code, s, attempts):
     else:
         lines.append(f"output: {out.name}" if out.exists() else f"no output ({code})" if isinstance(code, str) else
                      f"no output (pipeline exit {code})")
+    lines.append(f"job: {work.parent.name}")  # (as its reservation had it: a job run again keeps its names)
     rep = report_of(out, s["to"])
     write_whole(rep, "\n".join(lines) + "\n")
     return rep
@@ -251,6 +267,7 @@ def report(root, cbz, work, out, code, s, attempts):
 def report_of(out, to):
     """The report beside an output: <name>.report.txt for <name>.en.cbz, <name>.fr.report.txt for <name>.fr.cbz."""
     return out.with_name((out.name[:-len(".en.cbz")] if to == "en" else out.name[:-len(".cbz")]) + ".report.txt")
+
 
 
 def run_job(root, cbz):
@@ -344,8 +361,9 @@ def run_job(root, cbz):
         log(root, f"{jid}: finished (exit {code})" + ("" if s["private"] else f" -> {out.name}, {rep.name}"))
         move_aside(cbz, root / "done")
     elif code in (2, 5):  # over pipeline.LIMITS, or refused (a raw where the translation would go): retrying won't help
-        report(root, cbz, work / "job", out, "refused: see console.log in its work folder" if code == 2 else
-               "refused: over the size limits", s, attempts)
+        why = last_refusal(work / "console.log") if code == 2 else "over the size limits"
+        report(root, cbz, work / "job", out, f"refused: {why}" if why else
+               f"refused: see work/{jid}/console.log", s, attempts)
         log(root, f"{jid}: refused (exit {code}); moved to failed/")
         move_aside(cbz, root / "failed")
     else:
@@ -427,7 +445,7 @@ def main(argv):
                 (root / "outbox").mkdir(exist_ok=True)
                 write_whole(rep, f"{cbz.name}\nnot translated: its settings can't be used: {e}\n")
                 where = "see its report in outbox/"
-            except OSError:  # (a name too long even for that: the log says it, and the file still moves on)
+            except Exception:  # (a name too long even for that: the log says it)
                 where = "no report: its name is too long"
             log(root, f"an inbox file's settings can't be used; moved to failed/ ({where})")
             aside(cbz, "failed")

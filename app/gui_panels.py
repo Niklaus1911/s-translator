@@ -249,6 +249,20 @@ class Card(QtWidgets.QFrame):
         self.elide()
 
 
+class WheelSafeCombo(QtWidgets.QComboBox):
+    """A combo box the mouse wheel changes only once it has focus: scrolling the settings past it leaves it as it
+    is (the wheel goes on to the scroll area)."""
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, e):
+        if self.hasFocus():
+            super().wheelEvent(e)
+        else:
+            e.ignore()
+
+
 class Options(QtWidgets.QWidget):
     """The settings for the chapters added next and every chapter not started yet (and for the selected ones,
     started or not, with its button)."""
@@ -284,7 +298,7 @@ class Options(QtWidgets.QWidget):
         v.addWidget(hint("About a sixth quicker · a small drawing beside the text can smear"))
 
         v.addWidget(section("Translation"))
-        self.target = QtWidgets.QComboBox()
+        self.target = WheelSafeCombo()
         self.target.setToolTip("The language the chapters are translated into, with either translator. Each language "
                                "is a translation of its own: name.fr.cbz, name.ja.cbz…")
         self.target.setAccessibleName("Translate into")

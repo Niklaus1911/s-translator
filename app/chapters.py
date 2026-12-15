@@ -2,6 +2,7 @@
 the command that translates it and what the command says while it runs (Chapter); its pages as far as they have
 come (Page), read from the job folder as the pipeline leaves it (job_pages) or, without a job, from the input and
 the .en.cbz (input_pages). Shared by the desktop app (gui_*.py) and the web app (web.py)."""
+import contextlib
 import fcntl
 import json
 import os
@@ -43,9 +44,32 @@ ZIP_ERRORS = (OSError, EOFError, KeyError, ValueError, RuntimeError, NotImplemen
 KEEP_LOG = 300  # lines of the command's messages kept per chapter
 
 
+_PASS = {"seen": None}  # one_pass(): what was worked out once, for a pass over the whole list
+
+
+@contextlib.contextmanager
+def one_pass():
+    """While it lasts, each path is resolved, and each chapter's output worked out, once (follow_settings checks
+    every waiting chapter against all the others: a resolve per pair took seconds with a few hundred)."""
+    _PASS["seen"] = {}
+    try:
+        yield
+    finally:
+        _PASS["seen"] = None
+
+
+def memo(key, make):
+    seen = _PASS["seen"]
+    if seen is None:
+        return make()
+    if key not in seen:
+        seen[key] = make()
+    return seen[key]
+
+
 def same_file(a, b):
     try:
-        return Path(a).resolve() == Path(b).resolve()
+        return memo(("resolve", str(a)), Path(a).resolve) == memo(("resolve", str(b)), Path(b).resolve)
     except (OSError, RuntimeError):
         return False
 
@@ -403,8 +427,9 @@ class Chapter:
 
     @property
     def out(self):
-        return cli.output_path(self.stem, Path(self.folder), out_dir=self.opts["out_dir"] or None,
-                               target=self.opts.get("target") or "en")
+        key = (self.stem, str(self.folder), self.opts["out_dir"] or None, self.opts.get("target") or "en")
+        return memo(("out",) + key, lambda: cli.output_path(self.stem, Path(self.folder), out_dir=key[2],
+                                                            target=key[3]))
 
     def to_json(self):
         return {k: getattr(self, k) for k in self.SAVED} | {"log": self.log[-KEEP_LOG:]}
@@ -448,6 +473,7 @@ class Chapter:
             run["done"] = s
         elif s.startswith("REFUSED:"):
             run["refused"] = s.removeprefix("REFUSED:").strip().removesuffix("Nothing was translated.").strip(" .")
+            run["nothing"] = s.endswith("Nothing was translated.")  # (else: an output refused, see its reason)
         elif s.startswith("FAILED"):
             m = re.match(r"FAILED \(pipeline exit (-?\d+)\)", s)
             run["failed"] = f"The pipeline stopped with an error (exit {m.group(1)})" if m else s
@@ -505,7 +531,8 @@ class Chapter:
         elif not crashed and code == 0 and run.get("skipped") and self.out.exists():
             self.state, self.note = EXISTS, ""
         elif not crashed and code == 2 and run.get("refused"):
-            self.state, self.note = REFUSED, f"Refused: {run['refused']}. Nothing was translated."
+            self.state, self.note = REFUSED, f"Refused: {run['refused']}." + (
+                " Nothing was translated." if run.get("nothing", True) else "")
         elif stopped or (not crashed and code == 130):
             self.state, self.note = STOPPED, "Resume continues where it stopped."  # (how far: the row's meter)
         else:

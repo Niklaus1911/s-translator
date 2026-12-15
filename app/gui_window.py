@@ -10,8 +10,8 @@ from pathlib import Path
 import cli
 import edits  # (the owner's fixes to a translation; standard library only)
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STAGES, STATE_TEXT, STOPPED,
-                      STOPPING, Chapter, carry, deepseek_key, first_page, input_pages, job_pages, out_problem, stamp,
-                      tilde, time_left)
+                      STOPPING, Chapter, carry, deepseek_key, first_page, input_pages, job_pages, one_pass,
+                      out_problem, stamp, tilde, time_left)
 from gui_look import ICON, icon, label, restyle, tones
 from gui_panels import ACTIONS, Card, Empty, NamesReview, Options, PagesView, shown
 from gui_qt import Qt, QtCore, QtDBus, QtGui, QtNetwork, QtWidgets
@@ -589,23 +589,24 @@ class Main(QtWidgets.QMainWindow):
         opts, wrong = self.options.get()
         kept, lost = [], []
         if not wrong:
-            for ch in self.chapters:
-                if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == {**DEFAULT_OPTS, **opts}:
-                    continue
-                if keep_typed and self.viewer is not None and self.viewer.has_drafts(ch):
-                    continue  # (it keeps its settings, and next() says why it doesn't start)
-                new = Chapter(ch.label, ch.paths, ch.stem, ch.folder, dict(opts))
-                if out_problem(new, [c for c in self.chapters if c is not ch]) is not None:
-                    kept.append(ch.label)  # (it keeps its own, and doesn't start with them: next())
-                    continue
-                if self.give_opts(ch, new.opts):
-                    lost.append(ch.label)
-                if not ch.force:  # (another output folder: already translated there, or not)
-                    ch.state = EXISTS if ch.out.exists() else QUEUED
-            self.refresh()
-            if kept:
-                self.statusBar().showMessage(f"{', '.join(kept)}: kept {'its' if len(kept) == 1 else 'their'} "
-                                             "settings (the output would clash with another chapter's)", 8000)
+            with one_pass():  # (each path resolved once: this runs at each keystroke in the settings)
+                for ch in self.chapters:
+                    if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == {**DEFAULT_OPTS, **opts}:
+                        continue
+                    if keep_typed and self.viewer is not None and self.viewer.has_drafts(ch):
+                        continue  # (it keeps its settings, and next() says why it doesn't start)
+                    new = Chapter(ch.label, ch.paths, ch.stem, ch.folder, dict(opts))
+                    if out_problem(new, [c for c in self.chapters if c is not ch]) is not None:
+                        kept.append(ch.label)  # (it keeps its own, and doesn't start with them: next())
+                        continue
+                    if self.give_opts(ch, new.opts):
+                        lost.append(ch.label)
+                    if not ch.force:  # (another output folder: already translated there, or not)
+                        ch.state = EXISTS if ch.out.exists() else QUEUED
+                self.refresh()
+                if kept:
+                    self.statusBar().showMessage(f"{', '.join(kept)}: kept {'its' if len(kept) == 1 else 'their'} "
+                                                 "settings (the output would clash with another chapter's)", 8000)
         return lost
 
     def give_opts(self, ch, opts):
