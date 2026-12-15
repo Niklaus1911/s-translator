@@ -539,16 +539,21 @@ def glossary_lock(path):
 
 
 def write_glossary(p, names):
-    """A names glossary written whole or not at all, keeping the file's permissions."""
-    tmp = p.with_name(p.name + ".tmp")
+    """A names glossary written whole or not at all, keeping the file's permissions. The temporary file is one this
+    call made (a new name, created exclusively): only that one is ever removed, never a file someone else left."""
+    import tempfile
+    fd, name = tempfile.mkstemp(prefix=p.name + ".", suffix=".tmp", dir=p.parent)
+    tmp = Path(name)
     try:
-        tmp.write_text(json.dumps(names, ensure_ascii=False, indent=1), encoding="utf-8")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(names, ensure_ascii=False, indent=1))
         os.chmod(tmp, p.stat().st_mode & 0o777)
         runtime_os.replace(tmp, p)
     finally:
-        if runtime_os.WINDOWS and tmp.exists():  # (a read-only glossary's copy: Windows won't delete it as it is)
-            os.chmod(tmp, 0o600)
-        tmp.unlink(missing_ok=True)
+        if tmp.exists():
+            if runtime_os.WINDOWS:  # (a read-only glossary's copy: Windows won't delete it as it is)
+                os.chmod(tmp, 0o600)
+            tmp.unlink()
 
 
 EARLIER_PAGES, EARLIER_LINES = 8, 120  # a page's context: at most this many earlier pages, and balloons in them

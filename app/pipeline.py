@@ -264,7 +264,9 @@ class Progress:
 # boxed is read whole (make_crops.unread_line). Erase 7: preserve protected regions and reject unsafe tight
 # punctuation masks. Resume a revision-6 job from erasing, retaining its read results.
 STEP_REVS = {"read": 4, "erase": 7}
-IMAGE_OPTS = ("art", "flux_steps", "private")  # what reading and erasing depend on: a change starts the job over
+IMAGE_OPTS = ("art", "flux_steps", "private", "glyph")  # what reading and erasing depend on: a change starts over
+# ("glyph": "directml" when Windows' DirectML reads the glyphs, its masks a hair from PyTorch's; absent otherwise,
+# so a CPU job, and every Linux job, records what it always did)
 LETTER_OPTS = ("format",)        # what only the lettered pages depend on: a change letters them again
 # every other option is the translation's: a change translates again, keeping the pages read and erased
 
@@ -1041,6 +1043,12 @@ def _main(argv, stack):
             "target": target.code,
             "private": a.private, "names": sha256_of([a.names]) if a.names else None,
             "script": sha256_of([a.script]) if a.script else None}
+    try:
+        directml = dml_runtime.requested()
+    except dml_runtime.DirectMLError:  # (a damaged selection: DirectML was chosen; reading it fails with the reason)
+        directml = True
+    if directml:
+        opts["glyph"] = "directml"
     sha = sha256_of(a.inputs)
     try:  # the glossary as it is now: the job records it, and on resume a glossary that only gained names since
         names_now = json.loads(Path(a.names).read_text(encoding="utf-8-sig")) if a.names else None  # (learned) is no other setting
@@ -1057,9 +1065,10 @@ def _main(argv, stack):
         old.setdefault("think", False)  # a job from before --think
         old.setdefault("flux_steps", 4 if old.get("art") == "flux" else None)  # ...and from before --flux-steps
         old.setdefault("target", "en")  # ...and from before --to
-        if meta is not None and (meta.get("sha256") != sha or any(old.get(k) != opts[k] for k in IMAGE_OPTS)
+        if meta is not None and (meta.get("sha256") != sha or any(old.get(k) != opts.get(k) for k in IMAGE_OPTS)
                                  or old["target"] != opts["target"]):  # (a job holds one language: its fixes, names)
-            print(f"{job} holds a job for another input, eraser, --flux-steps, --private setting or language; run "
+            print(f"{job} holds a job for another input, eraser, --flux-steps, --private setting, glyph backend or "
+                  "language; run "
                   "without --resume to start over", file=sys.stderr)
             sys.exit(3)
         was = meta.get("names_glossary") if meta else None

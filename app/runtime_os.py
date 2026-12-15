@@ -45,8 +45,9 @@ def long_paths():
 
 
 def path_too_long(path):
-    """Whether a file can't be made at path because the whole path passes Windows' 260 characters."""
-    return not long_paths() and len(str(Path(path).absolute())) >= MAX_PATH
+    """Whether a file can't be made at path because the whole path passes Windows' 260 characters (UTF-16 units,
+    as Windows counts them: a character outside the BMP is two)."""
+    return not long_paths() and len(str(Path(path).absolute()).encode("utf-16-le", "surrogatepass")) // 2 >= MAX_PATH
 
 
 def lock(file, blocking=True):

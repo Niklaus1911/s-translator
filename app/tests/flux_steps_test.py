@@ -89,6 +89,13 @@ def main():
         expect("a fast job from before the option resumes", run(*old_f) == "reached")
         new_f = job("fast", {"art": "lama", "flux_steps": None})
         expect("a fast job resumes", run(*new_f) == "reached")
+        # Windows' DirectML reads the glyphs a hair apart from PyTorch: a job never mixes the two
+        from unittest.mock import patch
+        with patch.object(pipeline.dml_runtime, "requested", return_value=True):
+            expect("a CPU job isn't resumed with DirectML glyphs (exit 3)", run(*new_f) == 3)
+            dml = job("fast_dml", {"art": "lama", "flux_steps": None, "glyph": "directml"})
+            expect("a DirectML job resumes with DirectML", run(*dml) == "reached")
+        expect("...and isn't resumed on the CPU (exit 3)", run(*dml) == 3)
     print("all passed" if not fails else f"{len(fails)} FAILED: {fails}")
     return 1 if fails else 0
 

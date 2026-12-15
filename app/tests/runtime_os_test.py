@@ -130,6 +130,12 @@ def staging(root):
         with patch.object(runtime_os, "long_paths", return_value=False):
             deep = root / ("d" * (runtime_os.MAX_PATH - len(str(root.absolute())) - 12)) / "ch.ja.cbz"
             assert "260" in languages.too_long(deep) and not languages.too_long(root / "ch.ja.cbz")
+            # Windows counts UTF-16 units: a character outside the BMP is two
+            fits = root / ("d" * (runtime_os.MAX_PATH - len(str(root.absolute())) - 2))
+            assert not runtime_os.path_too_long(fits) and runtime_os.path_too_long(fits.with_name(fits.name[:-1] + "😀"))
+            # a short name in a deep folder: the staging names (31 characters) must fit too, not just its own
+            folder = root / ("f" * (runtime_os.MAX_PATH - len(str(root.absolute())) - 32))
+            assert len(str((folder / "a.ja.cbz.part").absolute())) < runtime_os.MAX_PATH and languages.too_long(folder / "a.ja.cbz")
         pages, metadata = pipeline.unpack([source], dest)
         assert metadata == pipeline.unpack_others([source]) == [("ComicInfo.xml", b"metadata")]
         assert len({p["file"].lower() for p in pages}) == len(names)

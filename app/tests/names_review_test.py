@@ -138,7 +138,7 @@ def shared(tmp):
     expect("a correction and a name taken out are saved, the rest as it was",
            moved == [] and have == {"ペッパー": "Pepper", "カイエン": "Cayenne"})
     expect("the file keeps its mode, no temporary file is left",
-           g.stat().st_mode & 0o777 == mode and not (tmp / "series.json.tmp").exists())
+           g.stat().st_mode & 0o777 == mode and not list(tmp.glob("series.json*.tmp")))
     before = g.read_bytes()
     expect("a name changed since it was shown: refused, nothing written",
            chapters.fix_names(g, {"カイエン": ["Kaien", "Cayen"], "ペッパー": ["Pepper", "Peppa"]}) == ["カイエン"]

@@ -214,7 +214,8 @@ def too_long(path):
     part = Path(path).with_name(Path(path).name + ".part")
     if runtime_os.name_length(part.name) > 255:
         return "file name would be too long"
-    if runtime_os.path_too_long(part):
+    # (publish also gives it, or the file there, a staging name of its own in the folder: .incoming, .previous)
+    if any(runtime_os.path_too_long(p) for p in (part, part.with_name(".s-translator-00000000.previous"))):
         return ("path would be too long for Windows (over 260 characters): use a shorter folder or name, or turn on "
                 "Windows' long paths")
     return None
