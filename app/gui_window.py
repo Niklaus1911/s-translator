@@ -10,8 +10,8 @@ from pathlib import Path
 import cli
 import edits  # (the owner's fixes to a translation; standard library only)
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STAGES, STATE_TEXT, STOPPED,
-                      STOPPING, Chapter, carry, deepseek_key, first_page, input_pages, job_pages, stamp, tilde,
-                      time_left)
+                      STOPPING, Chapter, carry, deepseek_key, first_page, input_pages, job_pages, out_problem, stamp,
+                      tilde, time_left)
 from gui_look import ICON, icon, label, restyle, tones
 from gui_panels import ACTIONS, Card, Empty, NamesReview, Options, PagesView, shown
 from gui_qt import Qt, QtCore, QtDBus, QtGui, QtNetwork, QtWidgets
@@ -552,6 +552,9 @@ class Main(QtWidgets.QMainWindow):
                             f"{label_}: would be saved as {tilde(ch.out)}, like {other.label} (choose another output "
                             "folder)")
                 continue
+            if (why := out_problem(ch, self.chapters)) is not None:
+                msgs.append(f"{label_}: {why} (one would be written over: choose another output folder)")
+                continue
             if ch.out.exists():
                 ch.state = EXISTS
             self.chapters.append(ch)
@@ -578,7 +581,7 @@ class Main(QtWidgets.QMainWindow):
         if lost:
             self.tell("\n".join(map(self.dropped_note, lost)))
 
-    def follow_settings(self):
+    def follow_settings(self, keep_typed=False):
         """The settings go to every chapter not started yet (waiting or already translated before it was added,
         and never run here: launch() logs a start line), so what the panel shows is what they run with; chapters
         that have run keep theirs (their job was made with them), unless Use for the selected chapters gives them
@@ -589,9 +592,11 @@ class Main(QtWidgets.QMainWindow):
             for ch in self.chapters:
                 if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == {**DEFAULT_OPTS, **opts}:
                     continue
+                if keep_typed and self.viewer is not None and self.viewer.has_drafts(ch):
+                    continue  # (it keeps its settings, and next() says why it doesn't start)
                 new = Chapter(ch.label, ch.paths, ch.stem, ch.folder, dict(opts))
-                if any(c is not ch and c.out == new.out for c in self.chapters):
-                    kept.append(ch.label)  # (it keeps its own: Use for the selected chapters says why)
+                if out_problem(new, [c for c in self.chapters if c is not ch]) is not None:
+                    kept.append(ch.label)  # (it keeps its own, and doesn't start with them: next())
                     continue
                 if self.give_opts(ch, new.opts):
                     lost.append(ch.label)
@@ -607,7 +612,9 @@ class Main(QtWidgets.QMainWindow):
         """The chapter takes these settings; when they give it another job (cli.job_dir: mode, FLUX's steps,
         private), the English typed for the old job in the page viewer goes. True if some did."""
         lost = False
-        if any(ch.opts[k] != opts[k] for k in ("mode", "flux_steps", "private")):
+        if any(ch.opts.get(k) != opts.get(k) for k in ("mode", "flux_steps", "private", "target")):
+            if self.viewer is not None:
+                self.viewer.capture()  # (the field on show counts too: it is said to be dropped, never silently)
             lost = self.viewer is not None and self.viewer.forget(ch) > 0  # (typed for the old job's translation)
             ch.job, ch.job_future, ch.scan = None, None, None
         names = ch.opts["names"] != opts["names"]
@@ -631,8 +638,8 @@ class Main(QtWidgets.QMainWindow):
             if ch.state in (RUNNING, STOPPING):
                 continue
             new = Chapter(ch.label, ch.paths, ch.stem, ch.folder, dict(opts))
-            if any(c is not ch and c.out == new.out for c in self.chapters):
-                clash.append(f"{ch.label}: would be saved as {tilde(new.out)}, like another chapter in the list")
+            if (why := out_problem(new, [c for c in self.chapters if c is not ch])) is not None:
+                clash.append(f"{ch.label}: {why} (kept its own settings)")
                 continue
             if ch.opts != new.opts and self.give_opts(ch, new.opts):
                 lost.append(ch.label)
@@ -645,7 +652,8 @@ class Main(QtWidgets.QMainWindow):
 
     # --- the list's work: one command at a time
     def start(self):
-        self.active = True
+        self.follow_settings(keep_typed=True)  # (one that couldn't take the settings may now: a clash resolved since;
+        self.active = True                    # but never at the cost of English typed and not lettered)
         self.next()
         self.refresh()
 
@@ -657,11 +665,28 @@ class Main(QtWidgets.QMainWindow):
             self.active = False
             self.refresh()
             return
-        if not ch.opts["offline"] and not deepseek_key():  # (its pages would all be kept untranslated)
+        why = None
+        opts, wrong = self.options.get()
+        typed = not ch.log and self.viewer is not None and self.viewer.has_drafts(ch)
+        if not ch.log and wrong:  # (a chapter not started yet follows the settings: never with the last usable ones)
+            why = f"{wrong} Nothing was started: change the settings, then Translate."
+        elif not ch.log and ch.opts != {**DEFAULT_OPTS, **opts}:  # (it couldn't take them: follow_settings)
+            why = (f"{ch.label} keeps its earlier settings: English typed in its page viewer isn't lettered yet. "
+                   "Nothing was started: Letter again, or undo it, then Translate again."
+                   if typed else
+                   f"{ch.label} couldn't take the current settings: its translation would be written over another "
+                   "file. Nothing was started: choose another output folder, or remove one of them.")
+        elif (problem := out_problem(ch, self.chapters)) is not None:
+            why = f"{ch.label}: {problem}. Nothing was started: remove one of them, or choose another output folder."
+        elif not ch.opts["offline"] and not deepseek_key():  # (its pages would all be kept untranslated)
+            why = ("DeepSeek has no key, so its translations would fail. Add DEEPSEEK_API_KEY=… to the .env file "
+                   "in the repository, or give the chapters Hy-MT2 (offline).")
+        if why:
+            if typed and ch.state == QUEUED and ch.out.exists():  # (Translate again: back to translated, so the
+                ch.state, ch.force = EXISTS, False                  # page viewer can letter or undo what was typed)
             self.active = False
             self.refresh()
-            self.tell("DeepSeek has no key, so its translations would fail. Add DEEPSEEK_API_KEY=… to the .env file "
-                      "in the repository, or give the chapters Hy-MT2 (offline).")
+            self.tell(why)
             return
         self.launch(ch)
 
@@ -898,7 +923,8 @@ class Main(QtWidgets.QMainWindow):
             if ch.job_future is None:
                 ch.job_future = (pool or self.pool).submit(cli.job_dir, self.jobs, ch.label,
                                                            [Path(p) for p in ch.paths],
-                                                           cli.job_mode(ch.opts["mode"], ch.opts["flux_steps"]),
+                                                           cli.job_mode(ch.opts["mode"], ch.opts["flux_steps"],
+                                                                        ch.opts.get("target", "en")),
                                                            ch.opts["private"])
             elif ch.job_future.done():
                 if ch.job_future.exception() is None:

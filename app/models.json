@@ -702,5 +702,174 @@
   "git": "https://github.com/muscgab/manga-ocr-CPT",
   "rev": "3a267af89df14d4e399a3a7a82c924eb6eebf3fb",
   "license": "Apache-2.0 (the code; the model weights are CC BY-NC-SA 4.0)"
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansSC",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansSC.ttf": {
+    "size": 17772300,
+    "sha256": "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansTC",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosanstc/NotoSansTC%5Bwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansTC.ttf": {
+    "size": 11941968,
+    "sha256": "864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansJP",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansJP.ttf": {
+    "size": 9589900,
+    "sha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansKR",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosanskr/NotoSansKR%5Bwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansKR.ttf": {
+    "size": 10414588,
+    "sha256": "194018e6b2b293a7964f037b25c0249ce1418bc9ab3c971060a03aa57861e252"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansArabic",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosansarabic/NotoSansArabic%5Bwdth%2Cwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansArabic.ttf": {
+    "size": 844676,
+    "sha256": "63111b5b2e074dd48cc67692e0a2726d86ee94c1c37fe8598257b7b4e87e869e"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansHebrew",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosanshebrew/NotoSansHebrew%5Bwdth%2Cwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansHebrew.ttf": {
+    "size": 112640,
+    "sha256": "7ef36a2c3593758cdb622e1bdef4f84523e92fbc3ccc667438dd80ff54c2de88"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansDevanagari",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosansdevanagari/NotoSansDevanagari%5Bwdth%2Cwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansDevanagari.ttf": {
+    "size": 641944,
+    "sha256": "14ec4af41f27482216d1c2229f417ff9b1425e1babb014e57d1d40d03229853e"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansBengali",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosansbengali/NotoSansBengali%5Bwdth%2Cwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansBengali.ttf": {
+    "size": 463668,
+    "sha256": "dcd42978094e584a849c84a51450eeac40c8826057d566ea6d4b9627a403a05a"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansGujarati",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosansgujarati/NotoSansGujarati%5Bwdth%2Cwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansGujarati.ttf": {
+    "size": 672904,
+    "sha256": "9901d8552f1dd5d2c50dbd4caa6f6e174e74e8264f06594ab259ae6e7b1ac428"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansTelugu",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosanstelugu/NotoSansTelugu%5Bwdth%2Cwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansTelugu.ttf": {
+    "size": 888808,
+    "sha256": "e618af7bf999df192ed4f388eba2e563f2b5015034e9cbb317b5bd793bd7334d"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSansTamil",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosanstamil/NotoSansTamil%5Bwdth%2Cwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSansTamil.ttf": {
+    "size": 340668,
+    "sha256": "aa3a9b321f4b0bb2c40203ffbde9af89713227866e0e13f76e5b9eeea727cf88"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "lettering other languages than English: NotoSerifTibetan",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notoseriftibetan/NotoSerifTibetan%5Bwght%5D.ttf",
+  "license": "OFL-1.1",
+  "files": {
+   "NotoSerifTibetan.ttf": {
+    "size": 2063504,
+    "sha256": "060ec022b04c306de3f58d051fb0e1cf81a5b610c5910fbfc43bba154c057cda"
+   }
+  }
+ },
+ {
+  "dir": "fonts_noto",
+  "group": "fonts",
+  "for": "the OFL licence of the Noto fonts",
+  "url": "https://raw.githubusercontent.com/google/fonts/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/notosanssc/OFL.txt",
+  "license": "OFL-1.1",
+  "files": {
+   "OFL.txt": {
+    "size": 4388,
+    "sha256": "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9"
+   }
+  }
  }
 ]

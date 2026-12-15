@@ -6,6 +6,7 @@ import html
 from pathlib import Path
 
 import cli
+import languages
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STEPS, STOPPED, STOPPING,
                       THUMB_H, THUMB_W, chips, deepseek_key, fix_names, glossary_problem, learned_names, provider,
                       set_provider, thumbnail, tilde)
@@ -283,6 +284,18 @@ class Options(QtWidgets.QWidget):
         v.addWidget(hint("About a sixth quicker · a small drawing beside the text can smear"))
 
         v.addWidget(section("Translation"))
+        self.target = QtWidgets.QComboBox()
+        self.target.setToolTip("The language the chapters are translated into, with either translator. Each language "
+                               "is a translation of its own: name.fr.cbz, name.ja.cbz…")
+        self.target.setAccessibleName("Translate into")
+        for code, lg in languages.LANGS.items():
+            self.target.addItem(lg.native if lg.native == lg.name else f"{lg.native} · {lg.name}", code)
+        into = label("Translate into", size=0.95)
+        into.setBuddy(self.target)
+        self.target_note = label(size=0.9, muted=True, wrap=True)
+        v.addWidget(into)
+        v.addWidget(self.target)
+        v.addWidget(self.target_note)
         self.deepseek = QtWidgets.QToolButton()
         self.deepseek.setText("DeepSeek · online")
         self.offline = QtWidgets.QToolButton()
@@ -326,16 +339,18 @@ class Options(QtWidgets.QWidget):
                   self.bad_names):
             v.addWidget(w)
 
-        v.addWidget(section("Save the English CBZ"))
+        self.save_head = section("Save the English CBZ")  # (the language chosen: _changed)
+        v.addWidget(self.save_head)
         self.beside = QtWidgets.QRadioButton("Next to each chapter")
         self.beside.setToolTip("<name>.en.cbz in the chapter's own folder")
+        self.beside_hint = hint("name.en.cbz in the chapter's folder")
         self.infolder = QtWidgets.QRadioButton("In one folder")
         self.out_dir = QtWidgets.QLineEdit()
         self.out_dir.setPlaceholderText("a folder")
         self.out_dir.textChanged.connect(self.out_dir.setToolTip)
         row = self.with_button(self.out_dir, "folder-open", "Choose the folder", self.pick_out)
         row.layout().setContentsMargins(27, 0, 0, 0)
-        for w in (self.beside, hint("name.en.cbz in the chapter's folder"), self.infolder, row):
+        for w in (self.beside, self.beside_hint, self.infolder, row):
             v.addWidget(w)
 
         v.addWidget(section("Logs and disk"))
@@ -368,6 +383,7 @@ class Options(QtWidgets.QWidget):
             w.toggled.connect(self._changed)
         for w in (self.about, self.names, self.out_dir):
             w.textChanged.connect(self._changed)
+        self.target.currentIndexChanged.connect(lambda _: self._changed())
         self.infolder.clicked.connect(lambda: self.out_dir.text().strip() or self.pick_out())
         self.retheme()
 
@@ -407,6 +423,15 @@ class Options(QtWidgets.QWidget):
         self.provider_b.setText(f"Provider: {provider()['host']} · change")
         self.provider_b.setVisible(self.deepseek.isChecked())
         self.offline_hint.setVisible(self.offline.isChecked())
+        lg = languages.LANGS[self.target.currentData() or "en"]
+        why = lg.problem(self.offline.isChecked()) if lg.code != "en" else None
+        note = ([why[0].upper() + why[1:] + "."] if why else []) + (
+            ["The names glossary is used only for English."] if lg.code != "en" and self.names.text().strip() else [])
+        self.target_note.setText(" ".join(note))
+        self.target_note.setVisible(bool(note))
+        self.save_head.setText(f"Save the {lg.name} CBZ")
+        self.beside.setToolTip(f"<name>.{lg.code}.cbz in the chapter's own folder")
+        self.beside_hint.setText(f"name.{lg.code}.cbz in the chapter's folder")
         bad = glossary_problem(self.names.text())
         self.bad_names.setText(f"This glossary can't be used: {bad}" if bad else "")
         self.bad_names.setVisible(bad is not None)
@@ -446,6 +471,7 @@ class Options(QtWidgets.QWidget):
         (self.infolder if o["out_dir"] else self.beside).setChecked(True)
         self.private.setChecked(o["private"])
         self.discard.setChecked(o["discard"])
+        self.target.setCurrentIndex(max(0, self.target.findData(o.get("target") or "en")))
         self._changed()
 
     def raw(self):
@@ -454,13 +480,16 @@ class Options(QtWidgets.QWidget):
                 "flux_steps": 3 if self.flux3.isChecked() else 4, "offline": self.offline.isChecked(),
                 "think": self.think.isChecked(), "about": self.about.text().strip(), "names": self.names.text().strip(),
                 "out_dir": self.out_dir.text().strip() if self.infolder.isChecked() else "",
-                "private": self.private.isChecked(), "discard": self.discard.isChecked()}
+                "private": self.private.isChecked(), "discard": self.discard.isChecked(),
+                "target": self.target.currentData() or "en"}
 
     def get(self):
         """(settings for a chapter, None) or (None, what is wrong)."""
         o = self.raw()
         o["think"] = o["think"] and not o["offline"]
         o["flux_steps"] = o["flux_steps"] if o["mode"] == "quality" else 4
+        if o["target"] != "en" and (why := languages.LANGS[o["target"]].problem(o["offline"])):
+            return None, why[0].upper() + why[1:] + "."
         if o["names"]:
             bad = glossary_problem(o["names"])
             if bad:
@@ -476,7 +505,8 @@ class Options(QtWidgets.QWidget):
 class Empty(QtWidgets.QWidget):
     """The list before anything is in it: a drop area saying what can be dropped, the same buttons as the toolbar
     (Add files filled), and the three steps from a chapter to its English CBZ."""
-    STEPS = ("Add one chapter or many", "Pick Fast or Quality on the left", "Translate: each becomes name.en.cbz")
+    STEPS = ("Add one chapter or many", "Pick Fast or Quality on the left",
+             "Translate: each becomes name.en.cbz (.fr.cbz, …)")
 
     def __init__(self, add_files, add_folder):
         super().__init__()

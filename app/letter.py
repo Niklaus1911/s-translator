@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent
 OUT_ROOT = Path(os.environ.get("BENCH_OUT") or ROOT / "out")  # BENCH_OUT: a pipeline job's own folder
 sys.path.insert(0, str(ROOT))  # -I drops the script dir from sys.path
+import languages  # noqa: E402
 PAGES = Path(os.environ.get("PAGES_DIR") or ROOT.parent / "samples" / "demo" / "full")
 DET = OUT_ROOT / "detect"
 ERASE = OUT_ROOT / "erase"
@@ -30,6 +31,7 @@ FONT_EMPH = os.environ.get("LETTER_FONT_EMPH") or str(ROOT / "fonts" / "ComicNeu
 FONT_SYMBOLS = os.environ.get("LETTER_FONT_SYMBOLS") or str(ROOT / "fonts" / "DejaVuSans-Bold.ttf")
 
 LEADING = 1.06        # line height / font size (comic lettering is set tight)
+LANG = languages.lang("en")  # the page's language (the script's "lang"; letter_page sets it): its font and rules
 SIZE_PER_SRC = 0.88   # English font size relative to the source character size
 MIN_SIZE = 10        # smallest lettering size on a page of ~1100 px or more; smaller pages scale it down (>= 6 px),
                      # since a reader zooms a small page up: 6 px on a 340 px page is 36 px on a 2000 px screen
@@ -229,6 +231,49 @@ def line_intervals(R, y_top, n, lh, cap, cx):
     return out
 
 
+def set_lang(code):
+    """The language of the page being lettered (languages.LANGS); ValueError for one that isn't offered or whose
+    font isn't installed."""
+    global LANG
+    x = languages.lang(code)
+    if (why := x.problem()):
+        raise ValueError(why)
+    LANG = x
+
+
+def kw():
+    """The language's text-layout options for Pillow (raqm): right to left, and the language for its shaping.
+    None for English, which is laid out as it always was."""
+    if LANG.code == "en" or not languages.raqm():  # (without raqm: only the scripts that need no shaping, set_lang)
+        return {}
+    return {"direction": "rtl", "language": LANG.code} if LANG.rtl else {"language": LANG.code}
+
+
+_FONTS = {}
+
+
+def lang_font(size):
+    """The language's lettering font at this size, bold (a variable font's "Bold"; Shantell Sans also at its most
+    informal, its hand-lettered look)."""
+    key = (LANG.font, size)
+    if key not in _FONTS:
+        f = ImageFont.truetype(LANG.font, size)
+        try:
+            f.set_variation_by_name("Bold")
+            if LANG.font.endswith("ShantellSans-Variable.ttf"):
+                f.set_variation_by_axes([700, 100, 0, 0])  # weight, informality, bounce, spacing
+            elif LANG.width:
+                f.set_variation_by_axes([700, LANG.width])  # weight, width (Noto's)
+        except (OSError, ValueError):
+            pass
+        _FONTS[key] = f
+    return _FONTS[key]
+
+
+def glen(font, text):
+    return font.getlength(text, **kw())
+
+
 def break_lines(widths, tokens, space, hyph_w):
     """Balanced line breaking over tokens (text, width, space_before). A line may end inside a word only at a
     hyphenation point (token with space_before False), which costs a penalty and adds a hyphen.
@@ -242,7 +287,7 @@ def break_lines(widths, tokens, space, hyph_w):
     sp = [t[2] for t in tokens]
 
     def length(i, j):
-        L = sum(tw[i:j]) + space * sum(1 for k in range(i + 1, j) if sp[k])
+        L = sum(tw[i:j]) + space * sum(1 for k in range(i + 1, j) if sp[k] is True)
         if j < m and sp[j] is False:
             L += hyph_w
         return L
@@ -284,6 +329,8 @@ def break_lines(widths, tokens, space, hyph_w):
 def typography(text: str) -> str:
     """Comic-lettering typography: curly quotes and apostrophes, em dashes."""
     import re
+    if LANG.script == "cjk" and LANG.code != "ko":
+        return text.replace("--", "\u2014")  # (Chinese and Japanese keep their own punctuation and quotes)
     # punctuation a translator may carry over from the source: the comic font has no glyphs for it
     t = re.sub(r"(\u2026|\.\.\.)\u3002", r"\1", text)  # "…。" -> "…" (real dots like "......" stay as they are)
     t = t.translate(str.maketrans({"\u3002": ".", "\u3001": ",", "\uff01": "!", "\uff1f": "?", "\uff1a": ":",
@@ -304,9 +351,42 @@ def typography(text: str) -> str:
     return "".join(out)
 
 
+CLOSE = set("、。，．,.!！?？:：;；)）」』】〕〉》…‥ー～〜ゃゅょっャュョッァィゥェォぁぃぅぇぉ・%％\u201d\u2019")
+OPEN = set("「『（【〔〈《(\u201c\u2018")
+
+
+def units(text):
+    """An unspaced language's text -> [(unit, "n", break)]: the pieces a line may break between, break True after a
+    space, "c" otherwise. Chinese and Japanese: a character each, a Latin word or number whole; closing punctuation
+    and small kana stay with the character before them, opening punctuation with the one after (no line starts with
+    "」" or "。"). Tibetan: a syllable each, with the ་ or ། after it (the last one may have none)."""
+    pieces = re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|[\u0F00-\u0F0A\u0F0C\u0F0E-\u0FFF]+[་།]*|[་།]+|.", text) \
+        if LANG.script == "tibetan" \
+        else re.findall(r"\s+|[A-Za-z0-9]+(?:['’][A-Za-z]+)?|.", text)
+    out, space, carry = [], False, ""
+    for q in pieces:
+        if q.isspace():
+            space = True
+            continue
+        if q in CLOSE and out and not space:
+            out[-1][0] += q
+            continue
+        if q in OPEN:
+            carry += q
+            continue
+        out.append([carry + q, "n", True if (space and out) else "c"])
+        carry, space = "", False
+    if carry:
+        out.append([carry, "n", "c"])
+    return [tuple(u) for u in out]
+
+
 def parse_words(text: str):
-    """Text -> [(WORD, style)] in capitals. *word* or *several words* marks emphasis (style "e")."""
+    """Text -> [(WORD, style)] in capitals (where the language has them). *word* or *several words* marks emphasis
+    (style "e"; not right to left). An unspaced language gives units() instead."""
     import re
+    if not LANG.spaced:
+        return units(typography(text).replace("*", ""))
     words, emph = [], False
     t = re.sub(r"\*([.,!?\u2026:;\u201d\u2019)]+)", r"\1*", typography(text))  # "*word*." -> "*word.*"
     for w in t.split():
@@ -319,12 +399,13 @@ def parse_words(text: str):
             emph = False
             style = "e"
         if w2:
-            words.append((w2.upper(), style))
+            words.append((w2.upper() if LANG.code == "en" else LANG.upper(w2), "n" if LANG.rtl else style))
     return words
 
 
 _CHARS = {}
 INVISIBLE = {0x200B, 0x200C, 0x200D, 0x2060, 0xFE0E, 0xFE0F, 0xFEFF}  # zero-width marks and emoji selectors
+JOINERS = {0x200C, 0x200D}  # (zero-width non-joiner and joiner: kept in the shaped scripts, Persian می‌روی, Hindi क्‌ष)
 
 
 def font_chars(path):
@@ -347,7 +428,7 @@ def drawable_runs(text, path):
     sym = font_chars(FONT_SYMBOLS) if os.path.exists(FONT_SYMBOLS) else frozenset()
     runs, dropped = [], []
     for ch in text:
-        if ord(ch) in INVISIBLE:
+        if ord(ch) in INVISIBLE and not (ord(ch) in JOINERS and LANG.script in languages.SHAPED):
             continue
         if ord(ch) in main:
             kind, c = "m", ch
@@ -376,10 +457,10 @@ def tokenize(words, font, hyphenate, font_e=None):
     toks = []
     dic = None
     fsym = None
-    if hyphenate:
+    if hyphenate and LANG.hyphen:
         import pyphen
-        dic = pyphen.Pyphen(lang="en_US")
-    for w, style in words:
+        dic = pyphen.Pyphen(lang=LANG.hyphen)
+    for w, style, *first in words:
         start = len(toks)
         f = font_e if (style == "e" and font_e is not None) else font
         parts = [w]
@@ -391,7 +472,7 @@ def tokenize(words, font, hyphenate, font_e=None):
                 out.append(w[k:k + len(prt)])
                 k += len(prt)
             parts = out if "".join(out) == w else [w]
-        if hyphenate == 2 and sum(c.isalpha() for c in w) >= 8:  # emergency, long words only (narrow balloons)
+        if hyphenate == 2 and LANG.cased and sum(c.isalpha() for c in w) >= 8:  # emergency, long words only
             fine = []
             for prt in parts:
                 while len(prt) > 4:
@@ -406,31 +487,33 @@ def tokenize(words, font, hyphenate, font_e=None):
             for m_, q in enumerate(sub):
                 sp0 = (k == 0) if m_ == 0 else None
                 for t_, kind in drawable_runs(q, f.path):
+                    if kind == "s" and LANG.rtl:
+                        continue  # (a symbol run can't be placed inside a right-to-left line)
                     if kind == "m":
-                        toks.append((t_, f.getlength(t_), sp0, style))
+                        toks.append((t_, glen(f, t_), sp0, style))
                     else:
                         if fsym is None:
                             fsym = ImageFont.truetype(FONT_SYMBOLS, int(font.size))
                         toks.append((t_, fsym.getlength(t_), sp0, "s"))
                     sp0 = ""  # the next run of this piece is glued on: no space, no line break
-        if start < len(toks):
-            toks[start] = toks[start][:2] + (True,) + toks[start][3:]  # the word's first drawn run follows a space
+        if start < len(toks):  # the word's first drawn run follows a space (a unit: its own break kind)
+            toks[start] = toks[start][:2] + ((first[0] if first else True),) + toks[start][3:]
     return toks
 
 
 def fit(R, words, size, cx, cy, hyphenate=False):
     """Best layout of words inside region R, or None."""
-    font = ImageFont.truetype(FONT, size)
+    font = ImageFont.truetype(FONT, size) if LANG.code == "en" else lang_font(size)
     fonts = {"n": font, "e": font}
-    if os.path.exists(FONT_EMPH):
+    if os.path.exists(FONT_EMPH) and LANG.code == "en":
         fonts["e"] = ImageFont.truetype(FONT_EMPH, size)
     if os.path.exists(FONT_SYMBOLS):
         fonts["s"] = ImageFont.truetype(FONT_SYMBOLS, size)
-    space = font.getlength(" ")
-    hyph_w = font.getlength("-")
+    space = glen(font, " ")
+    hyph_w = glen(font, "-")
     toks = tokenize(words, font, hyphenate, fonts["e"])
-    cap = -font.getbbox("H", anchor="ls")[1]
-    lh = size * LEADING
+    cap = -font.getbbox("H" if LANG.code == "en" else LANG.cap, anchor="ls", **kw())[1]
+    lh = size * (LEADING if LANG.code == "en" else LANG.leading)
     ys = np.flatnonzero(R.any(1))
     if len(ys) == 0:
         return None
@@ -455,9 +538,9 @@ def fit(R, words, size, cx, cy, hyphenate=False):
                     segs, x = [], 0.0  # [(text, style, x offset)]: runs of one style, spaces between words
                     for q in range(i, j):
                         t, w, sp, st = toks[q]
-                        if q > i and sp:
+                        if q > i and sp is True:
                             x += space
-                        if segs and segs[-1][1] == st and not (q > i and sp):
+                        if segs and segs[-1][1] == st and not (q > i and sp is True):
                             segs[-1] = (segs[-1][0] + t, st, segs[-1][2])   # continue a hyphenated word
                         elif segs and segs[-1][1] == st:
                             segs[-1] = (segs[-1][0] + " " + t, st, segs[-1][2])
@@ -468,7 +551,7 @@ def fit(R, words, size, cx, cy, hyphenate=False):
                         segs[-1] = (segs[-1][0] + "-", segs[-1][1], segs[-1][2])
                         x += hyph_w
                     # recompute exact width per segment (kerning/spaces measured in each segment's font)
-                    x = segs[-1][2] + fonts[segs[-1][1]].getlength(segs[-1][0])
+                    x = segs[-1][2] + glen(fonts[segs[-1][1]], segs[-1][0])
                     txt.append((segs, iv[k], x))
                 best = (cost, n, txt)
         if best is not None and n > best[1] + 2:
@@ -565,8 +648,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     """Letter one page. measured: a dict shared by the two passes of a chapter run, holding each block's largest
     fitting size (the expensive search) so the second pass reuses it. measure_only: stop once the page size is
     known and return (None, page_size); page_size is None when no block fits."""
-    if script.get("lang", "en") != "en":  # the comic fonts have no CJK glyphs: every balloon would keep its source
-        raise ValueError(f"{stem}: only English is lettered, this script is {script['lang']!r}")
+    set_lang(script.get("lang", "en"))  # (its font, direction and rules; ValueError for one not offered)
     det = json.loads((DET / f"{stem}.json").read_text())
     orig = np.asarray(Image.open(PAGES / det["page"]).convert("RGB"))
     erased = np.asarray(Image.open(ERASE / f"{stem}.ours.png").convert("RGB"))
@@ -1073,7 +1155,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         foot = Image.new("L", (W, H), 0)
         fd = ImageDraw.Draw(foot)
         for text, x, y, fnt in pos:
-            fd.text((x, y), text, font=fnt, fill=255, anchor="ls")
+            fd.text((x, y), text, font=fnt, fill=255, anchor="ls", **kw())
         if b["rot"]:  # footprint back in page coordinates
             foot = foot.rotate(b["rot"][1], center=b["rot"][0], resample=Image.NEAREST)
         text_box = foot.getbbox()  # where the letters are on the page (the desktop app outlines it in Edit text)
@@ -1094,13 +1176,13 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             ld = ImageDraw.Draw(layer)
             for text, x, y, fnt in pos:
                 ld.text((x, y), text, font=fnt, fill=tc + (255,), anchor="ls",
-                        stroke_width=sw, stroke_fill=tuple(fill_stroke) + (255,))
+                        stroke_width=sw, stroke_fill=tuple(fill_stroke) + (255,), **kw())
             layer = layer.rotate(b["rot"][1], center=b["rot"][0], resample=Image.BICUBIC)
             canvas.paste(layer, (0, 0), layer)
         else:
             for text, x, y, fnt in pos:
                 draw.text((x, y), text, font=fnt, fill=tc, anchor="ls",
-                          stroke_width=sw, stroke_fill=fill_stroke)
+                          stroke_width=sw, stroke_fill=fill_stroke, **kw())
         layout.append({"box": b["box"], "kind": b["kind"], "size": size, "max": b["max"],
                        "base": round(base, 1), "page_size": round(page_size, 1),
                        "lines": [q[0] for q in pos], "outline": outline,

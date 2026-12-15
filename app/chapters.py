@@ -14,11 +14,12 @@ import zlib
 from pathlib import Path
 
 import cli  # (standard library only at import time, as pipeline.py and runner.py are)
+import languages
 from pipeline import digest, learned_of, natural
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_OPTS = {"mode": "fast", "flux_steps": 4, "offline": False, "think": False, "about": "", "names": "",
-                "out_dir": "", "private": True, "discard": False}
+                "out_dir": "", "private": True, "discard": False, "target": "en"}
 QUEUED, RUNNING, STOPPING, STOPPED, DONE, EXISTS, FAILED, REFUSED = (
     "queued", "running", "stopping", "stopped", "done", "exists", "failed", "refused")
 STATE_TEXT = {QUEUED: "Waiting", RUNNING: "Translating", STOPPING: "Stopping…", STOPPED: "Stopped", DONE: "Done",
@@ -42,10 +43,49 @@ ZIP_ERRORS = (OSError, EOFError, KeyError, ValueError, RuntimeError, NotImplemen
 KEEP_LOG = 300  # lines of the command's messages kept per chapter
 
 
+def same_file(a, b):
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def file_clash(ch, chapters):
+    """Another chapter in the list whose input is ch's translation file, or whose translation is ch's input (a raw
+    named ch.ja.cbz beside ch.cbz going into Japanese): translating one would write over the other's original, and
+    removing an upload would delete it. None when there is none."""
+    return next((c for c in chapters if c is not ch and (any(same_file(p, ch.out) for p in c.paths)
+                                                          or any(same_file(p, c.out) for p in ch.paths))), None)
+
+
+def out_problem(ch, chapters):
+    """Why ch's translation can't be written where its settings put it, or None: another chapter's translation goes
+    there too; another chapter's input is there, or ch's input is another's translation (file_clash); or someone
+    else's file is there (a raw named like a translation into a language the app reads: languages.stranger)."""
+    others = [c for c in chapters if c is not ch]
+    if languages.too_long(ch.out):
+        return "its translation's file name would be too long (for this language's name in it)"
+    if (o := next((c for c in others if c.out == ch.out), None)) is not None:
+        return f"its translation would be saved as {ch.out.name}, like {o.label}'s"
+    if (o := file_clash(ch, others)) is not None:
+        return f"its translation and {o.label} would be the same file"
+    if languages.stranger(ch.out, ch.opts.get("target") or "en"):
+        return f"{ch.out.name} is there and isn't one of our translations"
+    return None
+
+
+def into(o):
+    """The name of the language a chapter's settings translate into ("English", "French"), for Edit text's labels."""
+    target = languages.LANGS.get(o.get("target") or "en")
+    return target.name if target else "English"
+
+
 def chips(o):
     """A chapter's settings as the short labels on its row."""
+    target = languages.LANGS.get(o.get("target") or "en")
     return ([("Quality, 3 steps" if o["flux_steps"] == 3 else "Quality") if o["mode"] == "quality" else "Fast",
              "Hy-MT2 offline" if o["offline"] else "DeepSeek, thinking" if o["think"] else "DeepSeek"]
+            + ([f"Into {target.name}"] if target and target.code != "en" else [])
             + ["About the series"] * bool(o["about"]) + ["Names glossary"] * bool(o["names"])
             + ["Private"] * bool(o["private"]) + ["Job deleted when done"] * bool(o["discard"]))
 
@@ -363,7 +403,8 @@ class Chapter:
 
     @property
     def out(self):
-        return cli.output_path(self.stem, Path(self.folder), out_dir=self.opts["out_dir"] or None)
+        return cli.output_path(self.stem, Path(self.folder), out_dir=self.opts["out_dir"] or None,
+                               target=self.opts.get("target") or "en")
 
     def to_json(self):
         return {k: getattr(self, k) for k in self.SAVED} | {"log": self.log[-KEEP_LOG:]}
@@ -380,6 +421,7 @@ class Chapter:
         cmd += ["--flux-steps=3"] if o["mode"] == "quality" and o["flux_steps"] == 3 else []
         cmd += ["--offline"] if o["offline"] else ["--think"] if o["think"] else []
         cmd += [f"--about={o['about']}"] if o["about"] else []
+        cmd += [f"--to={o['target']}"] if o.get("target", "en") != "en" else []
         cmd += [f"--names={o['names']}"] if o["names"] else []
         cmd += ["--private"] if o["private"] else []
         cmd += ["--discard-job"] if o["discard"] else []

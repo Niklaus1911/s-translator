@@ -1,4 +1,5 @@
-"""Translate pages into English. Two backends (--backend, default hymt):
+"""Translate pages into English, or with --to CODE another language (languages.LANGS). Two backends (--backend,
+default hymt):
   hymt      Hy-MT2-7B (Tencent, translation-only, local) on llama-server (http://127.0.0.1:8083, env MT_URL)
   deepseek  DeepSeek API (model from MODEL, key from DEEPSEEK_API_KEY, the API's address from DEEPSEEK_URL, default
             https://api.deepseek.com, or another provider's OpenAI-style base such as https://host/v1; all read from
@@ -50,10 +51,35 @@ PARAMS = {"temperature": 0.7, "top_p": 0.6, "top_k": 20, "repeat_penalty": 1.05,
 # (FINDINGS, "Offline: greedy, and the earlier pages")
 HY = {"greedy": True, "earlier": 3, "lines": 40, "chars": 3000}  # chars: the earlier lines' length, at most
 BACKEND = {"name": "hymt"}
+TARGET = {"code": "en"}  # the language translated into (languages.LANGS; --to, pipeline.py's --to)
 # the source scripts, which the comic fonts have no glyphs for: kana, CJK ideographs, Hangul syllables, and also Hangul
 # jamo (ㅋㅋㅋ), CJK punctuation (「」。〜), half-width kana and Hangul
 CJK = re.compile(r"[\u1100-\u11ff\u3000-\u303f\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af"
                  r"\uf900-\ufaff\uff65-\uffdc]")
+
+
+def target():
+    import languages
+    return languages.lang(TARGET["code"])
+
+
+# the source scripts by kind, for what a translation may not keep: Japanese kana, Hangul, Han characters, and the
+# punctuation and half-width forms only these three use
+KANA, HANGUL, HAN = r"\u3040-\u30ff\uff65-\uff9f", r"\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\uffa0-\uffdc", \
+    r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_LEAKS = {}
+
+
+def leak_re(code=None):
+    """The source characters a translation into this language may not keep: for English and every language not
+    written in them, all of CJK (translate.CJK); for Japanese, Hangul (kanji and kana are its own); for Chinese,
+    kana and Hangul; for Korean, kana and Han (Korean text is Hangul)."""
+    code = code or TARGET["code"]
+    if code not in _LEAKS:
+        _LEAKS[code] = (re.compile(f"[{HANGUL}]") if code == "ja" else
+                        re.compile(f"[{KANA}{HANGUL}]") if code in ("zh", "zh-Hant", "yue") else
+                        re.compile(f"[{KANA}{HAN}]") if code == "ko" else CJK)
+    return _LEAKS[code]
 
 
 def fix_cjk(stem, blocks, glossary, about, previous, names=None):
@@ -63,7 +89,7 @@ def fix_cjk(stem, blocks, glossary, about, previous, names=None):
     found = {}
     for i, b in enumerate(blocks):
         t = b.get("text")
-        if not t or b.get("passthrough") or not CJK.search(t):
+        if not t or b.get("passthrough") or not leak_re().search(t):
             continue
         answered = False
         try:
@@ -73,13 +99,14 @@ def fix_cjk(stem, blocks, glossary, about, previous, names=None):
                 for k, v in more.items():
                     found.setdefault(k, v)
             else:
-                new = chat(terminology(glossary, b["src"]) + "Translate the following text into English. Note that you "
-                           "should only output the translated result without any additional explanation:\n\n" + b["src"])
+                new = chat(terminology(glossary, b["src"]) + f"Translate the following text into {target().name}. Note "
+                           "that you should only output the translated result without any additional explanation:\n\n"
+                           + b["src"])
                 answered = True
         except RuntimeError:
             new = t
-        if CJK.search(new):
-            new = re.sub(r"\s{2,}", " ", CJK.sub("", new)).strip()
+        if leak_re().search(new):
+            new = re.sub(r"\s{2,}", " ", leak_re().sub("", new)).strip()
             b["cjk_removed"] = True
             if not answered and not re.search(r"\w", new):
                 # asked again, no answer came (the request failed, or the balloon was left out): a failed balloon,
@@ -215,6 +242,42 @@ How to translate:
   whole balloon. No notes or explanations."""
 
 
+DS_OTHER = """You translate manga, manhwa and manhua into {L} at the quality of a professional release.
+You get one page as JSON: the text of each speech balloon or caption in reading order (read by OCR), sometimes
+a second OCR reading, plus context: the chapter's earlier pages with the {L} they were given. Answer with
+JSON only: {{"1": "{L}", "2": "{L}", ..., "names": {{...}}}} with exactly the same keys as "balloons", and
+"names".
+
+How to translate:
+- Natural, idiomatic spoken {L}, the way a good published comic translation into {L} reads. Match each
+  speaker's tone (casual, polite, rough, childish) and keep jokes and wordplay working in {L}.
+- Balloons have a fixed size: prefer concise wording to literal, wordy renderings. Never merge or split
+  balloons; every key gets its own line, never an empty one: text that needs no translation (a file name, a
+  number, a sound already in {L}) is given as it is, with any words in it translated.
+- The source comes from OCR and can contain misread or doubled characters and missing spaces. "alt", when
+  given, is a second engine's reading of the same balloon: use both readings and the context to work out what
+  was really written. Fix obvious OCR errors silently; never translate an OCR error literally.
+- Context: "earlier_pages" holds the pages before this one, oldest first: each balloon's source "text" and the
+  {L} it was given (under "en"). This page goes on from them. Use them to work out who is speaking, to whom, and
+  who a "he", "she", "they" or a left-out subject is, and to keep each character's voice. Use the {L} that
+  earlier pages gave a name, term or recurring phrase. Translate only "balloons"; earlier pages are never
+  answered again.
+- Names: use "name_list" exactly when given: it holds the names used earlier in this chapter. Otherwise write
+  each name as an official {L} edition would, in {L}'s own script, and keep the same {L} for a name or term as
+  earlier pages. Drop honorifics unless they carry meaning.
+- "names": the proper names in this page's balloons (people, places, groups, named techniques and things), as
+  {{"the name as the source writes it, without honorific": "the {L} you used for it"}}; {{}} when there is none.
+- Short sounds and interjections in balloons become natural {L} ones.
+- Mark a stressed word with *asterisks* only when the source clearly stresses it.
+- Use {L}'s own punctuation. Keep "..." for trailing or hesitant speech. No quotation marks around a whole
+  balloon. No notes or explanations."""
+
+
+def ds_system():
+    """DeepSeek's brief for the language asked for: English's is DS_SYSTEM, word for word."""
+    return DS_SYSTEM if TARGET["code"] == "en" else DS_OTHER.format(L=target().name)
+
+
 CLOSED_EARLY = re.compile(r'"\s*\]\s*(,\s*"?names"?\s*:)')
 NAMES_AFTER = re.compile(r'\s*,?\s*(?:\{\s*)?"?names"?\s*:\s*')
 
@@ -303,8 +366,49 @@ def name_list(names, glossary, text):
     return {**{k: v for k, v in (names or {}).items() if k in text}, **glossary}
 
 
-def says(line, name):
-    """Whether an English line holds a name as a word of its own ("Rin", not the middle of "During")."""
+INFLECTED = ("ru", "uk", "pl", "cs")  # Slavic: a name changes its ending (Перец, Перцу; Мария, Марию)
+SUFFIXED = ("ko", "kk", "mn", "mr", "bn", "gu", "te", "ta")  # an ending joins the name (페퍼는, Пепперге, पेपरला)
+VOWELS = set("аеёиоуыэюяіїєaeiouyąęóáéíúůýě")
+ENDINGS = {*"аеиоуыюяьіїєaeiouyąęýíěé", "ой", "ою", "ей", "ею", "ом", "ем", "ём", "ам", "ям", "ами", "ями", "ах",
+           "ях", "ов", "ев", "ого", "ему", "ому", "ові", "еві", "ie", "em", "om", "owi", "ego", "emu", "ou", "ovi",
+           "iem", "ów", "ach", "ami", "ům", "ech", "ách", "ích", "ám", "ím", "ým"}
+
+def _slavic_word(word, name, caps):
+    """A word of a line is this (one-word) name in a Slavic case: the name itself, or with a case ending; or its stem
+    with one (the last vowel off, Мари-ю, Ян-е; a vowel dropped before the last letter, Перц-у). A name is
+    capitalized ("верно" is no Вера) unless the whole line is in capitals."""
+    if not (word[:1].isupper() or caps):
+        return False
+    w, n = word.lower(), name.lower()
+    if w == n or (w.startswith(n) and w[len(n):] in ENDINGS):
+        return True
+    stems = ([n[:-1]] if n[-1:] in VOWELS and len(n) >= 3 else []) + ([n[:-2] + n[-1]] if len(n) >= 5 else [])
+    return any(w.startswith(st) and w[len(st):] in ENDINGS for st in stems)
+
+
+def says(line, name, code=None):
+    """Whether a translated line holds a name: in English, and most languages, as a word of its own ("Rin", not the
+    middle of "During"; "Marie", not "marier"); in a language written without spaces, or right to left (Arabic and
+    Hebrew join a word like "and" to it), anywhere; in German also with a genitive s (Peppers); in a language that
+    joins its endings to a name (SUFFIXED: Korean's particles and copula, 페퍼는, 페퍼예요) at a word's start, any
+    ending (페퍼로니 counts too: a name found where it isn't keeps a line long, one missed could be lost); in a
+    Slavic one word by word, each in a case (_slavic_word: Гарри Поттера, Марию, Marií, Перцу; not "верно" for
+    Вера, nor Ян for Яна)."""
+    code = code or TARGET["code"]
+    if code != "en":
+        import languages
+        lg = languages.LANGS.get(code)
+        if lg is not None and (not lg.spaced or lg.rtl):
+            return name.lower() in line.lower()
+        if re.search(rf"(?<!\w){re.escape(name)}{'s?' if code == 'de' else ''}(?!\w)", line, re.I):
+            return True
+        if code in SUFFIXED:
+            return re.search(rf"(?<!\w){re.escape(name)}", line, re.I) is not None
+        if code in INFLECTED:
+            words, parts, caps = re.findall(r"\w+", line), re.findall(r"\w+", name), line.isupper()
+            return bool(parts) and any(all(_slavic_word(words[i + k], parts[k], caps) for k in range(len(parts)))
+                                       for i in range(len(words) - len(parts) + 1))
+        return False
     return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", line, re.I) is not None
 
 
@@ -430,7 +534,7 @@ def hy_background(about, previous):
         while lines and sum(len(x) + 1 for x in lines) > HY["chars"]:  # (dense pages: the request must fit the
             lines.pop(0)  # server's context, -c 8192; a CJK character is about a token, so the newest lines stay)
         if lines:
-            out.append("Earlier in this chapter (original → English):\n" + "\n".join(lines))
+            out.append(f"Earlier in this chapter (original → {target().name}):\n" + "\n".join(lines))
     elif last_english(previous):
         out.append("Previous page:\n" + "\n".join(last_english(previous)))
     return out
@@ -454,7 +558,7 @@ def ds_translate(stem, blocks, todo, glossary, about, previous, names=None):
     text = " ".join(v for p in page.values() for v in p.values())
     user = {"series": about or None, "earlier_pages": previous or [],
             "name_list": name_list(names, glossary or {}, text), "balloons": page}
-    msgs = [{"role": "system", "content": DS_SYSTEM},
+    msgs = [{"role": "system", "content": ds_system()},
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
     for _ in range(2):
         d = ds_chat(msgs)
@@ -549,7 +653,7 @@ def hy_translate(stem, blocks, todo, glossary, about, previous):
     prompt = terminology(glossary, all_src)
     if bg.strip():
         prompt += f"[Background Information]\n{bg.strip()}\n\n"
-    prompt += ("Please translate the following text into English" +
+    prompt += (f"Please translate the following text into {target().name}" +
                (", taking the provided background information into consideration" if bg.strip() else "") +
                ". Keep the JSON structure and keys exactly as they are; translate only the values.\n\n"
                f"[Source Text]\n{src_json}")
@@ -571,11 +675,11 @@ def hy_translate(stem, blocks, todo, glossary, about, previous):
             q = terminology(glossary, s)
             if ctx:
                 q += ("[Background Information]\n" + "\n".join(ctx) + "\n\nPlease translate the following text "
-                      "into English, taking the provided background information into consideration. Note that you "
+                      f"into {target().name}, taking the provided background information into consideration. Note that you "
                       "should only output the translated result without any additional explanation.\n\n"
                       "[Source Text]\n" + s)
             else:
-                q += ("Translate the following text into English. Note that you should only output the translated "
+                q += (f"Translate the following text into {target().name}. Note that you should only output the translated "
                       "result without any additional explanation:\n\n" + s)
             try:
                 out[k] = chat(q)
@@ -626,6 +730,8 @@ def translate_page(stem, glossary, about, previous, names=None):
                 b["text"], b["passthrough"] = src, True  # erased English: put it back unchanged
             else:
                 b["skip"] = "already English"
+        elif lang == TARGET["code"] and lang in ("ja", "ko"):  # (not zh: its OCR reads Traditional as zh too)
+            b["text"], b["passthrough"] = src, True  # already in the language asked for: lettered as it reads
         else:
             todo[str(len(todo) + 1)] = len(blocks)
         blocks.append(b)
@@ -661,7 +767,7 @@ def translate_page(stem, glossary, about, previous, names=None):
     found = {k: v for k, v in found.items() if says(said, v)}  # (a line fix_cjk rewrote may have lost its name)
     name = ((IN_USE.get("model") or provider_settings()["model"]) + (" thinking" if os.environ.get("DS_THINK") else "")
             if BACKEND["name"] == "deepseek" else "Hy-MT2-7B")
-    entry = {"lang": "en", "source": f"machine translation ({name}) of {stem}", "translator": name,
+    entry = {"lang": TARGET["code"], "source": f"machine translation ({name}) of {stem}", "translator": name,
              "blocks": [b for b in blocks if "text" in b], "skipped": [b for b in blocks if "skip" in b]}
     if found:
         entry["names"] = found
@@ -689,6 +795,8 @@ def shorten_page(stem, entry, layout, keep=()):
     (edits.key) of blocks the owner fixed by hand, left as they are. The page's names (entry["names"]) stay: a
     shorter line that lost one is not taken (a spell's name once became "Gravitatio... something!")."""
     from edits import key as edit_key
+    import languages
+    lg = languages.lang(entry.get("lang") or TARGET["code"])  # (the page's own language: translate.py --shorten too)
     n = 0
     boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text())}
     for lay in layout:
@@ -705,10 +813,10 @@ def shorten_page(stem, entry, layout, keep=()):
         old = b["text"]
         if keep and edit_key(b) in keep:
             continue  # the owner's own words (edits.py)
-        if b.get("passthrough") or len(old.split()) <= 2:
+        if b.get("passthrough") or (len(old.split()) <= 2 if lg.spaced else len(old) <= 6):
             continue  # a word or two ("...Huh?", "Domo...") cannot get shorter, only worse
         cap = max(8, int(len(old) * (lay["size"] / (0.85 * lay["page_size"])) ** 2))
-        named = [v for v in dict.fromkeys((entry.get("names") or {}).values()) if says(old, v)]
+        named = [v for v in dict.fromkeys((entry.get("names") or {}).values()) if says(old, v, lg.code)]
         rest = old
         for v in named:
             rest = re.sub(re.escape(v), " ", rest, flags=re.I)
@@ -716,25 +824,31 @@ def shorten_page(stem, entry, layout, keep=()):
             continue  # nothing but the name ("Gravitatio Onus Scutum!"): there is nothing to take away
         try:
             if entry.get("translator", "Hy-MT2-7B") == "Hy-MT2-7B":
-                new = chat(f"Please translate the following text into English. Note that the translation style "
-                           f"must strictly conform to [short, natural spoken English for a comic speech balloon, "
+                lname = lg.name
+                new = chat(f"Please translate the following text into {lname}. Note that the translation style "
+                           f"must strictly conform to [short, natural spoken {lname} for a comic speech balloon, "
                            f"at most {cap} characters]:\n\n{b['src']}")
             else:  # an LLM can rephrase its own English directly
-                ask = {"source": b["src"], "current_english": old, "max_characters": cap}
+                ask = {"source": b["src"], "current_english" if lg.code == "en" else "current_text": old,
+                       "max_characters": cap}
                 if named:
                     ask["names"] = named
-                new = ds_chat([{"role": "system", "content": "You shorten English text for a comic speech balloon "
+                new = ds_chat([{"role": "system", "content": f"You shorten {lg.name} text for a comic speech balloon "
                                 "that is too small for it. Keep the meaning, the speaker's tone and any *emphasis*. "
                                 "Keep every name in \"names\" whole, spelled as it is. "
                                 "Answer with JSON only: {\"text\": \"...\"}."},
                                {"role": "user", "content": json.dumps(ask, ensure_ascii=False)}]
                               ).get("text", old)
                 new = (new.strip() or old) if isinstance(new, str) else old
-                if not all(says(new, v) for v in named):
+                if not all(says(new, v, lg.code) for v in named):
                     print(f"{stem}: the shorter line lost a name: {old!r} stays, not {new!r}")
                     continue
         except RuntimeError as e:  # keep the longer line rather than lose the run
             print(f"{stem}: shortening failed ({e})")
+            continue
+        if leak_re(lg.code).search(new) and not leak_re(lg.code).search(old):  # (a source word copied in: the font
+            # can't draw it)
+            print(f"{stem}: the shorter line has source characters: {old!r} stays, not {new!r}")
             continue
         if len(new) < len(old):
             b.setdefault("longer", old)
@@ -753,14 +867,25 @@ def main(argv):
         if a == "--out":
             out = Path(next(it))
         elif a == "--glossary":
-            glossary_path = next(it)
-            glossary = json.loads(Path(glossary_path).read_text())
+            glossary_path = next(it)  # (read once the language is known: English only)
         elif a == "--about":
             about = next(it)
+        elif a == "--to":
+            import languages
+            TARGET["code"] = languages.lang(next(it)).code
         elif a == "--backend":
             BACKEND["name"] = next(it)
         else:
             stems.append(a)
+    if TARGET["code"] != "en":  # (as pipeline.py: the glossary's names are English; Kazakh and Mongolian online)
+        import languages
+        if BACKEND["name"] == "hymt" and (why := languages.lang(TARGET["code"]).problem(offline=True)):
+            sys.exit(why)
+        if glossary_path:
+            print(f"the names glossary is for English: not used for {target().name}")
+            glossary_path = None
+    if glossary_path:
+        glossary = json.loads(Path(glossary_path).read_text())
     script, names = {}, {}
     out.parent.mkdir(parents=True, exist_ok=True)
     for stem in stems:
@@ -772,7 +897,7 @@ def main(argv):
                 remember(names, script[stem])
         except Exception as e:  # one bad page must not cost the others: record it and go on
             print(f"{stem}: translation FAILED ({type(e).__name__}: {e})", flush=True)
-            script[stem] = {"lang": "en", "error": f"{type(e).__name__}: {e}", "blocks": [], "skipped": []}
+            script[stem] = {"lang": TARGET["code"], "error": f"{type(e).__name__}: {e}", "blocks": [], "skipped": []}
         out.write_text(json.dumps(script, ensure_ascii=False, indent=1))  # after every page: nothing is lost
     print("wrote", out)
     if glossary_path:  # as pipeline.py: the names the pages used go into the glossary

@@ -49,11 +49,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 import cli  # noqa: E402
+import languages  # noqa: E402
 import edits  # noqa: E402
 import qr  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, fix_names, glossary_problem,
-                      input_pages, job_busy, job_pages, learned_names, provider, stamp, tilde)
+                      input_pages, into, job_busy, job_pages, learned_names, out_problem, provider, same_file,
+                      stamp, tilde)
 from pipeline import LIMITS, natural  # noqa: E402
 
 HOME = Path.home() / "s-translator-jobs" / "web"
@@ -350,6 +352,11 @@ class Library:
         o["flux_steps"] = o["flux_steps"] if o["mode"] == "quality" else 4
         if o["names"] and (bad := glossary_problem(o["names"])):
             return None, f"The names glossary can't be used: {bad}."
+        lg = languages.LANGS.get(o.get("target") or "en")
+        if lg is None:
+            return None, "That language isn't offered."
+        if lg.code != "en" and (why := lg.problem(o["offline"])):
+            return None, f"On the PC, {why}."
         return o, None
 
     def out_dir_for(self, folder, paths):
@@ -374,6 +381,8 @@ class Library:
             o["about"] = plain(new["about"])
         if "names" in new:
             o["names"] = str(self.glossary_file(new["names"])) if new["names"] else ""
+        if new.get("target") in languages.LANGS:  # (the fixed list only: it goes into a command and a file name)
+            o["target"] = new["target"]
         self.options = o
         self.follow_settings()
         self.save()
@@ -389,6 +398,9 @@ class Library:
             new = {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}
             if ch.state not in (QUEUED, EXISTS) or ch.log or ch.opts == new:
                 continue
+            if out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new),
+                           [c for c in self.chapters if c is not ch]) is not None:
+                continue  # (it keeps its own, and doesn't start with them: next())
             self.give_opts(ch, new)
             if not ch.force:
                 ch.state = EXISTS if ch.out.exists() else QUEUED
@@ -397,7 +409,7 @@ class Library:
     def give_opts(ch, opts):
         """The chapter takes these settings; other ones can give it another job folder (cli.job_dir: mode, FLUX's
         steps, private)."""
-        if any(ch.opts[k] != opts[k] for k in ("mode", "flux_steps", "private")):
+        if any(ch.opts.get(k) != opts.get(k) for k in ("mode", "flux_steps", "private", "target")):
             ch.job, ch.job_future, ch.scan = None, None, None
         names = ch.opts["names"] != opts["names"]
         ch.opts = opts
@@ -411,7 +423,11 @@ class Library:
             raise Refused(wrong)
         if ch.state in (RUNNING, STOPPING):
             raise Refused("It is being translated: stop it first")
-        self.give_opts(ch, {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)})
+        new = {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}
+        if (why := out_problem(Chapter(ch.label, ch.paths, ch.stem, ch.folder, new),
+                               [c for c in self.chapters if c is not ch])) is not None:
+            raise Refused(f"Not with these settings: {why}")
+        self.give_opts(ch, new)
         if ch.state in (DONE, EXISTS, REFUSED):
             ch.state, ch.force, ch.note = (EXISTS, False, "") if ch.out.exists() else (QUEUED, False, "")
         self.save()
@@ -505,6 +521,9 @@ class Library:
         for label, paths, stem, folder in todo:
             ch = WebChapter(label, paths, stem, folder, {**opts, "out_dir": self.out_dir_for(folder, paths)},
                             upload=upload)
+            if languages.too_long(ch.out):
+                msgs.append(f"{label}: its translation's file name would be too long")
+                continue
             if browse_root is not None and ch.out.is_symlink() and not ch.out.resolve().is_relative_to(browse_root):
                 msgs.append(f"{label}: its translation links outside the browsable folder")
                 continue
@@ -512,6 +531,9 @@ class Library:
             if other is not None:
                 msgs.append(f"{label}: already in the list" if other.paths == ch.paths else
                             f"{label}: would be saved as {ch.out.name}, like {other.label}")
+                continue
+            if (why := out_problem(ch, self.chapters)) is not None:
+                msgs.append(f"{label}: {why} (one would be written over)")
                 continue
             if ch.out.exists():
                 ch.state = EXISTS
@@ -639,7 +661,7 @@ class Library:
                 dirs.append({"name": e.name, "pages": pages_in(e.path)})
             elif e.is_file() and Path(e.name).suffix.lower() in (".cbz", ".zip"):
                 files.append({"name": e.name, "size": e.stat().st_size,
-                              "translation": e.name.lower().endswith(".en.cbz")})
+                              "translation": languages.is_output(e.name)})
         rel = "" if d == base else str(d.relative_to(base))
         return {"root": int(root), "name": base.name or "/", "path": rel, "dirs": dirs[:2000], "files": files[:2000],
                 "pages": pages_in(d), "single": len(self.roots) == 1}
@@ -664,6 +686,7 @@ class Library:
 
     # --- the list's work: one command at a time
     def start(self):
+        self.follow_settings()  # (a chapter that couldn't take the settings may now: a clash resolved since)
         self.active = True
         self.next()
 
@@ -673,6 +696,20 @@ class Library:
         ch = next((c for c in self.chapters if c.state == QUEUED), None)
         if ch is None:
             self.active = False
+            return
+        opts, wrong = self.chapter_opts()
+        if not ch.log and wrong:  # (a chapter not started yet follows the settings: never with the last usable ones)
+            self.active = False
+            self.notice = f"{wrong} Nothing was started: change the settings, then Translate."
+            return
+        if not ch.log and ch.opts != {**DEFAULT_OPTS, **opts, "out_dir": self.out_dir_for(ch.folder, ch.paths)}:
+            self.active = False  # (it couldn't take the settings: follow_settings)
+            self.notice = (f"{ch.label} couldn't take the current settings: its translation would be written over "
+                           "another file. Nothing was started: choose another output folder, or remove one of them.")
+            return
+        if (why := out_problem(ch, self.chapters)) is not None:
+            self.active = False
+            self.notice = f"{ch.label}: {why}. Nothing was started: remove one of them, or change its output folder."
             return
         if not ch.opts["offline"] and not deepseek_key():  # (its pages would all be kept untranslated)
             self.active = False
@@ -841,6 +878,8 @@ class Library:
         if re.fullmatch(r"[0-9a-f]{12}", batch):  # (only ever a folder of the app's own uploads, by its own name)
             d = self.uploads / batch
             for p in [*map(Path, ch.paths), ch.out]:
+                if any(same_file(p, q) for c in self.chapters for q in [*c.paths, c.out]):
+                    continue  # (another chapter's file: never deleted with this one)
                 if d in p.parents:
                     shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
             if not any(Path(c.upload).name == batch for c in self.chapters):
@@ -858,7 +897,8 @@ class Library:
             if ch.job_future is None:
                 ch.job_future = (pool or self.pool).submit(cli.job_dir, self.jobs, ch.label,
                                                            [Path(p) for p in ch.paths],
-                                                           cli.job_mode(ch.opts["mode"], ch.opts["flux_steps"]),
+                                                           cli.job_mode(ch.opts["mode"], ch.opts["flux_steps"],
+                                                                        ch.opts.get("target", "en")),
                                                            ch.opts["private"])
             elif ch.job_future.done():
                 if ch.job_future.exception() is None:
@@ -923,6 +963,8 @@ class Library:
                           f"{cli.KEEP_DAYS} days), and lettering again needs it")
         if not ch.out.is_file():
             return None, f"{ch.out.name} was moved or deleted (Translate again makes it again)"
+        if (why := out_problem(ch, self.chapters)) is not None:  # (another chapter's file, or not one of ours)
+            return None, f"Its translation can't be changed here: {why}"
         return job, None
 
     def helper(self, args, stdin=None):
@@ -944,7 +986,8 @@ class Library:
         return result
 
     def lettered(self, ch, number):
-        """(job folder, stem, the lettered version) of a page whose text can be changed, or Refused with why not."""
+        """(job folder, stem, the lettered version, the chapter's CBZ) of a page whose text can be changed, or Refused
+        with why not. Taken together under the lock: the job and the CBZ are the same settings' (language, mode)."""
         with self.lock:
             job, why = self.editable(ch)
             if job is None:
@@ -952,14 +995,14 @@ class Library:
             pg, src = self.version(ch, number, "original")
             if pg.stem is None or "translated" not in pg.versions:
                 raise Refused("This page has no lettered version")
-            return job, pg.stem, pg.versions["translated"]
+            return job, pg.stem, pg.versions["translated"], ch.out
 
     def balloons(self, ch, number, pictures):
-        job, stem, src = self.lettered(ch, number)
+        job, stem, src, _ = self.lettered(ch, number)
         if job_busy(job):  # (checked here: a busy job costs no helper process)
             raise Refused("The chapter is being translated (its job is in use): its balloons show once that has "
                           "finished.")
-        return self.helper(["balloons", job, stem]) | {"size": pictures.size(src)}
+        return self.helper(["balloons", job, stem]) | {"size": pictures.size(src), "job": job.name}
 
     def letter(self, ch, number, changes, pictures):
         """Letter a page again with these changes ({"set": {key: {"text", "src"}}, "drop": [key]}): reletter.py
@@ -970,11 +1013,15 @@ class Library:
                 and len(v["text"]) <= 2000 and isinstance(v.get("src"), str) for k, v in sets.items()) \
                 or not all(isinstance(k, str) for k in drops):
             raise Refused("Nothing to letter: a balloon's English is missing", 400)
-        job, stem, _ = self.lettered(ch, number)
+        job, stem, _, out = self.lettered(ch, number)
+        if (changes or {}).get("job") != job.name:  # (the balloons were another job's: other settings since, such as
+            raise Refused("The chapter's translation changed since its balloons were shown (other settings): "  # a
+                          "open the page again", 409)                                                    # language)
         send = {"set": {k: {"text": v["text"].strip(), "src": v["src"]} for k, v in sets.items()}, "drop": drops}
-        result = self.helper(["page", job, stem, ch.out], json.dumps(send, ensure_ascii=False).encode())
+        result = self.helper(["page", job, stem, out], json.dumps(send, ensure_ascii=False).encode())
         with self.lock:
-            ch.fixes = int(result.get("fixes", ch.fixes))
+            if self.editable(ch)[0] == job:  # (still its job: not other settings meanwhile)
+                ch.fixes = int(result.get("fixes", ch.fixes))
             if ch.scan is not None:  # the lettered page changed: look again (the last scan bridges the new file's
                 ch.scan = (0, ch.scan[1])  # settling time, so the page stays "translated" meanwhile)
             self.save()
@@ -991,6 +1038,7 @@ class Library:
             metered = bool(ch.counts) and st in (RUNNING, STOPPING, STOPPED, FAILED)
             rows.append({
                 "id": ch.id, "label": ch.label, "state": st, "badge": [kind, mark, text], "chips": chips(ch.opts),
+                "into": into(ch.opts),
                 "out": ch.out.name, "where": "" if ch.upload else tilde(ch.out), "uploaded": bool(ch.upload),
                 "detail": ch.detail(self.active), "frac": min(1.0, ch.frac),
                 "counts": ch.counts if metered else None, "live": st == RUNNING,
@@ -1003,6 +1051,8 @@ class Library:
         _, wrong = self.chapter_opts()
         return {"chapters": rows, "options": o, "wrong": wrong, "key": self.has_key(), "provider": self.key[2],
                 "glossaries": self.glossaries(), "browse": bool(self.roots), "active": self.active,
+                "languages": [[c, x.native if x.native == x.name else f"{x.native} · {x.name}",
+                               c == "en" or x.problem() is None] for c, x in languages.LANGS.items()],
                 "current": self.current.id if self.current is not None else None, "notice": self.notice,
                 "waiting": n[QUEUED], "finished": n[DONE] + n[EXISTS] + n[REFUSED],
                 "summary": " · ".join(f"{k} {w}" for k, w in (

@@ -33,7 +33,9 @@ file is the rules and the working habits that aren't obvious from the code.
 ## Settled decisions (don't reopen them)
 
 - Translation: DeepSeek API, model `deepseek-flash`. Hy-MT2-7B (local) is only the offline fallback.
-- Target language: always English. Source language: detected automatically per crop.
+- Target language: English by default. Since 2026-12-14 (the owner's request, reversing "always English") also the
+  34 other languages both translators write (`languages.py`, `--to`). Source language: detected automatically per
+  crop.
 - Three erasers for text over artwork stay selectable: LaMa (fast), OSOR-SDXL, FLUX.2-klein (best).
 - The app offers a quality mode and a performance (fast) mode. They differ in the eraser for text over art
   (FLUX vs LaMa). OCR is the same in both: no 3-engine vote (measured: no gain with DeepSeek; dropped).
@@ -47,7 +49,10 @@ file is the rules and the working habits that aren't obvious from the code.
   Regression suites are dev tools.
 - Independent of the distro (2026-11-11): `setup.sh` provides everything (a pinned uv, uv's Python 3.12, the venv
   exactly as `app/uv.lock`, PyQt6 from PyPI for the desktop app, PyTorch's ROCm for the GPU servers). From the
-  distro only the amdgpu kernel driver and glibc ≥ 2.35. Don't add a dependency on a distro package.
+  distro only the amdgpu kernel driver and glibc ≥ 2.35. Don't add a dependency on a distro package. One exception,
+  the owner's (2026-12-15): FriBiDi (`libfribidi.so.0`), which the venv's Pillow loads from the system, for the 12
+  languages in shaped scripts (Arabic, Hebrew, the Indian scripts, Tibetan); without it those are refused, with the
+  reason, and everything else works.
 - From a fresh clone (2026-11-12): `setup.sh` downloads the models (`fetch_models.py`, pinned and checksummed in
   `models.json`) and installs the GPU servers from the tarball `build_servers.sh` makes in AMD's ROCm 7.2.4
   container (portable: x86-64-v3, no OpenSSL, RUNPATH `$ORIGIN`, RDNA2–4), published as the GitHub release
@@ -104,8 +109,8 @@ file is the rules and the working habits that aren't obvious from the code.
   marks the shortening step, `_current.<lane>` the step in progress (a page that is in it at two stops is left out).
   `PIPELINE_KILL_AT=<step>:<stem>:before|after` (or `letter:first-pass`, `shorten:after`, `learn:after`) SIGKILLs the
   job at that point, for resume tests. On `--resume`, `job.json`'s options are compared in three groups: `IMAGE_OPTS`
-  (eraser, FLUX's steps, `--private`) and the input start the job over (exit 3; a job from before `--flux-steps`
-  counts as a 4-step job; test: `tests/flux_steps_test.py`, no GPU job, ~10 s); `LETTER_OPTS` (`--format`) only letter
+  (eraser, FLUX's steps, `--private`), the target language (`--to`; a job from before it is English) and the input
+  start the job over (exit 3; a job from before `--flux-steps` counts as a 4-step job; test: `tests/flux_steps_test.py`, no GPU job, ~10 s); `LETTER_OPTS` (`--format`) only letter
   again (`forget_lettering`); any other change, or `--retranslate`, runs `forget_translation` (translate marks,
   translations, `letter/` and `final/` go; read and erased pages stay).
   Anything new that reading or erasing depends on belongs in `IMAGE_OPTS`. When a change to reading or
@@ -176,6 +181,54 @@ file is the rules and the working habits that aren't obvious from the code.
   OpenMantra manga and Business Scene Dialogue, with dev and held-out test splits, for either translator
   (`BACKEND=hymt`, `HY`); its sets are fetched into `out/eval/` and never committed (OpenMantra and BSD are
   non-commercial licences).
+- Other languages than English (2026-12-14; FINDINGS, "Other languages than English"): `languages.py` (standard
+  library only) lists the 35 targets (`LANGS`, `Lang`: name, script, font, right to left, spaced, pyphen dictionary,
+  leading, a capital to measure, a Noto width for long words (Tamil), a sample line). DeepSeek writes every one,
+  Hy-MT2 all but Kazakh and Mongolian (`Lang.offline`: it wrote them in the Arabic and the traditional script, even
+  when asked for Cyrillic; refused offline). Thai, Khmer, Burmese (unspaced: no word splitter) and traditional
+  Mongolian script are not offered. English must stay byte for byte what it was (its prompts, lettering, `.en.cbz`
+  and job names), but for one fix that applies to it too: the shortening step's guard below. `ds_system()` is
+  `DS_SYSTEM` for English and
+  `DS_OTHER` for the others; the letterer's English fonts and rules are untouched. `translate.TARGET["code"]` is the
+  job's target (the entry's `lang`); `leak_re` is what `fix_cjk` asks again for (Japanese may keep kana and Han,
+  Chinese Han, Korean Hangul); `says` finds a name in an unspaced language inside a word, and an inflected one by its
+  stem (`says`: per language; tests in `languages_test`). A balloon read as Japanese or Korean passes through into that language (as erased English does into English;
+  not Chinese: the OCR reads Traditional as `zh` too). `letter.set_lang` (from the entry's `lang`, so
+  `reletter.py` letters a fix in the job's language) picks the font: Shantell Sans (Bold, Informality 100) for Latin
+  and Cyrillic, in capitals (Turkish keeps its dotted İ); Noto fonts (`models.json` group `fonts`,
+  `models/fonts_noto/`) for the rest, drawn by Pillow's raqm (right to left, Indic shaping); `letter.units` breaks
+  Chinese and Japanese between characters (closing marks and small kana stay with the one before, opening marks with
+  the one after) and Tibetan after its syllable marks. The names glossary is English only: for another language
+  `pipeline.py` leaves it out (a `say` line) and learns nothing; English text on the page (skipped as English) stays
+  English. A missing font: `pipeline.py` prints FAILED and exits 2 before any GPU work, and both apps refuse the
+  setting. Arabic, Hebrew, the Indic scripts and Tibetan (`languages.SHAPED`) need Pillow's raqm layout, and the
+  venv's Pillow loads FriBiDi from the system (`libfribidi.so.0`): the one distro library this needs, kept so by the
+  owner (2026-12-15). Without it `languages.raqm()` is False, `Lang.problem()` refuses those 12 (the pipeline exits 2,
+  the apps say why), the other 23 letter without raqm's options, and `setup.sh --check` prints a note. The shortening
+  step never takes a shorter line that copied in source characters (it did, into Polish). Outputs are
+  `<name>.CODE.cbz`; `languages.output_code` takes such an input for an earlier output (the
+  command skips it), except for the languages the app reads from (`READ_FROM`: a raw is often named `ch.ko.cbz`).
+  So a translation is never written over someone's file: our CBZs in another language than English carry a ZIP
+  comment (`languages.MARK`), and an unmarked file where a translation into a `READ_FROM` language would go
+  (`languages.stranger`) is refused by the pipeline (exit 2), `reletter.py`, the command (skipped, `--force` or not)
+  and both apps (`chapters.out_problem`, which also refuses two chapters' translations in one file, and a
+  translation that is another chapter's input: when adding, following or applying settings, and for Edit text); and
+  the finished file is put in place by `languages.publish` (Linux's `renameat2`, from a short staging name no cleanup
+  deletes, and nothing found under it afterwards that isn't ours is ever taken back: a rename that fails if a file turned up meanwhile, or a swap with the one there, swapped back if it isn't
+  ours; if swapping back fails, that file stays under the staging name and the error says so; a file system without
+  these renames gets nothing replaced: refused), written into a temp file made new each time. A chapter not started yet starts only with the current
+  settings (both apps' `next()`): not while they can't be used, nor while it couldn't take them (Translate gives them
+  again first, `start()`, but the desktop app never at the cost of English typed and not lettered). The runner checks its
+  settings' types (and a file that can't be read, or a name too long for its translation's); a chapter's that can't
+  be used go to `failed/` with a report, a bad `runner.json` stops it; each
+  language of a file is a job of its own (`job_id`, `report_of`; the report's name is taken when the output's is,
+  with a `job:` line that a resumed job checks; a refused job, exit 2 or 5, gets its report). The runner takes
+  `"to"`. `pipeline.py` run by hand keeps another language's jobs in `out/jobs-CODE/` (English's in `out/jobs/`), and
+  refuses a `--script` in another language than `--to`. A translation whose file name (with `.part`) would pass 255
+  bytes is refused (`languages.too_long`); the runner names such an output `inbox file (N)`. The web app sends the
+  settings just chosen, one save after another, before Translate, Resume or Translate again, and starts nothing when
+  a save was refused. Test: `tests/languages_test.py` (no GPU, no network, ~3 s: all 35 lettered on a test page, the
+  prompts per target, the leaks, names, job and file names, publishing, the runner's names and reports).
 - Text boxes: `make_crops.merged_boxes` gives the boxes to read (`crop_page`) and, with `union=True`, to erase
   (`erase_page`): Koharu's text boxes, and ogkalu's where no box covers them. With the page's glyph mask, a covered
   ogkalu box of which a part is in no box (`unread_line`: a line of which Koharu boxed one end) is the box, in
@@ -303,7 +356,8 @@ file is the rules and the working habits that aren't obvious from the code.
   `status.json`. `runner.GpuLock` (`~/s-translator-jobs/gpu.lock`) keeps the command and the runner off the GPU
   at the same time; the command decides resume/reuse only once it holds the lock. Job folders are
   `<name>-<sha256_of[:12]>-<mode>` (`cli.job_mode`: `fast`, `quality`, or `quality3` with `--flux-steps 3`, so a
-  3-step job never replaces the 4-step one; the desktop app names them the same way); a finished one (`progress/_complete`) is kept 14 days and run again with
+  3-step job never replaces the 4-step one, and `-CODE` after it for another language than English, `fast-fr`; the
+  desktop app and the web app name them the same way); a finished one (`progress/_complete`) is kept 14 days and run again with
   `--retranslate`, an unfinished one 30 days since it last moved.
 - Servers and lettering workers get SIGKILL when their job dies (`die_with_parent`, PR_SET_PDEATHSIG):
   llama-server ignores SIGTERM while it loads a model and stayed behind holding ~8.5 GB.

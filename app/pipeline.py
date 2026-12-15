@@ -862,6 +862,8 @@ def main(argv):
     ap.add_argument("--translator", choices=["deepseek", "hymt"], default="deepseek",
                     help="deepseek (the API, default) or hymt (Hy-MT2-7B, local and offline)")
     ap.add_argument("--about", default="", help="one line about the series, for the translator")
+    ap.add_argument("--to", default="en", metavar="CODE",
+                    help="the language to translate into (default en; languages.LANGS): a job holds one language")
     ap.add_argument("--names", help='a JSON glossary {"source name": "English name"}; the names the chapter used '
                     "that it lacks are added to it")
     ap.add_argument("--workers", type=int, default=None, help="lettering processes (default: from free RAM)")
@@ -881,6 +883,18 @@ def main(argv):
     ap.add_argument("--job", help="the job folder (default: app/out/jobs/<name>)")
     ap.add_argument("--vram", type=float, default=10.0, help="PyTorch's VRAM ceiling in GB (default: 10)")
     a = ap.parse_args(argv)
+    sys.path.insert(0, str(ROOT))  # (-I drops the script's own folder)
+    import languages
+    try:
+        target = languages.lang(a.to)
+    except ValueError as e:
+        ap.error(str(e))
+    if (why := target.problem(a.translator == "hymt")):  # (before any GPU work: the letterer would fail every page)
+        print(f"FAILED: {why}", file=sys.stderr)
+        sys.exit(2)
+    names_unused = bool(a.names) and target.code != "en"  # (its names are English: not for another language yet,
+    if names_unused:                                       # nor learned into)
+        a.names = None
     if a.think and a.translator != "deepseek":
         ap.error("--think is DeepSeek's thinking mode; it doesn't apply to --translator hymt")
     think = a.translator == "deepseek" and (a.think or bool(os.environ.get("DS_THINK")))
@@ -895,8 +909,22 @@ def main(argv):
         ap.error("--flux-steps is FLUX's setting; it applies to --mode quality (or --art flux)")
     local = a.translator == "hymt" and not a.script
     name = Path(a.inputs[0]).stem if len(a.inputs) == 1 else "job"
-    job = Path(a.job) if a.job else ROOT / "out" / "jobs" / name
-    out_cbz = Path(a.out) if a.out else job / f"{name}.en.cbz"
+    # (each language its own jobs: English's where they always were, another's in a folder of its own, out/jobs-fr/,
+    # so no chapter's name can make one language's job another's)
+    job = Path(a.job) if a.job else ROOT / "out" / ("jobs" if target.code == "en" else f"jobs-{target.code}") / name
+    out_cbz = Path(a.out) if a.out else job / f"{name}{languages.suffix(target.code)}.cbz"
+    shown = "the output file" if a.private else out_cbz.name  # (--private: no chapter's name in the console)
+    if a.script:  # (a finished translation in another language would be lettered and marked as this one)
+        try:
+            langs = {e.get("lang", "en") for e in json.loads(Path(a.script).read_text()).values() if isinstance(e, dict)}
+        except (OSError, ValueError, AttributeError) as e:
+            ap.error(f"--script can't be read ({type(e).__name__})")
+        if langs - {target.code}:
+            ap.error(f"--script is a translation into {', '.join(sorted(langs))}, not {target.code} (--to)")
+    if languages.stranger(out_cbz, target.code):  # (a raw named like the translation: never written over)
+        print(f"FAILED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
+              file=sys.stderr)
+        sys.exit(2)
     # one run at a time on a job folder: reletter.py (the owner's fixes, desktop app) takes the same lock, so a
     # page is never lettered again while this run deletes, writes or packs the pages (held until the run ends)
     import fcntl
@@ -907,6 +935,7 @@ def main(argv):
     # names the pages); the other settings only on translating and lettering, so a change there keeps them
     opts = {"art": art, "flux_steps": a.flux_steps if art == "flux" else None,
             "translator": a.translator, "think": think, "about": a.about, "format": a.format,
+            "target": target.code,
             "private": a.private, "names": sha256_of([a.names]) if a.names else None,
             "script": sha256_of([a.script]) if a.script else None}
     sha = sha256_of(a.inputs)
@@ -924,9 +953,11 @@ def main(argv):
         old = dict(meta.get("options", {})) if meta else {}
         old.setdefault("think", False)  # a job from before --think
         old.setdefault("flux_steps", 4 if old.get("art") == "flux" else None)  # ...and from before --flux-steps
-        if meta is not None and (meta.get("sha256") != sha or any(old.get(k) != opts[k] for k in IMAGE_OPTS)):
-            print(f"{job} holds a job for another input, eraser, --flux-steps or --private setting; run without "
-                  "--resume to start over", file=sys.stderr)
+        old.setdefault("target", "en")  # ...and from before --to
+        if meta is not None and (meta.get("sha256") != sha or any(old.get(k) != opts[k] for k in IMAGE_OPTS)
+                                 or old["target"] != opts["target"]):  # (a job holds one language: its fixes, names)
+            print(f"{job} holds a job for another input, eraser, --flux-steps, --private setting or language; run "
+                  "without --resume to start over", file=sys.stderr)
             sys.exit(3)
         was = meta.get("names_glossary") if meta else None
         if old.get("names") != opts["names"] and isinstance(was, dict) and isinstance(names_now, dict):
@@ -982,7 +1013,6 @@ def main(argv):
     os.environ["BENCH_OUT"], os.environ["PAGES_DIR"] = str(job), str(job / "pages")
     for k in ("ERASE_OUT", "LETTER_OUT", "LETTER_SCRIPT", "LETTER_GROUPS"):  # overrides for the stage scripts run by hand
         os.environ.pop(k, None)
-    sys.path.insert(0, str(ROOT))
 
     clock = Clock()
     prog = Progress(job)
@@ -1058,6 +1088,9 @@ def main(argv):
     import translate
     from ocr_route import load_json
     translate.BACKEND["name"] = a.translator
+    translate.TARGET["code"] = target.code
+    if names_unused:
+        say(f"  the names glossary is for English: not used for {target.name}")
     glossary = json.loads(Path(a.names).read_text()) if a.names else {}
     given = json.loads(Path(a.script).read_text()) if a.script else None
     # translations so far; after the shortening step, translation_final.json holds the finished script
@@ -1075,7 +1108,7 @@ def main(argv):
 
     def translate_one(stem, previous, names):
         if given is not None:
-            return given.get(stem) or {"lang": "en", "blocks": [], "skipped": []}
+            return given.get(stem) or {"lang": translate.TARGET["code"], "blocks": [], "skipped": []}
         return clock.run("net", "translate", stem, translate.translate_page, stem, glossary, a.about, previous,
                          names)
 
@@ -1368,6 +1401,7 @@ def main(argv):
     out_cbz.parent.mkdir(parents=True, exist_ok=True)
     tmp_cbz = out_cbz.with_name(out_cbz.name + ".part")
     kept = 0
+    tmp_cbz.unlink(missing_ok=True)  # (a new file: never written into one left behind, whatever it is)
     with zipfile.ZipFile(tmp_cbz, "w", zipfile.ZIP_STORED) as z:
         for p in pages:
             f = final_path(p)
@@ -1379,9 +1413,18 @@ def main(argv):
                 kept += 1
         for nm, data in unpack_others(a.inputs):
             z.writestr(nm, data)
+        if target.code != "en":  # (marked ours: a translation into a language the app reads is told from a raw)
+            z.comment = languages.MARK + b" " + target.code.encode()
     with open(tmp_cbz, "rb") as f:
         os.fsync(f.fileno())
-    os.replace(tmp_cbz, out_cbz)
+    if target.code in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
+        try:
+            languages.publish(tmp_cbz, out_cbz, target.code, shown)
+        except FileExistsError as e:
+            say(f"FAILED: {e}")  # (on the console, --private or not: it says where each file is)
+            sys.exit(2)
+    else:
+        os.replace(tmp_cbz, out_cbz)
     clock.add("main", "write cbz", "-", t, time.time())
 
     total = time.time() - clock.t0
@@ -1405,7 +1448,7 @@ def main(argv):
     durable_write(job / "progress" / "_complete", str(out_cbz))
     status.close()
     say(f"\n{n} pages in {total:.1f} s ({total / max(1, n):.1f} s/page){' (resumed)' if resumed else ''}; "
-        f"{len(failed)} failed, {kept} kept untranslated; wrote {out_cbz}")
+        f"{len(failed)} failed, {kept} kept untranslated; wrote {shown if a.private else out_cbz}")
     if retried:
         from collections import Counter
         say("  retried with safer settings: " + ", ".join(f"{k} x{c}" for k, c in Counter(retried.values()).items()))

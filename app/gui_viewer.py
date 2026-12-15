@@ -4,6 +4,7 @@ import json
 import time
 
 import cli
+from chapters import into, out_problem
 from gui_jobs import DONE, EXISTS, ROOT, STAGE_TEXT, STAGES, job_busy, load_image, side_by_side
 from gui_look import GREEN, ICON, ORANGE, Segmented, icon, label, restyle, section, tones
 from gui_qt import Qt, QtCore, QtGui, QtWidgets
@@ -112,6 +113,11 @@ class Editor(QtWidgets.QFrame):
         for w in (self.go, self.undo, self.prev_b, self.next_b):
             w.setVisible(b is not None)
         self.note.setVisible(False)
+        ch = self.viewer.ch  # (the language its chapter is translated into names the fields)
+        lang = into(ch.opts) if ch is not None else "English"
+        self.hint.setText(f"Click a balloon on the page to change its {lang}; change as many as you like, then "
+                          f"Letter again letters them all. Your {lang} is kept as a fix: resuming and Translate "
+                          "again keep it.")
         if b is None:
             return
         for blk in b["blocks"]:
@@ -128,7 +134,7 @@ class Editor(QtWidgets.QFrame):
             if blk["alt"] and blk["alt"] != blk["src"]:
                 bv.addWidget(label(f"Other reading: {blk['alt']}", size=0.9, muted=True, wrap=True))
             self.form.addWidget(box)
-            self.form.addWidget(section("English"))
+            self.form.addWidget(section(lang))
             draft = (drafts or {}).get(blk["key"])
             ed = QtWidgets.QPlainTextEdit(draft[1] if draft is not None and draft[1] is not None else
                                           blk["fix"] if blk["fix"] is not None else blk["machine"])
@@ -136,15 +142,15 @@ class Editor(QtWidgets.QFrame):
             ed.textChanged.connect(lambda: self.undo.setEnabled(self.go.isEnabled() and self.can_undo()))
             self.form.addWidget(ed)
             if blk["fix"] is not None:
-                machine = blk["machine"] or "none (the translator gave no English)"
+                machine = blk["machine"] or f"none (the translator gave no {lang})"
                 self.form.addWidget(label(f"Machine translation: {machine}", size=0.9, muted=True, wrap=True))
             self.fields.append((blk, ed))
         self.undo.setEnabled(self.can_undo())
         if b.get("kind") == "source-kept" and b.get("why") == "no English":
-            self.note.setText("The translator gave no English for this balloon, so its original text was put back. "
-                              "Type the English here.")
+            self.note.setText(f"The translator gave no {lang} for this balloon, so its original text was put back. "
+                              f"Type the {lang} here.")
         elif b.get("kind") == "source-kept":
-            self.note.setText("No English fitted this balloon, so its original text was put back. A shorter line "
+            self.note.setText(f"No {lang} fitted this balloon, so its original text was put back. A shorter line "
                               "may fit.")
         elif b.get("tight") and b.get("size") and b.get("page_size"):
             self.note.setText(f"Tight: lettered at {b['size']} (the chapter's size is {b['page_size']:.0f}). A "
@@ -292,6 +298,8 @@ class Viewer(QtWidgets.QWidget):
                           f"{cli.KEEP_DAYS} days), and lettering again needs it")
         if pg is None or pg.stem is None or "translated" not in pg.versions:
             return None, "This page has no lettered version"
+        if (why := out_problem(ch, self.main.chapters)) is not None:  # (another chapter's file, or not one of ours)
+            return None, f"Its translation can't be changed here: {why}"
         if not ch.out.is_file():
             return None, f"{ch.out.name} was moved or deleted (Translate again makes it again)"
         return job, None
@@ -419,6 +427,11 @@ class Viewer(QtWidgets.QWidget):
             self.drafts.pop(pid, None)
         return gone
 
+    def has_drafts(self, ch):
+        """Whether English typed on a chapter's pages waits to be lettered (the field on show counts too)."""
+        self.capture()
+        return any(self.owner.get(k[0]) is ch and v for k, v in self.drafts.items())
+
     def forget(self, ch):
         """The English typed on a chapter's pages goes (the chapter leaves the list, or its options give it another
         job); how many balloons had some."""
@@ -540,6 +553,8 @@ class Viewer(QtWidgets.QWidget):
         self.editor.busy(True, "Lettering the page again…")
         ch, sel = self.ch, self.sel
 
+        out = ch.out
+
         def done(result):
             self.key = None
             left = self.drafts.get(pid, {})
@@ -549,9 +564,10 @@ class Viewer(QtWidgets.QWidget):
                 self.drafts.pop(pid, None)
             if ch.scan is not None:  # the lettered page changed: look again (the last scan bridges the new file's
                 ch.scan = (0, ch.scan[1])  # settling time, so the page stays "translated" meanwhile)
-            self.main.fixes_changed(ch, result["fixes"])
+            if self.main.job_of(ch) == job:  # (still its job: not other settings meanwhile)
+                self.main.fixes_changed(ch, result["fixes"])
             n = len(self.drafts.get(pid, {}))
-            self.editor.busy(False, f"Done: the page and {ch.out.name} are updated." + (
+            self.editor.busy(False, f"Done: the page and {out.name} are updated." + (
                 f" {n} balloon{'s' if n > 1 else ''} still changed on this page, not lettered yet." if n else ""))
             if ch is self.ch and pid == self.shown_page():  # (else the viewer moved on: its page's balloons load)
                 self.balloons = result["balloons"]
@@ -559,7 +575,7 @@ class Viewer(QtWidgets.QWidget):
                     self.sel = sel
                     self.show_selected()
             self.refresh()
-        self.run_helper(["page", job, pg.stem, ch.out], done, json.dumps(changes, ensure_ascii=False).encode())
+        self.run_helper(["page", job, pg.stem, out], done, json.dumps(changes, ensure_ascii=False).encode())
 
     def confirm_discard(self):
         """True when the viewer may close: no English typed but not lettered, or the owner lets it go."""

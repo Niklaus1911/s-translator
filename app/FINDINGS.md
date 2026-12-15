@@ -3309,6 +3309,388 @@ more, spread over the runs of four requests at once. No hang.
 Scripts and data, git-ignored: `app/out/offline/` (the runs' scripts and logs, `prompt_regress.py`, `timing.py`),
 `app/out/eval/` (the sets, runs, judge files and verdicts).
 
+## Other languages than English (2026-12-14)
+
+**The question** (the owner): translate into every language both translators support, DeepSeek and the offline
+Hy-MT2, and offer it in the apps. This reverses the settled "Target language: always English".
+
+**Which languages.** Hy-MT2-7B's model card lists 38: 33 languages, plus Tibetan, Kazakh, Mongolian, Uyghur and
+Cantonese. DeepSeek writes all of them. Offered: English and 34 others (`languages.py`, `--to CODE`), 32 of them
+with either translator and Kazakh and Mongolian with DeepSeek only (below).
+- **Not offered:** Thai, Khmer and Burmese. They have no spaces between words, so a line can only break inside a
+  word without a word splitter, and there isn't one. Nor Mongolian in its traditional (vertical) script: `mn` is
+  Cyrillic.
+- **English stays as it was:**
+  - Its lettering is byte for byte the same: 33 pages of 5 finished jobs lettered by the old and new `letter.py`
+    (images, layouts and console). Checked again on the final code.
+  - Its prompts are word for word the same (`tests/languages_test.py`).
+  - Its job names and `.en.cbz` are unchanged.
+
+**Lettering.**
+- **Latin and Cyrillic** (17 languages): Shantell Sans, already in `app/fonts` (OFL), at Bold with Informality 100,
+  its hand-lettered look, in capitals as English is. Turkish keeps its dotted İ.
+- **The other scripts:** Noto fonts (OFL), 56 MB, in `models.json` as the group `fonts` (pinned to a google/fonts
+  commit, checksummed, downloaded by `setup.sh`):
+  - Sans SC, TC, JP and KR;
+  - Arabic (also Persian, Urdu and Uyghur) and Hebrew;
+  - Devanagari (Hindi, Marathi), Bengali, Gujarati, Telugu and Tamil;
+  - Serif Tibetan.
+- **Coverage:** every language's font covers its sample line, in capitals and lower case, glyph by glyph.
+- **Shaping:** Pillow's raqm (fribidi, harfbuzz) sets right-to-left text and shapes Arabic and the Indic
+  scripts.
+- **Line breaks:**
+  - Chinese and Japanese break between characters. Closing marks and small kana stay with the character before,
+    opening marks with the one after.
+  - Tibetan breaks after its syllable marks.
+  - Spaced languages hyphenate with their own pyphen dictionary.
+- **Tamil is condensed.** Its long words had it lettered at 30 px where the others got about 43 px, and 7 balloons
+  of 15 were tight. At Noto's width 75 and a leading of 1.35 it gets 35 px and 3 tight balloons, and it doesn't
+  look cramped.
+
+**Translation.**
+- **DeepSeek:** a brief of its own for the other languages (`DS_OTHER`). English keeps its own (`DS_SYSTEM`).
+- **Hy-MT2:** its prompt names the language.
+- **Source characters in the output:** asked again only in scripts the target doesn't use. Japanese may keep kana
+  and Han, Chinese Han, and Korean Hangul.
+- **Names in a chapter:** found by their stem in inflected languages (Перцу for Перец), and inside a word in
+  unspaced ones.
+- **The names glossary is English only.** For another language it is left out (the run says so) and learns
+  nothing.
+- **A balloon already in the target language:**
+  - Japanese and Korean pass through, as erased English does into English.
+  - Chinese doesn't. The OCR reads Traditional as `zh` too, so Chinese into Chinese goes through the translator.
+    On episode 34 into Chinese, DeepSeek changed 38 of 86 lines lightly: 么 to 吗, a 的 corrected to 得, a comma.
+- **A job holds one language.** Each language is a job of its own (`fast-fr`), so a French translation never
+  replaces the English one. A resume with another language starts the job over.
+
+**Measured on pages** (DeepSeek; copies of finished jobs, read and erased once, translated and lettered again):
+- **Coverage:** the 4 Korean Pepper&Carrot pages (`samples/color`, 15 balloons) went into all 34 languages.
+  Episodes 35 (13 Japanese pages) and 34 (11 Chinese pages) went into 4 and 3 languages.
+- **Results:**
+  - Every run finished: no page failed and no balloon was left untranslated.
+  - No balloon got its original text back: the translation always fitted.
+  - 5 to 17 s per 4 pages (5 s: Korean into Korean, which passes through).
+- **Sizes** (4 Korean pages): the chapter's text size, the median balloon's, and the balloons lettered smaller
+  than the chapter (tight, of 15):
+
+  | Language | size | median | tight | Language | size | median | tight |
+  |---|---:|---:|---:|---|---:|---:|---:|
+  | English | 46.3 | 43 | 0 | Chinese | 49.5 | 49 | 1 |
+  | French | 43.5 | 41 | 0 | Traditional Chinese | 51.0 | 47 | 0 |
+  | Spanish | 41.8 | 36 | 1 | Cantonese | 50.5 | 50 | 0 |
+  | Portuguese | 43.5 | 40 | 1 | Japanese | 45.5 | 43 | 0 |
+  | Italian | 41.8 | 37 | 2 | Korean (as read) | 47.3 | 48 | 1 |
+  | German | 44.5 | 37 | 3 | Arabic | 46.3 | 44 | 0 |
+  | Dutch | 43.3 | 41 | 1 | Persian | 45.8 | 41 | 2 |
+  | Polish | 43.8 | 40 | 0 | Urdu | 44.8 | 42 | 0 |
+  | Czech | 45.8 | 44 | 1 | Uyghur | 42.8 | 37 | 1 |
+  | Turkish | 42.8 | 38 | 2 | Hebrew | 50.5 | 54 | 1 |
+  | Vietnamese | 42.5 | 37 | 3 | Hindi | 47.8 | 47 | 0 |
+  | Indonesian | 45.3 | 38 | 3 | Marathi | 45.3 | 43 | 0 |
+  | Malay | 41.3 | 35 | 0 | Bengali | 46.5 | 42 | 0 |
+  | Filipino | 42.5 | 36 | 2 | Gujarati | 48.8 | 43 | 0 |
+  | Russian | 44.0 | 41 | 2 | Telugu | 44.3 | 40 | 0 |
+  | Ukrainian | 45.3 | 42 | 2 | Tamil (condensed) | 41.8 | 35 | 3 |
+  | Kazakh | 43.3 | 38 | 3 | Tibetan | 45.3 | 40 | 3 |
+  | Mongolian | 41.5 | 37 | 2 | | | | |
+
+- **Looked at, zoomed in on the balloons:** French, Russian, Vietnamese, Japanese, Chinese, Arabic, Hebrew, Hindi, Tamil and
+  Tibetan.
+  - Right to left is right, with the sentence's end mark on the left.
+  - Conjuncts are shaped; Vietnamese stacks its marks; Tibetan breaks between syllables.
+
+**Measured on text: chrF against Pepper&Carrot's own editions.**
+- **The set:** `benchmarks/eval_bench.py fetch_to CODE`, the dev episodes with the CODE edition as the reference.
+  French is the original; the Japanese, Korean and Chinese editions are translations of it.
+- **The sample:** 2 chapters × 4 pages from each source edition: 24 pages (16 into Japanese, which has two
+  sources).
+- **The runs:** with `TO=CODE`, both translators on the same lines.
+- **What chrF can tell:** it is a screen, not a verdict. Scores aren't comparable across target languages (their
+  references differ, and Japanese counts characters). Within a language, it compares the two translators.
+
+  | Into | DeepSeek | Hy-MT2 (offline) |
+  |---|---:|---:|
+  | English | 47.0 | 42.3 |
+  | French | 48.5 | 41.7 |
+  | German | 42.7 | 40.8 |
+  | Spanish | 43.2 | 40.3 |
+  | Russian | 37.0 | 37.3 |
+  | Japanese | 16.5 | 19.3 |
+
+  (Each is the mean of the source editions' scores.)
+- **Both write every language cleanly:** no line was empty, and every line over 8 characters is in the target's
+  script: Cyrillic in Russian, kana in Japanese (but one, in kanji only).
+- **The gap between them is about what it is in English** (4.7 points): 6.8 in French, 1.9 in German and 2.9 in
+  Spanish. In Russian there is none, and in Japanese Hy-MT2 scores higher.
+- **Speed:** 24 pages in 29 to 51 s on the GPU (DeepSeek: about 9 s).
+- **What it can't fix:** a name that a source edition translated. Korean renders Pepper as 후추, "pepper" the spice.
+  It comes out Poivre (French), フッチュ (Japanese) and Хучу (Russian), where the editions say Pepper. In English,
+  `--names` fixes that; for the other languages there is no glossary yet.
+
+**Hy-MT2 into every language** (`eval_bench.py` with `TO=CODE` and `ANY_REF=1`, 1 chapter × 2 pages of each
+source edition, 22 lines per language), checked for the script each language came back in and for every glyph against its font:
+- **32 languages** came back in their own script, with every glyph in their font and no empty line. Chinese is
+  Simplified (22 characters with a Simplified-only form, none Traditional); Traditional Chinese and Cantonese are
+  Traditional (21 and 11, none Simplified).
+- **Kazakh:** mostly in the Arabic script (465 letters to 312 Cyrillic), as Kazakh is written in China. Shantell Sans
+  has no Arabic, so those letters would be dropped.
+- **Mongolian:** in the traditional vertical script (892 letters to 32 Cyrillic), plus a few Kannada letters.
+- **Naming the script doesn't fix it.** "Kazakh (Cyrillic script)" and "Kazakh in the Cyrillic alphabet" still came
+  back 40% and 35% Arabic; "Mongolian (Cyrillic script)" and "Khalkha Mongolian in Cyrillic" 63% and 37%
+  traditional.
+- **So Kazakh and Mongolian are DeepSeek's only,** which wrote them in Cyrillic with every glyph drawn. Offline they
+  are refused, with the reason, by the command, the pipeline, the runner and both apps (`Lang.offline`).
+- **Tibetan:** a few stray Kannada letters (dropped; the letterer never draws a missing glyph) and full-width marks
+  (drawn as their plain forms).
+- **Through the pipeline** (the 4 Korean pages into French and into Arabic, Hy-MT2 on its own server as in
+  production): 25 s each, nothing failed, the shortening step ran, nothing put back as the source.
+
+**A system library: FriBiDi.** The venv's Pillow wheel has raqm and HarfBuzz, but loads FriBiDi from the system
+(`/usr/lib/libfribidi.so.0`, the distro's `fribidi` package). Without it Pillow has no raqm.
+- **Tested with FriBiDi hidden** (a private mount namespace):
+  - Arabic, Persian, Urdu, Uyghur, Hebrew, the 6 Indian languages and Tibetan are refused, with the reason
+    (`Lang.problem`): the pipeline exits 2 before any GPU work, and the apps say why.
+  - The other 23 letter without raqm's options, and `languages_test` passes, skipping those 12 and saying so.
+- **The one distro library this needs;** most desktop distros have it. `./setup.sh --check` says whether it is
+  there.
+
+**Checks of the outputs:**
+- **Every glyph** of every page's text (all 30 DeepSeek page runs, after capitals) was checked against its font.
+  - One Polish line held Hangul: the shortening step's shorter line had copied the source word in (`…LISTY GOŃCZE
+    Z 이삼삼고곡!`). The letterer dropped the word, so the balloon read "wanted posters from!".
+  - The shortening step now never takes a shorter line with source characters the longer one hadn't. This holds
+    for English too, which had the same gap.
+- **The fonts:** all twelve Noto fonts carry Latin letters, digits and the usual punctuation, so a Latin word or a
+  number in an Arabic, Hebrew, Indian or Tibetan balloon is drawn.
+- **English asks what it asked before:** the three OCR'd Pepper&Carrot jobs through `translate_page` (with the
+  source-character retry) and `shorten_page`, both backends stubbed. That is 611 requests, and the prompts and
+  scripts are identical to the code before this change.
+- **Edit text** (`reletter.py`) in an Arabic and a Japanese job: the fix is lettered in the job's font and
+  direction, into the page and the CBZ.
+- **The fonts download** into an empty folder (13 files, 56 MB, 7 s), checksums verified.
+
+**The code review** (GPT-6.3 Astra, of the PR) found 14 problems. Each was checked and fixed:
+- **A translation could write over another chapter's original.** A raw named `ch.ja.cbz` (taken as a chapter: the
+  app reads Japanese) is the Japanese translation's name for `ch.cbz` beside it. Translating `ch.cbz` would have
+  written over it, and the web app's Remove would have deleted it with the upload.
+  - The command, and both apps when adding and before starting, now refuse a translation that is another chapter's
+    input, or the reverse (`chapters.file_clash`).
+  - The web app never deletes another chapter's file.
+- **Offline chosen, DeepSeek used.** Hy-MT2 chosen for Kazakh made the settings unusable, so the chapters not started
+  yet kept their last settings, DeepSeek's, and Translate started them. In both apps such a chapter now never starts
+  while the settings can't be used.
+- **The runner retried settings it can't use forever.** A bad language, or bad JSON (which looped the same way
+  before), kept the first file in the inbox and everything behind it. Now:
+  - the file goes to `failed/`, with a report in `outbox/`;
+  - a `runner.json` that can't be used stops the runner.
+- **`translate.py` run on its own** used the glossary for another language and learned the French names into it, and
+  took Kazakh offline. It now follows the pipeline's rules.
+- **`translate.py --shorten`** asked for English on a French script. The shortening step now follows the page's own
+  language.
+- **Web Edit text across languages:**
+  - A draft typed in one language's job could be lettered into another's.
+  - The job and the CBZ were read apart, so a settings change in between could pair them wrongly.
+  - Now the balloons carry their job, drafts and Letter again carry it too, and the server refuses another job's.
+    The job and the CBZ are taken together.
+- **Zero-width joiners** were dropped from Persian (می‌روی) and Indian text, changing the words' shapes. The shaped
+  scripts keep them now; English drops them as before.
+- **The shortening guard changes English** in the case it guards against (a shorter line that copied the source
+  word in). It is kept as a fix, and AGENTS.md says so.
+- **The runner's language jobs:** one work folder and one report for every language of a file, so French replaced
+  English's report and the languages shared the 5 starts. Each language now has its own, and English's names are
+  unchanged.
+- **Hy-MT2's earlier pages** were labelled "original → English" when it was asked for French.
+- **Names matched too loosely.** "Marie" was found in "marche", so a shorter line that lost her passed. Now:
+  - a name counts at the start of a word in spaced languages (an ending allowed: Peppers);
+  - anywhere in right-to-left and unspaced ones;
+  - in Slavic languages also by a stem of at least 4 letters, in a word at most 2 letters longer (Перцу for Перец,
+    not первый).
+- **The bench could score French against English references.** It now runs only the sets with references in the
+  target language (`ANY_REF=1` for a run that is only looked at), and `fetch_to` makes its folder.
+- **`languages_test` failed without the Noto fonts.** It skips them now; tested with the fonts hidden.
+- **Tibetan's last syllable,** without its mark, was split into letters, so a line could break inside it.
+
+**A second look** (Astra re-checked the fixes): 6 were complete; 9 problems were left, each fixed:
+- **An original could still be written over.**
+  - "Translate again" did it on a chapter that showed as translated because a raw `ch.ja.cbz` was there. So did Edit
+    text after a change of language. The app can't tell a raw from our translation by its name.
+  - Our CBZs in another language than English now carry a ZIP comment, `s-translator CODE`; English's are untouched.
+    An unmarked file where a translation into Japanese, Korean or Chinese would go is never written over:
+    - the pipeline exits 2 before any GPU work;
+    - `reletter.py` refuses, and both apps' Edit text says why;
+    - the command skips it, even with `--force`;
+    - both apps refuse the chapter when adding it.
+  - Tested end to end: a Japanese run's CBZ is marked, Edit text keeps the mark, and an unmarked copy is refused,
+    unchanged.
+- **Offline chosen, DeepSeek used, another way.** In the desktop app, a chapter whose output would clash under the
+  new settings kept all its old ones and started with them. In both apps a chapter not started yet now starts only
+  with the current settings.
+- **The runner could stop on a settings file:** `null` or `{"to": []}`. The types are checked now, and such a file
+  goes to `failed/` like any other unusable one.
+- **Drafts from before the fix,** without a job, are dropped. The fix count is kept only if the chapter still has
+  the same job.
+- **Names, again.** "Marie" is now matched only as a word of its own in French and most languages ("marier" no
+  longer counts). Slavic endings are matched by stem: Марию, Анне, Перцу; not первый or Аннушка. The languages that
+  join endings to a name (Kazakh, Mongolian, five Indian languages) take any ending.
+- **Reports:** the runner picks an output name whose report is free too, so `ch.cbz` into Japanese and `ch.ja.cbz`
+  into English no longer share `ch.ja.report.txt`.
+- **The bench:**
+  - `ANY_REF` counts only as `1`.
+  - A run records the reference language of each set, and chrF doesn't score a set whose references are in
+    another language than the run's.
+- **`translate.py`** reads the glossary only once it knows the target is English.
+
+**A third look** found 8 narrower cases, each fixed:
+- **"Use the current settings" and Edit text didn't check for clashes,** so a marked translation that was also
+  another chapter's input could be edited. Applying settings, Edit text and Letter again now refuse when
+  `out_problem` finds anything.
+- **A raw that turned up during a run** (minutes, in quality mode) would have been replaced at the end. The finished
+  CBZ is now put in place with a hard link where no file is, which fails if one turned up meanwhile. An existing
+  file is replaced only if it is ours. `reletter.py` does the same.
+- **Names:**
+  - Korean joins particles to a name (페퍼는), so Korean now takes endings.
+  - A Slavic stem now has to be a capitalized word ending in a case ending: Вера is found in "Да, Вера, …" and Яна in
+    "Яне", but "верно" no longer counts.
+  - Tested on 25 cases in 10 languages.
+- **A chapter that couldn't take the settings stayed blocked** after the clash was resolved. Translate now gives the
+  settings again before starting. Tested in the desktop app: refused while a raw `ch1.ja.cbz` was there, started
+  with Japanese once it was gone.
+- **The runner:**
+  - A resumed job could still take a report's name. A report is now written ("not finished yet") as soon as its
+    name is chosen.
+  - `"flux_steps": 3.0` passed the type check and then failed every start. Whole numbers only now.
+- **The desktop app's fix count** is kept only if the chapter still has the job it was edited in.
+- **The bench:** a set whose reference language isn't known (no `refs`, and no set file any more) isn't scored.
+
+**A fourth look:** 3 of those fixes were complete. 7 problems were left, some brought in by the fixes; each is fixed:
+- **The hard link could leave a second name on the published CBZ.** If removing the temp name failed (or the run
+  crashed in between), the next run's write into that `.part` would have emptied the published file.
+  - Publishing is now one step with Linux's `renameat2`: a rename that fails if a file turned up, or, where one is,
+    a swap that is swapped back if the file isn't ours.
+  - The writers always start a new temp file.
+  - Only a file system without these renames (FAT, some network shares) falls back to a check and a rename, with a
+    window of microseconds.
+  - Tested: a new file, over ours, and refused over a raw (left as it was, our CBZ kept aside); no second name left
+    on either.
+- **Translate could drop English typed in the desktop viewer,** when retrying settings changed the chapter's job.
+  It now keeps such a chapter's settings and says why it doesn't start. Tested offscreen: draft kept, nothing
+  started.
+- **Names:**
+  - Two-word Russian names (Гарри Поттера) and Czech Marií were lost; they are matched word by word now.
+  - A bare stem no longer counts (Ян is not Яна).
+  - Korean took its particles only (페퍼에게, not 페퍼로니), changed again below.
+  - Tested on 32 cases in 10 languages.
+- **The runner:**
+  - A job resumed from before reports were reserved claims its report's name now. If another file's report has
+    taken that name, the job gets a new one. Tested with a stand-in pipeline.
+  - A job refused for good (exit 2 or 5) gets its report instead of "not finished yet".
+- **The bench** reads a set file only for a run that lacks its reference languages.
+
+**A fifth look:** 2 of those fixes were complete. 7 problems were left, the worst brought in by the swap; each is
+fixed:
+- **A failed swap back could delete the raw.** The swap left it under the temp name, which the cleanup deletes.
+  - Publishing now first renames our file to a staging name of its own (`.NAME.xxxxxxxx.incoming`), which no cleanup
+    touches, so a raw swapped out sits there.
+  - Our file is put back to its temp name only once the raw is safely back.
+  - If swapping back fails, the raw stays under the staging name, and the error says so.
+  - A ZIP that can't be read counts as not ours.
+- **No unsafe fallback.** A file system without these renames (network shares mostly) now refuses: nothing is
+  replaced, and the message asks for another output folder.
+- **Desktop:** a chapter kept back by typed English after Translate again goes back to translated, so its page
+  viewer can letter or undo the English.
+- **The runner:**
+  - A reservation now names its job (`job:` in the report), and a resumed job keeps its names only if they are its
+    own. Another file of the same name can no longer have its translation written over.
+  - A report that can't be read counts as someone else's.
+  - A refused job's report says "refused" even when a file sits where its output would go.
+- **Korean** goes back to taking any ending after a name (페퍼예요, 페퍼하고, 페퍼한테서 were missed by a list of
+  particles). 페퍼로니 counts too: a name found where it isn't keeps a line long, while one missed could be lost.
+- **Tested:**
+  - publishing: new, over ours, refused over a raw, swap back failing (the raw kept), no such renames (nothing
+    replaced);
+  - the runner's same-name case and refusal report, with a stand-in pipeline;
+  - the Korean forms.
+
+**A sixth look** (before merging): 5 of those fixes were complete, and a last pass over the whole PR found 7
+problems, each fixed:
+- **The web app could still start a chapter online after offline was chosen.** Settings go to the PC 350 ms after a
+  choice, and Translate went at once. Translate, and every action on a chapter, now first sends the settings just
+  chosen. This was older than this PR, but it matters more now.
+- **`pipeline.py` run by hand put every language in one job folder,** so a French run started over and deleted the
+  English job (its CBZ and its fixes). Another language now gets a folder of its own, `out/jobs/NAME-CODE`; English's
+  keeps its name.
+- **A file that turned up between the two swaps** could have been taken for ours and deleted. What comes back from
+  the swap back is now taken only if it is ours; otherwise it stays under the staging name. Tested with a file put
+  there between the swaps.
+- **Long names:**
+  - The staging name is now short (`.s-translator-xxxxxxxx.incoming`).
+  - A runner input whose report name wouldn't fit 255 bytes goes to `failed/`, with a report if one fits and a log
+    line if not, instead of stalling the queue.
+  - So does one whose name is at the limit.
+- **Desktop:** a field being typed is captured before a change of settings drops it, so it is reported as dropped,
+  never lost silently. A chapter refused for unusable settings with English typed goes back to translated too.
+- **The runner:** a chapter settings file that can't be read goes to `failed/` like a bad one.
+- **Messages:**
+  - Publishing's errors now say where each file is, and are right in every case: the translation in its `.part`
+    file, or in place with the other file under the staging name.
+  - With `--private` they name no chapter.
+
+**A seventh look** (the owner: one more round, then merge): 3 of those fixes were complete, and 8 problems were
+left, each fixed:
+- **The web app's settings, again.** A save the PC refused (a glossary that can't be used, sent with "offline") was
+  taken as done, so Translate started with the settings before it. Two saves could also overlap.
+  - Saves now go one after another.
+  - A refused save keeps its choices, to be sent again.
+  - Translate, Resume and Translate again start nothing until the settings are saved.
+  - Stop no longer waits for them.
+- **`pipeline.py`'s job folders:** an English `book-fr.cbz` and a French `book.cbz` shared `out/jobs/book-fr`. Other
+  languages now have folders of their own, `out/jobs-fr/book`, which no name can reach.
+- **The runner:**
+  - Settings that two archives share and that can't be read stopped it, when moving them. Now settings that can't be
+    moved stay where they are, and an archive that can't be moved is skipped until the runner starts again.
+  - A name whose numbered translation (100 and up) would pass 255 bytes stalled it. Every candidate name is checked
+    now, and one that doesn't fit gets a short one, `inbox file (N).CODE.cbz`.
+- **A long name in another language:** "Traditional Chinese" made a 244-byte name pass 255 bytes and broke both apps'
+  lists. Such a translation is refused, with the reason, when adding, following or applying settings, and by the
+  command.
+- **`--script` in another language than `--to`** was lettered and marked as the wrong language. It is refused now,
+  before any job is touched.
+- **`--private`:** a failure at publishing goes to the console, saying where each file is, and the last line names
+  no file. Edit text's message no longer points at a temp file it deletes: the fix is saved, and Letter again puts it
+  in.
+- **Tested:**
+  - the runner's long names, and archives sharing settings that can't be read, with `--once`;
+  - the long-name refusal, and the `--script` refusal;
+  - 95 checks in all.
+
+**FriBiDi stays a distro library** (the owner, 2026-12-15): the one exception to "nothing from the distro" besides
+the GPU driver and glibc.
+
+**Not done:**
+- The names glossary for other languages. It is English, so it needs a glossary per language.
+- English text on the page (skipped as English) stays English.
+- Thai, Khmer and Burmese.
+
+**Tests:** `tests/languages_test.py`, no GPU and no network, about 3 s:
+- all 35 languages lettered on a test page, in their fonts, with nothing left out;
+- the line-breaking units, Tibetan, Turkish and right to left;
+- the prompts per target, English word for word;
+- the source-character checks per target;
+- names by stem and inside words;
+- job and file names, and which inputs look like earlier outputs;
+- the shortening guard, in Polish and English;
+- resume: a job only in its own language (exit 3), a job from before `--to` as English, a language that can't be
+  lettered here (exit 2), and Kazakh and Mongolian refused offline;
+- a system without FriBiDi (stubbed);
+- from the review: stricter name matching, Hy-MT2's labels, shortening in the page's own language, the runner's job
+  per language, Tibetan's last syllable, the joiners.
+
+`tests/web_ui_test.py` picks a language in the web app. `tests/web_test.py` refuses a fix sent for another job. The
+whole suite passes.
+
+Scripts and data, git-ignored: `app/out/langs/` (the runs, the English lettering comparison, the sheets) and
+`app/out/eval/` (the sets and runs).
+
 ## Requirement: user-selectable modes
 
 The app must let the user choose per job:

@@ -109,6 +109,11 @@ def page(job, stem, out_cbz, changes):
         raise FileNotFoundError(f"{out_cbz.name} isn't there (moved or deleted); nothing was changed")
     held = lock(job)  # noqa: F841  (released when the process ends)
     meta = json.loads((job / "job.json").read_text())
+    import languages
+    target = meta.get("options", {}).get("target", "en")
+    if languages.stranger(out_cbz, target):
+        raise FileExistsError(f"{out_cbz.name} isn't one of our translations (a chapter of its own?); nothing was "
+                              "changed")
     p = next(x for x in meta["pages"] if x["stem"] == stem)
     fixes = edits.load(job)
     page_fixes = fixes.setdefault(stem, {})
@@ -134,6 +139,7 @@ def page(job, stem, out_cbz, changes):
         # it had been kept untranslated); written whole or not at all, like the pipeline writes it
         name, kept_name = str(Path(p["name"]).with_suffix(final.suffix)), p["name"]
         placed = False
+        part.unlink(missing_ok=True)  # (a new file: never written into one left behind, whatever it is)
         with zipfile.ZipFile(out_cbz) as zin, zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as zout:
             for info in zin.infolist():
                 if info.filename in (name, kept_name):
@@ -144,13 +150,18 @@ def page(job, stem, out_cbz, changes):
                 zout.writestr(info, zin.read(info))
             if not placed:
                 zout.write(tmp, name)
+            zout.comment = zin.comment  # (our mark, for a translation into another language)
         with open(part, "rb") as f:
             os.fsync(f.fileno())
         # everything is written: the fixes first (if this fails, nothing else changes; if a rename after it fails,
         # the fix is kept and the next lettering puts it in), then the CBZ, the job's page and its layout
         edits.save(job, fixes)
         try:
-            os.replace(part, out_cbz)
+            if target in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
+                languages.publish(part, out_cbz, target,
+                                  kept="the fix is saved: Letter again or Translate again puts it in")
+            else:
+                os.replace(part, out_cbz)
             os.replace(tmp, final)
             os.replace(tmp_layout, layout_f)
         except OSError as e:
