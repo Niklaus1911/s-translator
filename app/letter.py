@@ -6,6 +6,8 @@ out/crops/<stem>/boxes.json and sample_script.json.
 Writes out/letter/<stem>.png, <stem>.side.jpg (original | lettered) and <stem>.layout.json.
 """
 import json
+from functools import lru_cache
+from io import BytesIO
 import re
 import os
 import math
@@ -14,12 +16,12 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
 OUT_ROOT = Path(os.environ.get("BENCH_OUT") or ROOT / "out")  # BENCH_OUT: a pipeline job's own folder
 sys.path.insert(0, str(ROOT))  # -I drops the script dir from sys.path
-import languages  # noqa: E402
+import languages  # noqa: E402  (preload our FriBiDi on Windows before Pillow loads FreeType)
+from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 PAGES = Path(os.environ.get("PAGES_DIR") or ROOT.parent / "samples" / "demo" / "full")
 DET = OUT_ROOT / "detect"
 ERASE = OUT_ROOT / "erase"
@@ -279,6 +281,20 @@ def kw():
 
 
 _FONTS = {}
+_WINDOWS = sys.platform == "win32"
+
+
+@lru_cache(maxsize=4)
+def _font_bytes(path):
+    return Path(path).read_bytes()
+
+
+def _truetype(path, size):
+    # Pillow reads the complete file per size for Windows paths outside ASCII.
+    # Share those source bytes instead; keep the native path fast path elsewhere.
+    if _WINDOWS and not os.fspath(path).isascii():
+        return ImageFont.truetype(BytesIO(_font_bytes(path)), size)
+    return ImageFont.truetype(path, size)
 
 
 def lang_font(size):
@@ -286,7 +302,7 @@ def lang_font(size):
     informal, its hand-lettered look)."""
     key = (LANG.font, size)
     if key not in _FONTS:
-        f = ImageFont.truetype(LANG.font, size)
+        f = _truetype(LANG.font, size)
         try:
             f.set_variation_by_name("Bold")
             if LANG.font.endswith("ShantellSans-Variable.ttf"):
@@ -295,6 +311,10 @@ def lang_font(size):
                 f.set_variation_by_axes([700, LANG.width])  # weight, width (Noto's)
         except (OSError, ValueError):
             pass
+        # Windows FreeType can hold one CRT handle per size, or a full copy
+        # of a CJK font for a Unicode path. Bound the fitting search's cache.
+        if _WINDOWS and len(_FONTS) >= 6:
+            del _FONTS[next(iter(_FONTS))]
         _FONTS[key] = f
     return _FONTS[key]
 
@@ -464,7 +484,8 @@ def font_chars(path):
     if path not in _CHARS:
         from fontTools.ttLib import TTFont
         try:
-            _CHARS[path] = frozenset(TTFont(path, fontNumber=0, lazy=True).getBestCmap())
+            with TTFont(path, fontNumber=0, lazy=True) as font:
+                _CHARS[path] = frozenset(font.getBestCmap())
         except Exception:
             _CHARS[path] = frozenset()
     return _CHARS[path]
@@ -554,7 +575,7 @@ def tokenize(words, font, hyphenate, font_e=None):
                         toks.append((t_, glen(f, t_), sp0, style))
                     else:
                         if fsym is None:
-                            fsym = ImageFont.truetype(FONT_SYMBOLS, int(font.size))
+                            fsym = _truetype(FONT_SYMBOLS, int(font.size))
                         toks.append((t_, fsym.getlength(t_), sp0, "s"))
                     sp0 = ""  # the next run of this piece is glued on: no space, no line break
         if start < len(toks):  # the word's first drawn run follows a space (a unit: its own break kind)
@@ -564,12 +585,12 @@ def tokenize(words, font, hyphenate, font_e=None):
 
 def fit(R, words, size, cx, cy, hyphenate=False, *, compact=False):
     """Best layout of words inside region R, or None."""
-    font = ImageFont.truetype(FONT, size) if LANG.code == "en" else lang_font(size)
+    font = _truetype(FONT, size) if LANG.code == "en" else lang_font(size)
     fonts = {"n": font, "e": font}
     if os.path.exists(FONT_EMPH) and LANG.code == "en":
-        fonts["e"] = ImageFont.truetype(FONT_EMPH, size)
+        fonts["e"] = _truetype(FONT_EMPH, size)
     if os.path.exists(FONT_SYMBOLS):
-        fonts["s"] = ImageFont.truetype(FONT_SYMBOLS, size)
+        fonts["s"] = _truetype(FONT_SYMBOLS, size)
     space = glen(font, " ")
     hyph_w = glen(font, "-")
     toks = tokenize(words, font, hyphenate, fonts["e"])
@@ -626,7 +647,7 @@ def fit(R, words, size, cx, cy, hyphenate=False, *, compact=False):
 def load_blocks(stem, script, *, masks=None):
     """Text blocks of a page. Boxes are grouped automatically (group.py: one block per utterance); each block
     takes the script text of the crops it contains. With LETTER_GROUPS=hand the script's own grouping is used."""
-    boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text())}
+    boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text(encoding="utf-8"))}
     if os.environ.get("LETTER_GROUPS") == "hand":
         groups = [{"files": blk["files"]} for blk in script["blocks"]]
     else:
@@ -692,7 +713,7 @@ def source_char_size(stem, files, boxes):
     f = CROPS / stem / "ocr_routed.json"
     if not f.exists():
         return None
-    r = json.loads(f.read_text())
+    r = json.loads(f.read_text(encoding="utf-8"))
 
     def area(b):
         return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
@@ -789,7 +810,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     fitting size (the expensive search) so the second pass reuses it. measure_only: stop once the page size is
     known and return (None, page_size); page_size is None when no block fits."""
     set_lang(script.get("lang", "en"))  # (its font, direction and rules; ValueError for one not offered)
-    det = json.loads((DET / f"{stem}.json").read_text())
+    det = json.loads((DET / f"{stem}.json").read_text(encoding="utf-8"))
     orig = np.asarray(Image.open(PAGES / det["page"]).convert("RGB"))
     erased = np.asarray(Image.open(ERASE / f"{stem}.ours.png").convert("RGB"))
     from group import read_masks
@@ -799,7 +820,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     panels = [x["box"] for x in det["koharu"] if x["cls"] == "panel"]
     ogk_bubbles = [x["box"] for x in det["ogkalu"] if x["cls"] == "bubble"]
     blocks = load_blocks(stem, script, masks=(glyph, bubbles))
-    boxes_all = {x["file"]: x["box"] for x in json.loads((CROPS / stem / "boxes.json").read_text())}
+    boxes_all = {x["file"]: x["box"] for x in json.loads((CROPS / stem / "boxes.json").read_text(encoding="utf-8"))}
     from ocr_route import load_json
     protected = []
     for key in load_json(CROPS / stem / "skip.json", default=[]):
@@ -960,7 +981,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
 
     # 2) the region each block may use
     reg = ERASE / f"{stem}.regions.json"
-    regions = json.loads(reg.read_text()) if reg.exists() else []  # optional for old jobs and standalone lettering
+    regions = json.loads(reg.read_text(encoding="utf-8")) if reg.exists() else []  # optional for old jobs and standalone lettering
     cards = [r["box"] for r in regions if r.get("method") == "card" and not r.get("in_bubble")]
 
     def printed_label(i, b):
@@ -1519,7 +1540,7 @@ def chapter_sizes(sizes, dims):
 
 def main(stems):
     OUT.mkdir(parents=True, exist_ok=True)
-    script = json.loads(Path(os.environ.get("LETTER_SCRIPT") or ROOT / "sample_script.json").read_text())  # LETTER_SCRIPT: e.g. a translation
+    script = json.loads(Path(os.environ.get("LETTER_SCRIPT") or ROOT / "sample_script.json").read_text(encoding="utf-8"))  # LETTER_SCRIPT: e.g. a translation
     chapter = "--chapter" in stems  # treat all given pages as one chapter: one text size for all of them
     stems = [x for x in stems if x != "--chapter"]
     keys = stems or [k for k in script if not k.startswith("_")]
@@ -1531,7 +1552,7 @@ def main(stems):
             entry = script[key]
             stem = entry.get("stem", key)
             _, sizes[key] = letter_page(stem, entry, measured=measured[key], measure_only=True)
-            dims[key] = tuple(json.loads((DET / f"{stem}.json").read_text())["size"])
+            dims[key] = tuple(json.loads((DET / f"{stem}.json").read_text(encoding="utf-8"))["size"])
         override = chapter_sizes(sizes, dims)
         if override:
             print(f"chapter size {', '.join(f'{k}={v:.1f}' for k, v in override.items())}  "
@@ -1540,7 +1561,7 @@ def main(stems):
         entry = script[key]
         stem = entry.get("stem", key)        # "page@variant" keys letter the same page with another script (@long)
         img, layout = letter_page(stem, entry, override.get(key), measured=measured[key])
-        det = json.loads((DET / f"{stem}.json").read_text())
+        det = json.loads((DET / f"{stem}.json").read_text(encoding="utf-8"))
         orig = Image.open(PAGES / det["page"]).convert("RGB")
         crop = entry.get("crop")
         stem = key.replace("@", ".")
@@ -1551,7 +1572,7 @@ def main(stems):
         side.paste(orig, (0, 0))
         side.paste(img, (orig.width + 20, 0))
         side.save(OUT / f"{stem}.side.jpg", quality=92)
-        (OUT / f"{stem}.layout.json").write_text(json.dumps(layout, indent=1))
+        (OUT / f"{stem}.layout.json").write_text(json.dumps(layout, indent=1), encoding="utf-8")
         sizes = sorted({l["size"] for l in layout})
         print(f"{stem}: {len(layout)} blocks, sizes {sizes}, page size {layout[0]['page_size'] if layout else '-'}, "
               f"kinds {[l['kind'] for l in layout]}")

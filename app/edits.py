@@ -11,6 +11,8 @@ import json
 import os
 from pathlib import Path
 
+import runtime_os
+
 FILE = "edits.json"
 
 
@@ -21,7 +23,7 @@ def key(block):
 def load(job):
     """{stem: {key: fix}} of a job folder ({} when it has none)."""
     try:
-        data = json.loads((Path(job) / FILE).read_text())
+        data = json.loads((Path(job) / FILE).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -35,18 +37,18 @@ def save(job, data):
         f.unlink(missing_ok=True)
         return
     tmp = f.with_name(FILE + ".tmp")
-    with open(tmp, "w") as fh:
+    with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(json.dumps(data, ensure_ascii=False, indent=1))
         fh.flush()
         os.fsync(fh.fileno())
-    os.replace(tmp, f)
+    runtime_os.replace(tmp, f)
 
 
 def machine_script(job):
     """The job's translation (translation_final.json once shortened, else translation.json), or {}."""
     for f in ("translation_final.json", "translation.json"):
         try:
-            return json.loads((Path(job) / f).read_text())
+            return json.loads((Path(job) / f).read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
     return {}

@@ -12,7 +12,6 @@ Screenshots go to app/out/gui/. About a minute.
 
 Run from app/ with the venv (PyQt6 from PyPI):   .venv/bin/python -I tests/gui_test.py
 It takes the GPU lock (~/s-translator-jobs/gpu.lock) as a real job does: don't run it beside one."""
-import fcntl
 import json
 import re
 import os
@@ -21,6 +20,7 @@ import sys
 import time
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 APP = Path(__file__).resolve().parent.parent
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -32,6 +32,7 @@ for k in ("FAKE_FAIL", "FAKE_REFUSE", "FAKE_CRASH"):
     os.environ.pop(k, None)
 sys.path.insert(0, str(APP))
 import gui  # noqa: E402
+import runtime_os  # noqa: E402
 from gui import QtCore, QtGui, QtNetwork, QtWidgets, Qt  # noqa: E402
 
 SHOTS = APP / "out" / "gui"
@@ -71,6 +72,7 @@ def main():
     shutil.rmtree(TMP, ignore_errors=True)
     TMP.mkdir(parents=True)
     ch1, ch3, ch4, ch5, ch6, ch7, ch8 = (chapter_dir(n) for n in ("ch1", "ch3", "ch4", "ch5", "ch6", "ch7", "ch8"))
+    gui.provider = lambda: {"host": "api.deepseek.com"}
     gui.deepseek_key = lambda: True  # the test doesn't depend on the repo's .env (the stand-in translates nothing)
     ch2 = TMP / "ch2.cbz"
     with zipfile.ZipFile(ch2, "w") as z:
@@ -84,20 +86,28 @@ def main():
         app.setStyle("Breeze")
     QtGui.QIcon.setThemeName("breeze")
     # the app's own colours read on what they are drawn on (4.5:1), in a light theme and in Breeze Dark
+    light = QtGui.QPalette()
+    for role, c in (("Window", "#eff0f1"), ("Base", "#ffffff"), ("Text", "#232629"),
+                    ("Highlight", "#3daee9"), ("PlaceholderText", "#707d8a")):
+        light.setColor(getattr(QtGui.QPalette.ColorRole, role), QtGui.QColor(c))
     dark = QtGui.QPalette()
     for role, c in (("Window", "#202326"), ("Base", "#141618"), ("Text", "#fcfcfc"), ("WindowText", "#fcfcfc"),
                     ("Highlight", "#3daee9"), ("PlaceholderText", "#a1a9b1")):
         dark.setColor(getattr(QtGui.QPalette.ColorRole, role), QtGui.QColor(c))
-    for pal in (app.palette(), dark):
+    for pal in (app.palette(), light, dark):
         t = gui.Tones(pal)
         pairs = [(fg, bg) for _, bg, fg in t.state.values()] + [
             (t.on_fill, t.fill), (t.accent_text, t.tint), (t.muted, t.base), (t.chip_text, t.chip)]
         assert all(gui.contrast(a, b) >= 4.5 for a, b in pairs), [(a.name(), b.name()) for a, b in pairs]
-    assert gui.Tones(dark).dark and not gui.Tones(app.palette()).dark
+    assert gui.Tones(dark).dark and not gui.Tones(light).dark
     state, jobs = TMP / "gui.json", TMP / "jobs"
     win = gui.Main(state, jobs)
     win.show()
     shot(win, "0-empty")
+
+    # No real desktop notifications from tests, including Windows tray balloons.
+    no_notify = patch.object(gui.Main, "notify", autospec=True)
+    no_notify.start()
 
     # adding: a drop of a folder, a CBZ and a file that is no chapter; the same folder again
     mime = QtCore.QMimeData()
@@ -154,16 +164,35 @@ def main():
     assert not win.chapter_menu(a).actions()[1].isEnabled()  # (the first action, Move up: a is at the top)
     name = gui.server_name(state)
     win.serve(name)
-    assert gui.hand_over(name, [str(ch6)])
+    assert win.server.isListening(), win.server.errorString()
+    # A Windows pipe write may wait for the server to read it. Like a real second launch, the
+    # client must not block the very event loop that needs to accept the connection.
+    class Client(QtCore.QThread):
+        def __init__(self, invalid=False):
+            super().__init__()
+            self.invalid, self.ok = invalid, False
+
+        def run(self):
+            if not self.invalid:
+                self.ok = gui.hand_over(name, [str(ch6)])
+                return
+            sock = QtNetwork.QLocalSocket()  # a hand-over that isn't a list of paths is ignored
+            sock.connectToServer(name)
+            if sock.waitForConnected(2000) and sock.write(b"[1, 2]") == 6:
+                self.ok = not sock.bytesToWrite() or sock.waitForBytesWritten(2000)
+                sock.disconnectFromServer()
+
+    def send(invalid=False):
+        client = Client(invalid)
+        client.start()
+        wait(app, "the second launch", client.isFinished)
+        assert client.ok
+
+    send()
     wait(app, "the handed-over chapter", lambda: len(win.chapters) == 3)
     assert win.chapters[-1].label == "ch6"
     win.remove(win.chapters[-1])
-    sock = QtNetwork.QLocalSocket()  # a hand-over that isn't a list of paths is ignored
-    sock.connectToServer(name)
-    assert sock.waitForConnected(2000)
-    sock.write(b"[1, 2]")
-    sock.waitForBytesWritten(2000)
-    sock.disconnectFromServer()
+    send(invalid=True)
     for _ in range(20):
         app.processEvents()
         time.sleep(0.02)
@@ -181,6 +210,11 @@ def main():
     # a job folder that couldn't be found (the input unreadable for a moment) is looked for again
     gui.JOB_RETRY_S = 0.5
     h.job, h.job_future = None, None
+    # Await background file reads before moving a directory: Windows does not allow renaming open paths.
+    for pool in (win.pool, win.cover_pool):
+        pool.submit(lambda: None).result(timeout=10)
+    for task in win.pages.pending.values():
+        task.result(timeout=10)
     ch7.rename(TMP / "ch7-away")
     assert win.job_of(h) is None
     wait(app, "the failed checksum", lambda: h.job_future.done())
@@ -232,8 +266,9 @@ def main():
 
     # Translate, then Stop part-way through the first chapter; its pages show how far each has come
     win.select(a)
-    win.start()
-    wait(app, "ch1 reading", lambda: a.st is not None and a.st["read"] >= 3)
+    with patch.dict(os.environ, FAKE_HOLD_BEFORE_READ=str(N)):
+        win.start()
+        wait(app, "ch1 reading", lambda: a.st is not None and a.st["read"] >= 3)
     wait(app, "ch1's pages, live", lambda: win.pages.count() == N and any(
         t.endswith(("erased", "…")) for t in texts_of(win)))
     assert any(win.pages.item(r).data(gui.KIND) == "working" for r in range(N))  # (outlined: the page in work)
@@ -286,10 +321,10 @@ def main():
     win.open_viewer(2)
     v = win.viewer
     assert v.isVisible() and v.where.text() == f"Page 3 of {N}" and all(x.isEnabled() for x in v.versions.values())
-    assert v.versions["translated"].isChecked() and "/final/" in v.key[-1][0], v.key
+    assert v.versions["translated"].isChecked() and Path(v.key[-1][0]).parent.name == "final", v.key
     shot(v, "4c-viewer")
     v.side.setChecked(True)  # the original on the left, the translation on the right
-    assert len(v.key) == 2 and "/pages/" in v.key[0][0] and "/final/" in v.key[1][0], v.key
+    assert [Path(k[0]).parent.name for k in v.key] == ["pages", "final"], v.key
     one = gui.load_image(v.key[0])
     assert v.img.width() > 2 * one.width() - 5 and v.img.height() == one.height()
     shot(v, "4d-viewer-side")
@@ -301,7 +336,7 @@ def main():
     QtWidgets.QApplication.sendEvent(v.pic, dbl)
     assert v.fit.isChecked()
     v.pin("original")
-    assert "/pages/" in v.key[-1][0] and v.versions["original"].isChecked()
+    assert Path(v.key[-1][0]).parent.name == "pages" and v.versions["original"].isChecked()
     v.step(1)
     assert v.where.text() == f"Page 4 of {N}" and v.versions["original"].isChecked() and win.pages.currentRow() == 3
     v.compare()
@@ -309,15 +344,24 @@ def main():
     v.close()
 
     # no notification while a window of the app is the one being looked at (the page viewer too)
-    calls, start_detached, active = [], QtCore.QProcess.startDetached, QtWidgets.QApplication.activeWindow
-    QtCore.QProcess.startDetached = staticmethod(lambda *x, **k: calls.append(x) or True)
-    QtWidgets.QApplication.activeWindow = staticmethod(lambda: win.viewer)
-    win.notify(a)
-    assert calls == []
-    QtWidgets.QApplication.activeWindow = staticmethod(lambda: None)
-    win.notify(a)
-    assert len(calls) == 1 and calls[0][0] == "notify-send", calls
-    QtCore.QProcess.startDetached, QtWidgets.QApplication.activeWindow = start_detached, active
+    no_notify.stop()
+    with (patch.object(gui.QtWidgets.QApplication, "activeWindow") as active,
+          patch.object(gui.QtWidgets, "QSystemTrayIcon") as tray,
+          patch.object(gui.shutil, "which", return_value="notify-send"),
+          patch.object(QtCore.QProcess, "startDetached") as start):
+        active.return_value = win.viewer
+        win.notify(a)
+        start.assert_not_called()
+        tray.return_value.showMessage.assert_not_called()
+        active.return_value = None
+        win.notify(a)
+        if runtime_os.WINDOWS:
+            tray.return_value.showMessage.assert_called_once()
+            start.assert_not_called()
+            win.tray = None
+        else:
+            assert start.call_count == 1 and start.call_args.args[0] == "notify-send"
+    no_notify.start()
 
     # without a DeepSeek key, Translate again (like Resume) doesn't start either
     gui.deepseek_key = lambda: False
@@ -334,8 +378,8 @@ def main():
     os.environ["FAKE_FAIL"] = "3"
     win.add_inputs([str(ch3)])
     c = win.chapters[-1]
-    held = open(Path.home() / "s-translator-jobs" / "gpu.lock", "w")
-    fcntl.flock(held, fcntl.LOCK_EX)
+    held = open(Path.home() / "s-translator-jobs" / "gpu.lock", "a+b")
+    runtime_os.lock(held)
     win.start()
     wait(app, "ch3 waiting for the GPU", lambda: c.run.get("waiting", "").startswith("waiting: another translation"))
     assert win.detail(c).startswith("Waiting: another translation"), win.detail(c)
@@ -395,10 +439,11 @@ def main():
     gui.install_error_hook(TMP / "errors.log", lambda: win)
     QtCore.QTimer.singleShot(0, lambda: 1 / 0)
     wait(app, "the error logged", lambda: (TMP / "errors.log").exists())
-    assert "ZeroDivisionError" in (TMP / "errors.log").read_text() and "went wrong" in win.statusBar().currentMessage()
+    assert "ZeroDivisionError" in (TMP / "errors.log").read_text(encoding="utf-8")
+    assert "went wrong" in win.statusBar().currentMessage()
     # CBZs that can't be read normally: an unsupported compression, an encrypted entry
-    for flag, method, name in ((0, 9, "deflate64"), (1, 0, "encrypted")):
-        bad = TMP / f"{name}.cbz"
+    for flag, method, bad_name in ((0, 9, "deflate64"), (1, 0, "encrypted")):
+        bad = TMP / f"{bad_name}.cbz"
         with zipfile.ZipFile(bad, "w") as z:
             z.write(sorted(DEMO.iterdir())[0], "p1.jpg")
         data = bytearray(bad.read_bytes())
@@ -427,7 +472,7 @@ def main():
     wait(app, "the window closed", lambda: not win.isVisible())
     assert e.state == gui.STOPPED, e.state
     assert not gui.hand_over(name, [str(ch6)])  # a closed window takes no more chapters
-    saved = json.loads(state.read_text())
+    saved = json.loads(state.read_text(encoding="utf-8"))
     assert [x["state"] for x in saved["chapters"]] == ["stopped"] and saved["options"]["mode"] == "quality", saved
 
     # the next session: a chapter that was running when the app died comes back stopped; Resume finishes it
@@ -442,6 +487,7 @@ def main():
     wait(app, "ch5 done", lambda: f.state == gui.DONE)
     assert any("resuming where it stopped" in ln for ln in f.log), f.log[-8:]
     win2.close()
+    no_notify.stop()
     shutil.rmtree(TMP)
     print(f"gui_test: all checks passed; screenshots in {SHOTS}")
 

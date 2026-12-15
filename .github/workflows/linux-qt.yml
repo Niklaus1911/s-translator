@@ -1,0 +1,48 @@
+name: Linux Qt regression
+on:
+  push:
+    branches: [dot/windows-11]
+    paths: [.github/workflows/linux-qt.yml]
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/linux-qt.yml
+      - app/gui*.py
+      - app/tests/gui*.py
+      - app/tests/qt_wheels.py
+      - app/cli.py
+      - app/runner.py
+      - app/runtime_os.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    # Exercise Unix sockets and the existing POSIX handoff with the real offscreen Qt app.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+      - name: Install the system libraries used by Qt's offscreen platform
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Install only locked desktop wheels
+        run: |
+          python -m venv .venv
+          python -I tests/qt_wheels.py > test-versions.txt
+          .venv/bin/python -m pip install --only-binary=:all: --no-deps --require-hashes -r test-versions.txt
+      - name: Verify the desktop, second launch, queue, cancellation and resume
+        run: |
+          .venv/bin/python -I tests/gui_portable_test.py
+          .venv/bin/python -I tests/gui_test.py

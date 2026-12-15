@@ -18,7 +18,7 @@ def same(kind, pa, pb):
     if not pa.exists() or not pb.exists():
         print(f"  MISSING {kind}: {pa if not pa.exists() else pb}"); bad += 1; return
     if pa.suffix == ".json":
-        ok = json.loads(pa.read_text()) == json.loads(pb.read_text())
+        ok = json.loads(pa.read_text(encoding="utf-8")) == json.loads(pb.read_text(encoding="utf-8"))
         msg = ""
     elif pa.suffix == ".npz":
         x, y = np.load(pa), np.load(pb)

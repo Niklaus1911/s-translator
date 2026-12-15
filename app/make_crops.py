@@ -167,7 +167,7 @@ def main(stems):
 def crop_page(stem, sheet=True):
     """Crop every text box of one page into out/crops/<stem>/NN.png plus boxes.json; sheet: also a contact
     sheet for looking at. Returns the boxes."""
-    det = json.loads((DET / f"{stem}.json").read_text())
+    det = json.loads((DET / f"{stem}.json").read_text(encoding="utf-8"))
     page = Image.open(PAGES / det["page"]).convert("RGB")
     detected = merged_boxes(det, glyph=glyph_mask(stem))
     detected.sort(key=lambda b: (round(b["box"][1] / 200), -b["box"][0]))  # rough top-to-bottom, right-to-left
@@ -190,7 +190,7 @@ def crop_page(stem, sheet=True):
         b["file"] = name
         boxes.append(b)
         cells.append((name, crop))
-    (d / "boxes.json").write_text(json.dumps(boxes, indent=1))
+    (d / "boxes.json").write_text(json.dumps(boxes, indent=1), encoding="utf-8")
     if not sheet:
         return boxes
     W, H, cols = 260, 300, 8

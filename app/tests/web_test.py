@@ -8,9 +8,9 @@ chapters not started yet; names glossaries; the PC's folders (and nothing outsid
 chapters translated one after the other with their progress, pages and pictures; Stop and Resume; Translate
 again; a page kept untranslated, a refused input, a crash; moving, Use the current settings, removing (an upload's
 files go, a PC chapter's stay); the list kept between starts (a chapter that was running comes back stopped) and
-closing while a chapter runs; pages that are awkward pictures; the QR code. With a finished job of
-samples/color/pages (as tests/edit_test.py needs: a job folder as the argument, or one under app/out/): Edit text's
-balloons, a fix lettered and taken back. About a minute and a half.
+closing while a chapter runs; pages that are awkward pictures; the QR code; Edit text's balloons, a fix lettered
+and taken back. Use a finished job of samples/color/pages (as tests/edit_test.py needs: a job folder as the
+argument, or one under app/out/) or a synthetic two-page CBZ when unavailable. About a minute and a half.
 
 Run from app/ with the venv:   .venv/bin/python -I tests/web_test.py [FINISHED_JOB]
 It takes the GPU lock (~/s-translator-jobs/gpu.lock) as a real job does: don't run it beside one."""
@@ -27,12 +27,15 @@ import time
 import urllib.parse
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 APP = Path(__file__).resolve().parent.parent
 os.environ["S_TRANSLATOR_PIPELINE"] = str(APP / "tests" / "fake_pipeline.py")
 for k in ("FAKE_FAIL", "FAKE_REFUSE", "FAKE_CRASH"):
     os.environ.pop(k, None)
 sys.path.insert(0, str(APP))
+sys.path.insert(0, str(APP / "tests"))
+from private_file_check import private_to_owner  # noqa: E402
 import cli  # noqa: E402
 import edits  # noqa: E402
 import pipeline  # noqa: E402
@@ -112,7 +115,7 @@ def find_job():
         if TMP in job.parents or "edit_tmp" in job.parts or (job / edits.FILE).exists():
             continue
         try:
-            meta = json.loads(f.read_text())
+            meta = json.loads(f.read_bytes())
         except (OSError, ValueError):
             continue
         if meta.get("sha256") == sha and (job / "progress" / "_complete").exists() and (job / "letter").is_dir() \
@@ -128,12 +131,58 @@ def start(home, jobs, roots, new_code=False):
     return server, lib, access
 
 
+def directory_link(link, target):
+    if os.name == "nt":
+        # A directory junction exercises the boundary without requiring Developer Mode.
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target)
+
+
+def synthetic_edit(b, pc, jobs):
+    """Without an inference cache, still exercise actual Edit Text over HTTP on a Unicode archive."""
+    import windows_smoke
+    work = TMP / "synthetic"
+    work.mkdir()
+    original, source, translated = windows_smoke.check(work)
+    raw = Path(shutil.copy(original, pc))
+    out = Path(shutil.copy(translated, pc))
+    job = cli.job_dir(jobs, "", [raw], "fast", private=True)
+    shutil.copytree(source, job)
+    ch = b.post("/api/add", {"root": 0, "paths": [raw.name]})["state"]["chapters"][-1]
+    endpoint = f"/api/chapter/{ch['id']}"
+
+    def ready():
+        # can_edit means the job exists, not that a freshly copied final image has settled.
+        # The browser only enables Edit Text for a page with its own edit flag.
+        view = b.get(endpoint + "/pages")
+        return (view["can_edit"] and len(view["pages"]) == 2 and
+                all(p["edit"] and p["kind"] == "translated" for p in view["pages"]))
+
+    wait("both CBZ pages translated and editable", ready)
+    got = b.get(endpoint + "/balloons/2")
+    block = got["balloons"][0]["blocks"][0]
+    assert got["fixes"] == 1 and block["fix"] is None  # only the first page was fixed
+    before = windows_smoke.unpacked(out)
+    change = {"set": {block["key"]: {"src": block["src"], "text": "Voilà!"}}, "job": got["job"]}
+    assert b.ask("POST", endpoint + "/letter/2", {**change, "job": got["job"] + "-fr"})[0] == 409
+    fixed = b.post(endpoint + "/letter/2", change)
+    assert fixed["fixes"] == 2 and fixed["balloons"][0]["blocks"][0]["fix"] == "Voilà!"
+    after = windows_smoke.unpacked(out)
+    assert before[0] == after[0] and before[1] != after[1] == (job / "final/p002.png").read_bytes()
+    undo = b.post(endpoint + "/letter/2", {"drop": [block["key"]], "job": got["job"]})
+    assert undo["fixes"] == 1 and windows_smoke.unpacked(out) == before
+    b.post(endpoint + "/remove")
+    print("ok: Edit text over HTTP with a synthetic Unicode CBZ, save and undo")
+
+
 def main(argv):
     shutil.rmtree(TMP, ignore_errors=True)
     home, jobs, pc = TMP / "home", TMP / "jobs", TMP / "pc"
     for d in (TMP / "disk" / "home", pc / "series", pc / "solo", TMP / "elsewhere"):
         d.mkdir(parents=True)
-    home.symlink_to(TMP / "disk" / "home")  # (the web app's folder on another disk, linked from where it is expected)
+    directory_link(home, TMP / "disk" / "home")  # (the web app's folder on another disk)
     for f in sorted(DEMO.iterdir())[:2]:
         shutil.copy(f, pc / "solo" / f.name)
     shutil.copytree(DEMO, pc / "series" / "ch7")
@@ -141,7 +190,7 @@ def main(argv):
     (pc / "series" / "ch0.en.cbz").write_bytes(b"")
     (pc / "series" / "notes.txt").write_text("not a chapter")
     demo_cbz(TMP / "elsewhere" / "secret.cbz")
-    (pc / "out").symlink_to(TMP / "elsewhere")
+    directory_link(pc / "out", TMP / "elsewhere")
     web.deepseek_key = lambda: True  # the test doesn't depend on the repo's .env (the stand-in translates nothing)
     server, lib, access = start(home, jobs, [pc, pc / "solo"])
     port = server.server_address[1]
@@ -171,7 +220,8 @@ def main(argv):
                  b"GET /static/app.js HTTP/1.1\r\nHost: x\r\n\r\n", b"garbage\r\n\r\n"):
         s = socket.create_connection(("127.0.0.1", port))
         s.sendall(data)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # (gone at once: a reset)
+        # Winsock's linger contains two unsigned shorts, not two ints.
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH" if os.name == "nt" else "ii", 1, 0))
         s.close()
     time.sleep(0.5)
     said, sys.stderr = sys.stderr.getvalue(), said
@@ -186,7 +236,7 @@ def main(argv):
     code, _, hd = b.ask("POST", "/api/login", {"code": access.shown.lower().replace("-", " ")})  # (as typed)
     assert code == 200 and "HttpOnly" in hd["Set-Cookie"] and "SameSite=Strict" in hd["Set-Cookie"], hd
     assert b.state()["chapters"] == [] and access.fails == 0
-    assert oct((home / "access.json").stat().st_mode & 0o777) == "0o600"
+    assert private_to_owner(home / "access.json")
     assert access.code not in (home / "access.json").read_text().replace(f'"code": "{access.code}"', "")
     assert web.Access(home / "access.json").code == access.code  # kept between starts
     other = Browser(port)
@@ -272,21 +322,22 @@ def main(argv):
         assert b.ask("POST", "/api/glossary", bad)[0] == 409, bad
     got = b.post("/api/glossary", {"name": "../My series", "names": {" 小辣椒 ": "Pepper "}, "use": True})
     assert got["id"] == "own/My series" and got["state"]["options"]["names"] == "own/My series", got["id"]
-    assert json.loads((home / "glossaries" / "My series.json").read_text()) == {"小辣椒": "Pepper"}
+    glossary = home / "glossaries" / "My series.json"
+    assert json.loads(glossary.read_bytes()) == {"小辣椒": "Pepper"}
     assert "Names glossary" in got["state"]["chapters"][0]["chips"]
     assert f"--names={lib.own_names / 'My series.json'}" in lib.chapters[0].command(jobs)
     # a chapter added a name while the editor was open (translate.learn): saving what it showed is refused
     opened = b.get("/api/glossary/own/My%20series")
-    (home / "glossaries" / "My series.json").write_text(json.dumps({"小辣椒": "Pepper", "萝卜头": "Carrot"}, ensure_ascii=False))
+    glossary.write_text(json.dumps({"小辣椒": "Pepper", "萝卜头": "Carrot"}, ensure_ascii=False), encoding="utf-8")
     code, data, _ = b.ask("POST", "/api/glossary", {"name": "My series", "names": {"小辣椒": "Pepper!"}, "use": True,
                                                     "version": opened["version"]})
     assert code == 409 and "changed since you opened it" in data["error"], data
-    assert "萝卜头" in json.loads((home / "glossaries" / "My series.json").read_text())
+    assert "萝卜头" in json.loads(glossary.read_bytes())
     again = b.get("/api/glossary/own/My%20series")
     assert list(again["names"]) == ["小辣椒", "萝卜头"]  # (in the file's order: names a chapter added come last)
     got = b.post("/api/glossary", {"name": "My series", "names": {**again["names"], "小辣椒": "Pepper!"}, "use": True,
                                    "version": again["version"]})
-    assert json.loads((home / "glossaries" / "My series.json").read_text()) == {"小辣椒": "Pepper!", "萝卜头": "Carrot"}
+    assert json.loads(glossary.read_bytes()) == {"小辣椒": "Pepper!", "萝卜头": "Carrot"}
     got = b.post("/api/glossary", {"name": "My series", "names": {"小辣椒": "Pepper"}, "use": True})  # (as before)
     lib.chapters[0].log.append("(as if it had run with this glossary)")
     code, data, _ = b.ask("DELETE", "/api/glossary/own/My%20series")
@@ -295,7 +346,10 @@ def main(argv):
     assert b.ask("DELETE", "/api/glossary/app/pepper_carrot.zh")[0] == 409  # (the examples stay)
     assert b.ask("GET", "/api/glossary/own/..%2F..%2Fweb")[0] == 404
     code, data, _ = b.ask("DELETE", "/api/glossary/own/My%20series")  # chapters not started yet let go of it
-    assert code == 200 and data["state"]["options"]["names"] == "" and not list((home / "glossaries").iterdir()), data
+    assert code == 200 and data["state"]["options"]["names"] == "", data
+    # Windows holds a persistent directory lock file across independent edits.
+    remaining = {p.name for p in (home / "glossaries").iterdir()}
+    assert remaining <= ({".s-translator-glossary.lock"} if os.name == "nt" else set()), remaining
     assert "Names glossary" not in data["state"]["chapters"][0]["chips"] and "--names" not in " ".join(lib.chapters[0].command(jobs))
 
     # --- the PC's folders: what --browse names, and nothing outside it
@@ -303,7 +357,7 @@ def main(argv):
     assert top["path"] is None and len(top["roots"]) == 2, top
     root = b.get("/api/browse?root=0&path=")
     assert [d["name"] for d in root["dirs"]] == ["series", "solo"] and root["files"] == [] and root["pages"] == 0, root
-    assert root["name"] == "pc" and top["roots"][0]["name"].endswith("/test_tmp/pc"), (root["name"], top["roots"])
+    assert root["name"] == "pc" and Path(top["roots"][0]["name"]).parts[-2:] == ("test_tmp", "pc"), top["roots"]
     ser = b.get("/api/browse?root=0&path=series")
     assert ser["dirs"] == [{"name": "ch7", "pages": N}], ser["dirs"]  # (the link that leads out isn't shown)
     assert [(f["name"], f["translation"]) for f in ser["files"]] == [("ch0.en.cbz", True), ("ch8.cbz", False)]
@@ -312,19 +366,19 @@ def main(argv):
     assert b.ask("GET", "/api/browse?root=2&path=")[0] == 404 and b.ask("GET", "/api/browse?root=-1&path=")[0] == 404
     # one of the folders itself as a chapter: its translation stays inside it (next to it would be outside)
     solo = b.post("/api/add", {"root": 1, "paths": [""]})["state"]["chapters"][-1]
-    assert solo["label"] == "solo" and solo["where"].endswith("/pc/solo/solo.en.cbz"), solo
+    assert solo["label"] == "solo" and Path(solo["where"]).parts[-3:] == ("pc", "solo", "solo.en.cbz"), solo
     b.post(f"/api/chapter/{solo['id']}/remove")
     for paths in (["../elsewhere/secret.cbz"], ["out/secret.cbz"], [], "series"):
         code, data, _ = b.ask("POST", "/api/add", {"root": 0, "paths": paths})
         assert code in (404, 409) and len(b.state()["chapters"]) == 2, (paths, code, data)
     got = b.post("/api/add", {"root": 0, "paths": ["/etc/passwd"]})  # (a path is only ever one under the folder)
-    assert got["added"] == 0 and got["messages"] == ["etc/passwd: not found"], got["messages"]
+    assert got["added"] == 0 and [m.replace(os.sep, "/") for m in got["messages"]] == ["etc/passwd: not found"], got
     got = b.post("/api/add", {"root": 0, "paths": ["series/ch7", "series/ch8.cbz", "series/notes.txt", "series/ch0.en.cbz"]})
     assert got["added"] == 2 and len(got["messages"]) == 2, got["messages"]
     assert got["messages"][0] == "skipped ch0.en.cbz: it looks like a translation (*.en.cbz)", got["messages"]
-    assert got["messages"][1].startswith("series/notes.txt: not a CBZ/ZIP"), got["messages"]
+    assert got["messages"][1].replace(os.sep, "/").startswith("series/notes.txt: not a CBZ/ZIP"), got["messages"]
     seven, eight = got["state"]["chapters"][2:]
-    assert not seven["uploaded"] and seven["where"].endswith("/pc/series/ch7.en.cbz"), seven
+    assert not seven["uploaded"] and Path(seven["where"]).parts[-3:] == ("pc", "series", "ch7.en.cbz"), seven
     assert b.post("/api/add", {"root": 0, "paths": ["series/ch7"]})["messages"] == ["ch7: already in the list"]
 
     # --- moving; no DeepSeek key
@@ -361,9 +415,10 @@ def main(argv):
     assert b.ask("GET", f"/api/chapter/{one['id']}/view/1/original?w=%C2%B2", raw=True)[0] == 200
 
     # --- Translate, then Stop part-way through the first chapter
-    st = b.post("/api/start")["state"]
-    assert st["active"] and st["current"] == one["id"], st["current"]
-    wait("ch1 reading", lambda: (b.chapter(one["id"])["counts"] or [0, 0])[1] >= 3)
+    with patch.dict(os.environ, FAKE_HOLD_BEFORE_READ=str(N)):
+        st = b.post("/api/start")["state"]
+        assert st["active"] and st["current"] == one["id"], st["current"]
+        wait("ch1 reading", lambda: (b.chapter(one["id"])["counts"] or [0, 0])[1] >= 3)
     c1 = b.chapter(one["id"])
     assert c1["state"] == "running" and c1["live"] and c1["started"] and 0 < c1["frac"] < 1, c1
     assert c1["badge"][0] == "run" and c1["badge"][2].startswith("Translating · "), c1["badge"]
@@ -455,18 +510,17 @@ def main(argv):
 
     # --- Edit text, on a copy of a finished job of samples/color/pages (the stand-in letters nothing)
     src = Path(argv[0]).resolve() if argv else find_job()
-    if src is None or json.loads((src / "job.json").read_text()).get("revs") != pipeline.STEP_REVS:
-        print("web_test: Edit text NOT checked: no private fast job of samples/color/pages without fixes under app/out/, "
-              "made by the reader and eraser as they are now (see tests/edit_test.py)")
+    if src is None or json.loads((src / "job.json").read_bytes()).get("revs") != pipeline.STEP_REVS:
+        synthetic_edit(b, pc, jobs)
     else:
         shutil.copytree(DEMO, pc / "full")
         job = jobs / f"job-{cli.sha256_of([pc / 'full'])[:12]}-fast"
-        assert json.loads((src / "job.json").read_text())["sha256"] == cli.sha256_of([pc / "full"]), src
+        assert json.loads((src / "job.json").read_bytes())["sha256"] == cli.sha256_of([pc / "full"]), src
         shutil.rmtree(job, ignore_errors=True)  # (the stand-in's job for ch7, the same pages)
         shutil.copytree(src, job)
         out = pc / "full.en.cbz"
         with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:  # the job's own lettered pages, as its CBZ
-            for p in json.loads((job / "job.json").read_text())["pages"]:
+            for p in json.loads((job / "job.json").read_bytes())["pages"]:
                 f = next((job / "final").glob(p["stem"] + ".*"))
                 z.write(f, str(Path(p["name"]).with_suffix(f.suffix)))
         full = b.post("/api/add", {"root": 0, "paths": ["full"]})["state"]["chapters"][-1]
@@ -513,7 +567,7 @@ def main(argv):
     lib.shutdown()
     server.shutdown()
     server.server_close()
-    saved = json.loads((home / "web.json").read_text())
+    saved = json.loads((home / "web.json").read_bytes())
     assert [c["state"] for c in saved["chapters"]] == ["stopped"] and saved["options"]["mode"] == "fast", saved
     saved["chapters"][0]["state"] = "running"  # (as when the app was killed)
     (home / "web.json").write_text(json.dumps(saved))

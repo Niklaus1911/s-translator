@@ -23,7 +23,6 @@ usage: s-translator-web [--lan] [--port N] [--browse DIR ...] [--new-code]
 """
 import argparse
 import concurrent.futures
-import fcntl
 import hashlib
 import hmac
 import http.cookies
@@ -44,7 +43,7 @@ import traceback
 import unicodedata
 import urllib.parse
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
@@ -52,6 +51,9 @@ import cli  # noqa: E402
 import languages  # noqa: E402
 import edits  # noqa: E402
 import qr  # noqa: E402
+import runtime_os  # noqa: E402
+import dml_runtime  # noqa: E402
+from private_storage import write_private  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, fix_names, glossary_problem,
                       input_pages, into, job_busy, job_pages, learned_names, one_pass, out_problem, provider,
@@ -96,12 +98,14 @@ def file_version_of_path(path):
 
 def write_whole(path, text, mode=0o644):
     """Written whole or not at all."""
+    if mode == 0o600:
+        return write_private(path, text)  # a protected ACL at creation on Windows
     tmp = path.with_name(path.name + ".tmp")
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w", encoding="utf-8") as f:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    runtime_os.replace(tmp, path)
 
 
 def plain(text, limit=500):
@@ -111,11 +115,33 @@ def plain(text, limit=500):
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
 
+def windows_name(name):
+    """Keep browser-supplied names ordinary files: no drive, device, stream or trailing-dot aliases."""
+    name = re.sub(r'[<>:"\\|?*\x00-\x1f]', "_", name).rstrip(". ")
+    if name and (os.path.isreserved(name) if hasattr(os.path, "isreserved") else PureWindowsPath(name).is_reserved()):
+        return "_" + name
+    return name
+
+
+def linked(path):
+    return path.is_symlink() or (runtime_os.WINDOWS and path.is_junction())
+
+
+def outside(path, base):
+    """A broken or looping link must not break browsing its siblings."""
+    try:
+        return linked(path) and not path.resolve().is_relative_to(base)
+    except (OSError, RuntimeError):
+        return True
+
+
 def safe_name(name, fallback="file"):
     """A file name from a browser as a plain name for this PC: no folders, no control characters, not hidden (no
     dots or spaces in front), not too long (its extension kept, when it is one)."""
     name = plain(unicodedata.normalize("NFC", str(name)).replace("\\", "/").rsplit("/", 1)[-1], 10**6)
     name = re.sub(r"^[\s.]+", "", name)
+    if runtime_os.WINDOWS:
+        name = windows_name(name)
     stem, ext = os.path.splitext(name)
     if len(ext.encode()) > 16:
         stem, ext = name, ""
@@ -134,12 +160,13 @@ class Access:
     def __init__(self, file, new=False):
         self.file, self.lock, self.fails, self.until = Path(file), threading.Lock(), 0, 0.0
         try:
-            data = json.loads(self.file.read_text())
+            data = json.loads(self.file.read_text(encoding="utf-8"))
             self.code, self.sessions = str(data["code"]), dict(data["sessions"])
         except (OSError, ValueError, KeyError, TypeError):
             new = True
         if new:
             self.code, self.sessions = "".join(secrets.choice(self.ALPHABET) for _ in range(8)), {}
+        if new or runtime_os.WINDOWS:  # protect a pre-existing Windows file too, without rotating the code
             self.save()
 
     @property
@@ -293,7 +320,7 @@ class Library:
         self.lock, self.helper_lock = threading.RLock(), threading.Lock()
         self.chapters, self.options, self.batches = [], dict(DEFAULT_OPTS), {}
         self.active = False      # the list is being worked through (Translate pressed, not stopped)
-        self.current = self.proc = self.worker = None
+        self.current = self.proc = self.worker = self.stop_id = None
         self.quitting, self.notice = False, ""
         self.key = (0.0, False, "")  # when DeepSeek's key was last looked for, whether it was there, the API's host
         # job folders' checksums, off the requests' threads: one worker for the chapters being looked at, and one
@@ -306,7 +333,7 @@ class Library:
     # --- kept between sessions
     def load(self):
         try:
-            data = json.loads(self.state_file.read_text())
+            data = json.loads(self.state_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
         self.options = {**DEFAULT_OPTS, **{k: v for k, v in data.get("options", {}).items() if k in DEFAULT_OPTS}}
@@ -365,7 +392,7 @@ class Library:
         """Where a chapter's translation goes: next to it (""); inside the folder, when the chapter is one of
         --browse's folders itself (next to it would be outside what the browser was given); in the web app's own
         folder when the place can't be written to."""
-        own = next((r for r in self.roots if [str(r)] == [str(p) for p in paths]), None)
+        own = next((r for r in self.roots if [r] == [Path(p) for p in paths]), None)
         there = own if own is not None else Path(folder)
         return (str(own) if own is not None else "") if os.access(there, os.W_OK) else str(self.home / "translated")
 
@@ -429,7 +456,7 @@ class Library:
         """Whether a chapter's translation is a link that leads out of every --browse folder: never taken, read or
         sent (a language chosen since it was added names another file)."""
         try:
-            return ch.out.is_symlink() and not any(ch.out.resolve().is_relative_to(r) for r in self.roots)
+            return linked(ch.out) and not any(ch.out.resolve().is_relative_to(r) for r in self.roots)
         except (OSError, RuntimeError):
             return True
 
@@ -515,14 +542,14 @@ class Library:
         if f.parent != self.own_names:
             raise Refused("The examples that come with s-translator stay")
         # chapters not started yet follow the settings, which let go of it; one that has run keeps its own
-        using = [c.label for c in self.chapters if c.opts["names"] == str(f)
+        using = [c.label for c in self.chapters if c.opts["names"] and Path(c.opts["names"]) == f
                  and (c.state not in (QUEUED, EXISTS) or c.log)]
         if using:
             raise Refused(f"Used by {', '.join(using[:3])}{'…' if len(using) > 3 else ''}, which "
                           f"{'has' if len(using) == 1 else 'have'} run with it: remove "
                           f"{'it' if len(using) == 1 else 'them'} from the list first, or give "
                           f"{'it' if len(using) == 1 else 'them'} the current settings")
-        if self.options["names"] == str(f):
+        if self.options["names"] and Path(self.options["names"]) == f:
             self.options["names"] = ""
             self.follow_settings()
             self.save()
@@ -540,10 +567,10 @@ class Library:
         for label, paths, stem, folder in todo:
             ch = WebChapter(label, paths, stem, folder, {**opts, "out_dir": self.out_dir_for(folder, paths)},
                             upload=upload)
-            if languages.too_long(ch.out):
-                msgs.append(f"{label}: its translation's file name would be too long")
+            if (why := languages.too_long(ch.out)):
+                msgs.append(f"{label}: its translation's {why}")
                 continue
-            if browse_root is not None and ch.out.is_symlink() and not ch.out.resolve().is_relative_to(browse_root):
+            if browse_root is not None and outside(ch.out, browse_root):
                 msgs.append(f"{label}: its translation links outside the browsable folder")
                 continue
             other = next((c for c in self.chapters if c.out == ch.out), None)
@@ -559,7 +586,7 @@ class Library:
             self.chapters.append(ch)
             added += 1
         if shown_from is not None:
-            msgs = [m.replace(str(shown_from) + "/", "") for m in msgs]
+            msgs = [m.replace(os.path.join(str(shown_from), ""), "") for m in msgs]
         self.save()
         self.next()  # while the list is being worked through, a new chapter joins it
         return added, msgs
@@ -622,12 +649,13 @@ class Library:
             folder = d / (safe_name(name or "", "") or "pages")
             if folder.exists() or folder.suffix.lower() in (".cbz", ".zip"):
                 folder = d / "pages"
-            (d / "pages").rename(folder)
+            if folder != d / "pages":
+                (d / "pages").rename(folder)
             inputs.append(folder)
         added, msgs = self.add_inputs([str(p) for p in inputs], upload=str(d), shown_from=d) if inputs else (0, [])
-        used = {p for c in self.chapters if c.upload == str(d) for p in c.paths}
+        used = {Path(p) for c in self.chapters if c.upload and Path(c.upload) == d for p in c.paths}
         for p in inputs:  # what no chapter was made of (not a chapter, or one already in the list)
-            if str(p.resolve()) not in used:
+            if p.resolve() not in used:
                 shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
         if not used:
             shutil.rmtree(d, ignore_errors=True)
@@ -644,8 +672,13 @@ class Library:
             base = self.roots[int(root)]
             if int(root) < 0:
                 raise IndexError
-            p = (base / str(rel).lstrip("/")).resolve()
-        except (ValueError, IndexError, TypeError, OSError):  # (also a name no disk could hold)
+            rel = str(rel)
+            # The web API uses slash-separated components, even on Windows. Reject native drive,
+            # UNC, device and alternate-stream syntax before resolving any user-supplied path.
+            if runtime_os.WINDOWS and (rel.startswith("//") or any(windows_name(s) != s for s in rel.split("/"))):
+                raise ValueError
+            p = (base / rel.lstrip("/")).resolve()
+        except (ValueError, IndexError, TypeError, OSError, RuntimeError):  # (also a name no disk could hold)
             raise Refused("No such folder", 404)
         if p != base and base not in p.parents:
             raise Refused("No such folder", 404)
@@ -664,7 +697,8 @@ class Library:
 
         def pages_in(folder):
             try:
-                return sum(f.is_file() and Path(f.name).suffix.lower() in cli.IMAGE_EXT for f in os.scandir(folder))
+                return sum(Path(f.name).suffix.lower() in cli.IMAGE_EXT and not outside(Path(f.path), base)
+                           and f.is_file() for f in os.scandir(folder))
             except OSError:
                 return 0
         dirs, files = [], []
@@ -673,7 +707,7 @@ class Library:
         except OSError as e:
             raise Refused(f"That folder can't be read: {e.strerror or e}")
         for e in entries:
-            if e.name.startswith(".") or (e.is_symlink() and base not in Path(e.path).resolve().parents) \
+            if e.name.startswith(".") or outside(Path(e.path), base) \
                     or e.name != e.name.encode("utf-8", "ignore").decode():
                 continue  # (hidden, a link that leads out of the folder, or a name that isn't text: it can't be sent)
             if e.is_dir():
@@ -681,7 +715,7 @@ class Library:
             elif e.is_file() and Path(e.name).suffix.lower() in (".cbz", ".zip"):
                 files.append({"name": e.name, "size": e.stat().st_size,
                               "translation": languages.is_output(e.path)})
-        rel = "" if d == base else str(d.relative_to(base))
+        rel = "" if d == base else d.relative_to(base).as_posix()
         return {"root": int(root), "name": base.name or "/", "path": rel, "dirs": dirs[:2000], "files": files[:2000],
                 "pages": pages_in(d), "single": len(self.roots) == 1}
 
@@ -694,7 +728,9 @@ class Library:
             base, p = self.inside(root, rel)
             if p.is_dir():
                 try:
-                    if any(f.is_file() and not f.resolve().is_relative_to(base) for f in p.rglob("*")):
+                    # Check directories too. In particular a junction is not a symlink, and Python's
+                    # recursive path glob can descend into one. Do not follow junctions inside a chapter.
+                    if any((runtime_os.WINDOWS and f.is_junction()) or outside(f, base) for f in p.rglob("*")):
                         raise Refused("That folder contains a file outside the browsable folder")
                 except (OSError, RuntimeError):
                     raise Refused("That folder can't be read")
@@ -751,24 +787,29 @@ class Library:
         self.save()
 
     def run(self, ch, cmd):
-        """The command for one chapter, from its start to its end (its own thread). It gets SIGTERM, its clean
-        stop, if this app dies."""
-        setpriv = shutil.which("setpriv")
+        """One chapter. Linux requests a parent-death signal; Windows keeps the whole tree in a kernel job."""
+        env, token = None, None
+        if runtime_os.WINDOWS:
+            token = secrets.token_hex(16)  # venv's launcher may have a different PID than the actual CLI
+            env = dict(os.environ, S_TRANSLATOR_STOP_ID=token, S_TRANSLATOR_PARENT_PID=str(os.getpid()))
+        elif setpriv := shutil.which("setpriv"):
+            cmd = [setpriv, "--pdeathsig", "TERM", "--", *cmd]
         try:
-            proc = subprocess.Popen(([setpriv, "--pdeathsig", "TERM", "--"] if setpriv else []) + cmd, cwd=ROOT,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            proc = runtime_os.popen(cmd, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         except (OSError, ValueError) as e:  # (ValueError: an argument no command can take)
             with self.lock:
                 ch.heard(f"the command could not start: {getattr(e, 'strerror', None) or e}")
                 self.finished(ch, -1, True)
             return
         with self.lock:
-            self.proc = proc
+            self.proc, self.stop_id = proc, token
             if ch.state == STOPPING:  # (Stop came before the command had started)
                 self.terminate(proc)
-        for raw in proc.stdout:
-            with self.lock:
-                ch.heard(raw.decode(errors="replace").rstrip("\r\n"))
+        with proc.stdout:
+            for raw in proc.stdout:
+                with self.lock:
+                    ch.heard(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
         code = proc.wait()
         with self.lock:
             self.finished(ch, code, code < 0)
@@ -779,7 +820,7 @@ class Library:
         if ch.scan is not None:
             ch.scan = (0, ch.scan[1])
         ch.heard(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {STATE_TEXT[ch.state].lower()}")
-        self.current = self.proc = None
+        self.current = self.proc = self.stop_id = None
         if stopped:
             self.active = False  # Stop pauses the list; Translate or Resume goes on
         self.save()
@@ -801,12 +842,26 @@ class Library:
             except Exception:
                 log_error()
 
-    @staticmethod
-    def terminate(proc):
-        proc.terminate()  # SIGTERM: the command stops the pipeline (its servers and workers go with it)
-        t = threading.Timer(STOP_KILL_S, lambda: proc.poll() is None and proc.kill())
-        t.daemon = True
-        t.start()
+    def terminate(self, proc):
+        token = self.stop_id
+        if not token:
+            proc.terminate()  # SIGTERM: the command stops the pipeline (its servers and workers go with it)
+
+        def watch():
+            deadline = time.monotonic() + STOP_KILL_S
+            # Stop may arrive before the Windows interpreter has opened its event. Never block HTTP or
+            # hold the list's lock while waiting for it, and never signal a later chapter by mistake.
+            while token and proc.poll() is None and time.monotonic() < deadline:
+                if runtime_os.request_stop(token):
+                    break
+                time.sleep(0.1)
+            try:
+                proc.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                if token:
+                    runtime_os.terminate_job(token)  # the venv redirector alone is not the whole process tree
+                proc.kill()
+        threading.Thread(target=watch, daemon=True).start()
 
     def stop(self):
         self.active = False
@@ -998,8 +1053,9 @@ class Library:
         what went wrong (an error's last line: no page text)."""
         with self.helper_lock:
             try:
-                p = subprocess.run([str(cli.PY), "-I", str(ROOT / "reletter.py"), *map(str, args)], cwd=ROOT,
-                                   input=stdin, capture_output=True, timeout=300)
+                p = subprocess.run([str(cli.PY), *runtime_os.PY_FLAGS, str(ROOT / "reletter.py"), *map(str, args)],
+                                   cwd=ROOT, input=stdin, capture_output=True, timeout=300,
+                                   creationflags=subprocess.CREATE_NO_WINDOW if runtime_os.WINDOWS else 0)
             except (OSError, subprocess.TimeoutExpired) as e:
                 raise Refused(f"That didn't work: {type(e).__name__}")
         try:
@@ -1076,6 +1132,7 @@ class Library:
         o["names"] = self.glossary_id(o["names"])
         _, wrong = self.chapter_opts()
         return {"chapters": rows, "options": o, "wrong": wrong, "key": self.has_key(), "provider": self.key[2],
+                "mode_labels": dml_runtime.mode_labels() if runtime_os.WINDOWS else None,
                 "glossaries": self.glossaries(), "browse": bool(self.roots), "active": self.active,
                 "languages": [[c, x.native if x.native == x.name else f"{x.native} · {x.name}",
                                c == "en" or x.problem() is None] for c, x in languages.LANGS.items()],
@@ -1129,8 +1186,8 @@ def log_error(home=None):
     try:
         f = (home or Handler.lib.home) / "web-errors.log"
         if f.exists() and f.stat().st_size > 2**20:  # (it starts over: an error that repeats can't fill the disk)
-            os.replace(f, f.with_name(f.name + ".old"))
-        with open(f, "a", errors="replace") as fh:
+            runtime_os.replace(f, f.with_name(f.name + ".old"))
+        with open(f, "a", encoding="utf-8", errors="replace") as fh:
             fh.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')}\n{text[-8000:]}")
     except OSError:
         pass
@@ -1255,9 +1312,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def static(self, path):
         """The app's own page and its files (nothing private: served without the code)."""
         name = "index.html" if path == "/" else path.removeprefix("/static/") if path.startswith("/static/") else ""
+        if name not in ("index.html", "app.js", "app.css", "icon.svg", "icon-180.png", "icon-192.png",
+                        "icon-512.png", "manifest.webmanifest"):
+            return self.send(404, b"Not found", "text/plain; charset=utf-8")
         f = ROOT / "icons" / "s-translator.svg" if name == "icon.svg" else STATIC / name
-        ok = bool(name) and "/" not in name and not name.startswith(".") and len(name) < 64 and f.suffix in TYPES
-        if not ok or not f.is_file():
+        if not f.is_file():
             return self.send(404, b"Not found", "text/plain; charset=utf-8")
         st = f.stat()
         tag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
@@ -1356,7 +1415,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         raise ConnectionResetError
                     out.write(chunk)
                     self.unread -= len(chunk)
-            os.replace(part, f)
+            runtime_os.replace(part, f)
         finally:
             part.unlink(missing_ok=True)
         self.json({"name": f.name})
@@ -1505,6 +1564,13 @@ ROUTES = [
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
+    allow_reuse_address = not runtime_os.WINDOWS
+
+    def server_bind(self):
+        # On Windows SO_REUSEADDR permits two programs to bind the same live HTTP port.
+        if runtime_os.WINDOWS:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def handle_error(self, request, client_address):
         """A browser that went away in the middle of a request is nothing to report, and no request is put on the
@@ -1516,13 +1582,19 @@ class Server(http.server.ThreadingHTTPServer):
 
 def addresses():
     """This PC's addresses on its networks, [(address, interface)], the default route's first."""
+    found = []
     try:
-        out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"], capture_output=True, text=True,
-                             timeout=5).stdout
+        if runtime_os.WINDOWS:
+            infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM)
+            found = list(dict.fromkeys((addr[0], "") for *_, addr in infos
+                                       if not addr[0].startswith(("127.", "169.254.", "0."))))
+        else:
+            out = subprocess.run(["ip", "-4", "-o", "addr", "show", "scope", "global"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            found = [(m.group(2), m.group(1)) for m in re.finditer(r"^\d+:\s+(\S+)\s+inet\s+([\d.]+)/", out, re.M)
+                     if not m.group(1).startswith(("docker", "br-", "virbr", "veth", "podman", "cni"))]
     except (OSError, subprocess.TimeoutExpired):
-        out = ""
-    found = [(m.group(2), m.group(1)) for m in re.finditer(r"^\d+:\s+(\S+)\s+inet\s+([\d.]+)/", out, re.M)
-             if not m.group(1).startswith(("docker", "br-", "virbr", "veth", "podman", "cni"))]
+        pass
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("192.0.2.1", 9))  # (nothing is sent: this only asks the system which address leads out)
@@ -1541,13 +1613,18 @@ def serve(home, jobs, host, port, roots=(), new_code=False):
     home = Path(home).expanduser().resolve()
     home.mkdir(parents=True, exist_ok=True)
     server = Server((host, port), Handler)  # (first: a port that can't be used changes nothing)
-    Handler.access = Access(home / "access.json", new_code)
-    Handler.lib = Library(home, jobs, roots)
-    Handler.pictures = Pictures()
+    try:
+        Handler.access = Access(home / "access.json", new_code)
+        Handler.lib = Library(home, jobs, roots)
+        Handler.pictures = Pictures()
+    except BaseException:
+        server.server_close()
+        raise
     return server, Handler.lib, Handler.access
 
 
 def main(argv):
+    runtime_os.configure_utf8()
     ap = argparse.ArgumentParser(prog="s-translator-web", description=__doc__.split("\n\n")[0],
                                  epilog="The access code is asked once per browser. Plain HTTP: for your home "
                                         "network, not for the internet.")
@@ -1572,16 +1649,18 @@ def main(argv):
             ap.error(f"--browse {d}: not a folder")
     home = Path(a.home).expanduser().resolve()
     home.mkdir(parents=True, exist_ok=True)
-    held = open(home / "web.lock", "w")
+    held = open(home / "web.lock", "a+b")
     try:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+        runtime_os.lock(held, blocking=False)
+    except BlockingIOError:
         sys.exit(f"s-translator-web is already running on {tilde(home)}")
+    runtime_os.protect_children()
     host = a.host or ("0.0.0.0" if a.lan else "127.0.0.1")
     try:
         server, lib, access = serve(home, a.jobs_dir, host, a.port, a.browse, a.new_code)
     except OSError as e:
-        sys.exit(f"s-translator-web: port {a.port} can't be used ({e.strerror or e}); choose another with --port")
+        sys.exit(f"s-translator-web: couldn't start on port {a.port} ({e.strerror or e})")
+    a.port = server.server_port
     local = host in ("127.0.0.1", "localhost")
     lan = [] if local else ([(a.host, "")] if a.host and a.host != "0.0.0.0" else addresses())
     print("s-translator web app")
@@ -1605,6 +1684,8 @@ def main(argv):
         stop.set()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, closing)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, closing)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     while not stop.wait(1):
         pass
@@ -1612,6 +1693,7 @@ def main(argv):
         print("\nstopping the translation, then closing…", flush=True)
     lib.shutdown()
     server.shutdown()
+    server.server_close()
     # the list is saved: don't stay around until a checksum still being computed in a worker thread finishes
     sys.stdout.flush()
     sys.stderr.flush()

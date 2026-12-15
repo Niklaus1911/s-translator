@@ -1,0 +1,36 @@
+name: Windows x64 real Fast vision
+
+# Manual only: setup fetches ~3.6 GB of base assets in addition to the CPU runtime.
+on:
+  workflow_dispatch:
+    inputs:
+      check_onnx:
+        description: Compare the exported glyph model against PyTorch on CPU (not DirectML)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  vision:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install base assets without a translation key
+        shell: powershell
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture
+          .\setup.cmd --models=base
+      - name: Verify the installation and run real Hayai OCR, LaMa and lettering with a supplied word
+        run: .\setup.cmd --check --verify --models=base --backend=cpu --test-page
+      - name: Compare ONNX export with PyTorch on public tiles (CPU only)
+        if: inputs.check_onnx
+        env:
+          HF_HUB_OFFLINE: '1'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: .\app\.venv\Scripts\python.exe -I -X utf8 app\tests\glyph_export_test.py

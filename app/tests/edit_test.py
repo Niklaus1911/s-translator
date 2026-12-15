@@ -15,7 +15,6 @@ are now (pipeline.STEP_REVS: an older job would be read or erased again when the
 when there is none it says SKIPPED and exits 77, so a skip never reads as a pass. The copy it works on is first
 lettered again by the letterer as it is now, so a change to the lettering doesn't make the job stale. About a
 minute."""
-import fcntl
 import json
 import os
 import shutil
@@ -36,6 +35,7 @@ from gui import QtCore, QtWidgets  # noqa: E402
 import cli  # noqa: E402
 import edits  # noqa: E402
 import pipeline  # noqa: E402
+import runtime_os  # noqa: E402
 
 DEMO = APP.parent / "samples" / "color" / "pages"  # Pepper&Carrot, CC BY 4.0
 TMP = APP / "out" / "gui" / "edit_tmp"
@@ -50,7 +50,7 @@ def find_job():
         if TMP in job.parents or (job / edits.FILE).exists():
             continue  # (a copy an earlier run of this test left; a job with fixes already in it)
         try:
-            meta = json.loads(f.read_text())
+            meta = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if meta.get("sha256") == sha and (job / "progress" / "_complete").exists() and (job / "letter").is_dir() \
@@ -76,13 +76,13 @@ def main(argv):
               "app/out/, made by the reader and eraser as they are now (run s-translator --private or the app on it "
               "once, or give a job folder)")
         return 77
-    if json.loads((src / "job.json").read_text()).get("revs") != pipeline.STEP_REVS:
+    if json.loads((src / "job.json").read_text(encoding="utf-8")).get("revs") != pipeline.STEP_REVS:
         print(f"edit_test: SKIPPED, nothing was checked: {src} was made by an older reader or eraser; resumed, it "
               "would be read or erased again on the GPU")
         return 77
     shutil.rmtree(TMP, ignore_errors=True)
     TMP.mkdir(parents=True)
-    private = json.loads((src / "job.json").read_text())["options"]["private"]
+    private = json.loads((src / "job.json").read_text(encoding="utf-8"))["options"]["private"]
     job = cli.job_dir(TMP / "jobs", DEMO.name, [DEMO], "fast", private)  # (where the app looks for it)
     shutil.copytree(src, job)
     # the copy is lettered again by the letterer as it is now (from the job's own translation, --script: no GPU, no
@@ -91,16 +91,16 @@ def main(argv):
     script0 = TMP / "script0.json"
     shutil.copy(next(f for f in (job / "translation_final.json", job / "translation.json") if f.exists()), script0)
     fresh = subprocess.run(
-        [str(cli.PY), "-I", str(APP / "pipeline.py"), str(DEMO), "--job", str(job), "--resume", "--retranslate",
+        [str(cli.PY), *runtime_os.PY_FLAGS, str(APP / "pipeline.py"), str(DEMO), "--job", str(job), "--resume", "--retranslate",
          "--script", str(script0), "--mode", "fast", "-o", str(TMP / "fresh.en.cbz")]
-        + (["--private"] if json.loads((job / "job.json").read_text())["options"].get("private") else []),
-        cwd=APP, capture_output=True, text=True, timeout=600)
+        + (["--private"] if json.loads((job / "job.json").read_text(encoding="utf-8"))["options"].get("private") else []),
+        cwd=APP, capture_output=True, text=True, encoding="utf-8", timeout=600)
     assert fresh.returncode == 0, fresh.stdout[-2000:] + fresh.stderr[-2000:]
     out = TMP / f"{DEMO.name}.en.cbz"
     with zipfile.ZipFile(out, "w") as z:  # an .en.cbz as the pipeline writes it, from the job's own pages
-        for p in json.loads((job / "job.json").read_text())["pages"]:
+        for p in json.loads((job / "job.json").read_text(encoding="utf-8"))["pages"]:
             f = next((job / "final").glob(f"{p['stem']}.*"))
-            z.write(f, str(Path(p["name"]).with_suffix(f.suffix)))
+            z.write(f, Path(p["name"]).with_suffix(f.suffix).as_posix())
     before = {n: zipfile.ZipFile(out).read(n) for n in zipfile.ZipFile(out).namelist()}
     p1 = next((job / "final").glob("p001.*"))
     p1_before = p1.read_bytes()
@@ -110,12 +110,12 @@ def main(argv):
     QtWidgets.QMessageBox.information = staticmethod(lambda parent, title, text, *a: told.append(text))
     win = gui.Main(TMP / "gui.json", TMP / "jobs")
     win.show()
-    win.options.set({**gui.DEFAULT_OPTS, "private": json.loads((job / "job.json").read_text())["options"]["private"],
+    win.options.set({**gui.DEFAULT_OPTS, "private": json.loads((job / "job.json").read_text(encoding="utf-8"))["options"]["private"],
                      "out_dir": str(TMP)})
     other = TMP / "other"
     shutil.copytree(DEMO, other)
     (other / "note.txt").write_text("another chapter")
-    private = json.loads((job / "job.json").read_text())["options"]["private"]
+    private = json.loads((job / "job.json").read_text(encoding="utf-8"))["options"]["private"]
     job_b = cli.job_dir(TMP / "jobs", "other", [other], "fast", private)
     shutil.copytree(job, job_b)
     shutil.copy(out, TMP / "other.en.cbz")
@@ -128,7 +128,7 @@ def main(argv):
     win.select(ch)
     win.open_viewer(0)
     v = win.viewer
-    wait(app, "page 1 lettered", lambda: v.key is not None and "/final/" in v.key[-1][0])
+    wait(app, "page 1 lettered", lambda: v.key is not None and Path(v.key[-1][0]).parent.name == "final")
     assert v.edit.isEnabled(), v.edit.toolTip()
     v.edit.setChecked(True)
     wait(app, "the balloons", lambda: len(v.balloons) > 0 and v.helper is None)
@@ -378,8 +378,8 @@ def main(argv):
     wait(app, "the balloons", lambda: v.balloons and v.helper is None and v.balloons_for == pid)
 
     # the job in use (the pipeline holds its lock): the balloon lookup says so, and finds them once it is free
-    held = open(job.with_name(job.name + ".lock"), "w")
-    fcntl.flock(held, fcntl.LOCK_EX)
+    held = open(job.with_name(job.name + ".lock"), "a+b")
+    runtime_os.lock(held)
     calls = []
     real_run = v.run_helper
     v.run_helper = lambda args, *a, **k: (calls.append(args[0]), real_run(args, *a, **k))[1]
@@ -424,7 +424,8 @@ def main(argv):
     (job / "edits.json").mkdir()
     cbz_bytes = out.read_bytes()
     r = reletter("page", job, "p001", out, stdin=json.dumps({"set": {blk["key"]: {"text": FIX, "src": blk["src"]}}}).encode())
-    assert r.returncode != 0 and "IsADirectoryError" in r.stderr, r.stderr[-300:]
+    denied = "PermissionError" if runtime_os.WINDOWS else "IsADirectoryError"
+    assert r.returncode != 0 and denied in r.stderr, r.stderr[-300:]
     assert out.read_bytes() == cbz_bytes and p1.read_bytes() == p1_before
     (job / "edits.json").rmdir()
 
@@ -466,8 +467,8 @@ def main(argv):
     assert r.returncode != 0 and not (job / "edits.json").exists() and p1.read_bytes() == p1_before, r.stderr
     (TMP / "moved.cbz").rename(out)
     # the job in use (the pipeline holds its lock while it runs): reletter.py says so and changes nothing
-    held = open(job.with_name(job.name + ".lock"), "w")
-    fcntl.flock(held, fcntl.LOCK_EX)
+    held = open(job.with_name(job.name + ".lock"), "a+b")
+    runtime_os.lock(held)
     r = reletter("page", job, "p001", out, stdin=change)
     assert r.returncode == 4 and "Busy" in r.stderr, (r.returncode, r.stderr[-500:])
     assert not (job / "edits.json").exists() and p1.read_bytes() == p1_before
@@ -488,13 +489,13 @@ def main(argv):
     # a page without a size of its own (every balloon kept its original text) gets the chapter's, scaled for its
     # resolution as the pipeline scales it
     lay_f = job / "letter" / "p001.layout.json"
-    lay = json.loads(lay_f.read_text())
+    lay = json.loads(lay_f.read_text(encoding="utf-8"))
     own = next(x["page_size"] for x in lay if x.get("page_size"))
     lay_f.write_text(json.dumps([{k: x[k] for k in x if k != "page_size"} for x in lay]))
-    size = subprocess.run([str(cli.PY), "-I", "-c", "import sys, json; from pathlib import Path; sys.path.insert(0, '.'); "
+    size = subprocess.run([str(cli.PY), *runtime_os.PY_FLAGS, "-c", "import sys, json; from pathlib import Path; sys.path.insert(0, '.'); "
                            "import reletter; j = Path(sys.stdin.read()); reletter.setup(j); "
                            "print(json.dumps(reletter.chapter_size(j, 'p001')))"], input=str(job), cwd=APP,
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8")
     lay_f.write_text(json.dumps(lay, indent=1))
     assert size.returncode == 0 and abs(json.loads(size.stdout.split()[-1]) - own) <= 0.15, (own, size.stdout,
                                                                                                size.stderr[-500:])
@@ -505,17 +506,17 @@ def main(argv):
     script = TMP / "script.json"
     final_f = job / "translation_final.json"
     shutil.copy(final_f if final_f.exists() else job / "translation.json", script)
-    machine = json.loads(script.read_text())
+    machine = json.loads(script.read_text(encoding="utf-8"))
     edits.save(job, {"p001": {blk["key"]: {"text": FIX, "src": blk["src"]}}})
     finals = {f.name: f.read_bytes() for f in (job / "final").iterdir()}
-    opts = json.loads((job / "job.json").read_text())["options"]
-    cmd = [str(cli.PY), "-I", str(APP / "pipeline.py"), str(DEMO), "--job", str(job), "--resume", "--retranslate",
+    opts = json.loads((job / "job.json").read_text(encoding="utf-8"))["options"]
+    cmd = [str(cli.PY), *runtime_os.PY_FLAGS, str(APP / "pipeline.py"), str(DEMO), "--job", str(job), "--resume", "--retranslate",
            "--script", str(script), "--mode", "fast", "-o", str(TMP / "again.en.cbz")] + \
         (["--private"] if opts.get("private") else [])
     status_before = (job / "status.json").stat().st_mtime_ns
-    held = open(job.with_name(job.name + ".lock"), "w")  # (a re-letter in progress): the pipeline waits for it
-    fcntl.flock(held, fcntl.LOCK_EX)
-    proc = subprocess.Popen(cmd, cwd=APP, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    held = open(job.with_name(job.name + ".lock"), "a+b")  # (a re-letter in progress): the pipeline waits for it
+    runtime_os.lock(held)
+    proc = subprocess.Popen(cmd, cwd=APP, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
     time.sleep(5)
     assert proc.poll() is None and (job / "status.json").stat().st_mtime_ns == status_before
     held.close()
@@ -523,7 +524,7 @@ def main(argv):
     assert proc.returncode == 0, stdout[-2000:] + stderr[-2000:]
     changed = [n for n, data in finals.items() if (job / "final" / n).read_bytes() != data]
     assert changed == [p1.name], changed
-    kept = json.loads((job / "translation.json").read_text())
+    kept = json.loads((job / "translation.json").read_text(encoding="utf-8"))
     assert kept == machine, "the job's script should stay the machine's translation"
     assert "p001" in edits.load(job)
     shutil.rmtree(TMP)
@@ -533,16 +534,16 @@ def main(argv):
 
 def reletter(*args, stdin=b""):
     """reletter.py in the venv, as the app runs it (stderr as text)."""
-    r = subprocess.run([str(cli.PY), "-I", str(APP / "reletter.py"), *map(str, args)], input=stdin, cwd=APP,
+    r = subprocess.run([str(cli.PY), *runtime_os.PY_FLAGS, str(APP / "reletter.py"), *map(str, args)], input=stdin, cwd=APP,
                        capture_output=True, timeout=300)
     r.stderr = r.stderr.decode(errors="replace")
     return r
 
 
 def p1_name(job):
-    p = json.loads((job / "job.json").read_text())["pages"][0]
+    p = json.loads((job / "job.json").read_text(encoding="utf-8"))["pages"][0]
     f = next((job / "final").glob(f"{p['stem']}.*"))
-    return str(Path(p["name"]).with_suffix(f.suffix))
+    return Path(p["name"]).with_suffix(f.suffix).as_posix()
 
 
 if __name__ == "__main__":

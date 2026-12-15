@@ -6,15 +6,17 @@ For real LaMa output, run benchmarks/fast_art.py --set zh.
 import sys
 from pathlib import Path
 
-import cv2
-import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "benchmarks"))
-import erase
-import fast_art
+import languages  # noqa: E402,F401  (before Pillow's fonts: our FriBiDi on Windows, raqm layout as on Linux)
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+from PIL import Image, ImageDraw, ImageFilter, ImageFont  # noqa: E402
+
+import erase  # noqa: E402
+import fast_art  # noqa: E402
 
 
 def main():

@@ -162,8 +162,8 @@ def main():
 
             def __exit__(self, *a):
                 return False
-        real = translate.urllib.request.urlopen
-        translate.urllib.request.urlopen = lambda req, timeout=None: sent.append(json.loads(req.data)) or Answer(
+        real = translate.open_model_url
+        translate.open_model_url = lambda req, timeout=None: sent.append(json.loads(req.data)) or Answer(
             json.dumps({"choices": [{"message": {"content": "Hi"}}]}).encode())
         translate.chat = real_chat
         try:
@@ -171,7 +171,7 @@ def main():
             translate.HY["greedy"] = False
             translate.chat("x")
         finally:
-            translate.HY["greedy"], translate.urllib.request.urlopen = True, real
+            translate.HY["greedy"], translate.open_model_url = True, real
         expect("Hy-MT2 answers greedily (temperature 0, top_k 1); off, the model card's sampling",
                (sent[0]["temperature"], sent[0]["top_k"]) == (0.0, 1) and (sent[1]["temperature"], sent[1]["top_k"])
                == (0.7, 20))

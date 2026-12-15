@@ -39,10 +39,11 @@ Usage: .venv/bin/python -I pipeline.py IN [IN ...] [-o OUT.cbz] [--mode fast|qua
                 (translator, --think, --about, --names, --script, --format) the pages already read and erased
                 are kept and only translating and lettering run again; --retranslate does that with the same
                 settings. Another input, eraser, --flux-steps or --private setting starts the job over (exit 3).
+                Switching between CPU and DirectML glyphs repeats reading and later steps, keeping saved edits.
 Writes OUT.cbz (default <job>/<input name>.en.cbz) and <job>/timing.json. Exit status: 0 every page translated,
 1 the CBZ was written but some pages are kept untranslated, 3 the job folder belongs to another input, eraser,
 --flux-steps or --private setting, 4 the job folder isn't one, 5 the input was refused (over pipeline.LIMITS: a
-ZIP bomb, a giant page, too many pages; retrying won't help); anything else: the job stopped (it can be resumed).
+ZIP bomb, a giant page, too many pages; retrying won't help); 6: DirectML unavailable; anything else: the job stopped (it can be resumed).
 """
 import argparse
 import hashlib
@@ -60,7 +61,8 @@ import time
 import traceback
 import zipfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from pathlib import Path
+from contextlib import ExitStack
+from pathlib import Path, PurePosixPath
 
 # At most 2 ROCm hardware queues per process (set before torch loads; the servers inherit it). The card gives ROCm
 # 8 compute queues; PyTorch and a HIP sd-server at the default 4 each filled them, the GPU then time-sliced the
@@ -68,13 +70,17 @@ from pathlib import Path
 os.environ.setdefault("GPU_MAX_HW_QUEUES", "2")
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))  # -I drops the script's own folder; also needed in spawned workers
+import runtime_os  # noqa: E402
+import dml_runtime  # noqa: E402
+from model_runtime import executable, llama_options, open_model_url, stop_server  # noqa: E402
+
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 PADDLE = ROOT / "models/PaddlePaddle__PaddleOCR-VL-1.6-GGUF"
 HYMT = ROOT / "models/tencent__Hy-MT2-7B-GGUF/HY-MT2-7B-Q8_0.gguf"
-# llama.cpp built with HIP (ROCm) by build_servers.sh, installed by setup.sh from the release: Vulkan compute on this
-# card (Mesa RADV) hard-hung the PC (FINDINGS, "Later the same day"). LLAMA_SERVER points at another binary (an A/B
-# test).
-LLAMA_SERVER = os.environ.get("LLAMA_SERVER") or str(ROOT / ".tools/servers/llama-server/llama-server")
+
+# HIP on Linux, CPU on Windows. Do not select Vulkan automatically (FINDINGS, "Later the same day").
+LLAMA_SERVER = executable(ROOT, "llama-server", "LLAMA_SERVER")
 
 
 def natural(s):
@@ -87,9 +93,14 @@ def auto_workers():
     and the servers need ~5 GB beside them. A browser left open must not push the PC out of memory."""
     cores = max(1, (os.cpu_count() or 4) - 2)
     try:
-        avail = next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("MemAvailable")) / 2**20
+        if runtime_os.WINDOWS:
+            cores = min(61, cores)  # ProcessPoolExecutor's Windows limit
+            avail = runtime_os.win_native.available_gb()
+        else:
+            with open("/proc/meminfo", encoding="ascii") as info:
+                avail = next(int(l.split()[1]) for l in info if l.startswith("MemAvailable")) / 2**20
     except (OSError, StopIteration, ValueError):
-        return cores
+        return 1 if runtime_os.WINDOWS else cores
     return max(1, min(cores, int((avail - 5.0) / 0.8)))
 
 
@@ -97,6 +108,8 @@ def die_with_parent():
     """preexec_fn for a child server: the kernel stops it when the job dies (even by SIGKILL or a crash), so it
     can't stay behind holding VRAM. SIGKILL, not SIGTERM: llama-server ignores a SIGTERM while it is still
     loading its model and stayed behind with ~8.5 GB (2026-11-07); the servers and workers keep nothing."""
+    if runtime_os.WINDOWS:  # processes inherit a kill-on-close job at creation
+        return
     import ctypes
     ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
 
@@ -110,21 +123,19 @@ def durable_write(path, data):
         f.write(data.encode() if isinstance(data, str) else data)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, path)
+    runtime_os.replace(tmp, path)
     sync_directory(path.parent)
 
 
 def sync_directory(path):
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    runtime_os.sync_directory(path)
 
 
 def checkpoint(name):
     """Test hook for the resume tests: PIPELINE_KILL_AT=<name> kills the job right here, as a crash would."""
     if os.environ.get("PIPELINE_KILL_AT") == name:
+        if runtime_os.WINDOWS:
+            os._exit(137)  # no SIGKILL; bypass cleanup just as a crash would
         os.kill(os.getpid(), signal.SIGKILL)
 
 
@@ -151,7 +162,7 @@ def record_learned(job, names, glossary, added, glossary_too=True):
     names_learned, which this chapter added, by the glossary's path, for the apps' Review names
     (chapters.learned_names), and, once they are written (glossary_too), names_glossary holds them too (a resume
     compares the file with it). Digests only: with --private, job.json holds no page text."""
-    meta = json.loads((job / "job.json").read_text())
+    meta = json.loads((job / "job.json").read_text(encoding="utf-8-sig"))
     if glossary_too:
         was = meta.get("names_glossary")
         meta["names_glossary"] = {**(was if isinstance(was, dict) and was else name_digests(glossary)),
@@ -166,10 +177,10 @@ def sha256_of(paths):
     """One checksum over the input files (for a folder: every image in it, in name order)."""
     h = hashlib.sha256()
     for inp in map(Path, paths):
-        files = sorted((f for f in inp.rglob("*") if f.is_file()), key=lambda f: natural(str(f))) if inp.is_dir() \
+        files = sorted((f for f in inp.rglob("*") if f.is_file()), key=lambda f: natural(f.as_posix())) if inp.is_dir() \
             else [inp]
         for f in files:
-            h.update(str(f.relative_to(inp) if inp.is_dir() else f.name).encode("utf-8", "surrogateescape"))
+            h.update((f.relative_to(inp).as_posix() if inp.is_dir() else f.name).encode("utf-8", "surrogateescape"))
             with open(f, "rb") as fh:
                 for chunk in iter(lambda: fh.read(1 << 20), b""):
                     h.update(chunk)
@@ -178,7 +189,7 @@ def sha256_of(paths):
 
 class Progress:
     """Which page finished which step (read: detection, crops, OCR; erase; translate), kept in <job>/progress
-    so an interrupted job resumes where it stopped. A step's mark is written only after os.sync(): a mark
+    so an interrupted job resumes where it stopped. A step's mark is written only after flushing its outputs: a mark
     means the step's files are on disk. Files without one (written when a crash, a kill or a hang came, and
     after a hang often empty) are redone. Each lane also records the step it is in; a page that was in the same
     step when the job stopped twice is left out from then on (kept untranslated), so a page that hangs the PC
@@ -196,8 +207,19 @@ class Progress:
         for s in self.STEPS[self.STEPS.index(step):]:
             (self.d / f"{stem}.{s}").unlink(missing_ok=True)
 
+    def _outputs(self, stem, step):
+        # Windows has no sync(2). Enumerate just this page's cache, not files other lanes are still writing.
+        # Translation already uses durable_write() before its mark.
+        job = self.d.parent
+        if step == "read":
+            yield from (job / "detect").glob(f"{stem}.*")
+            yield from (f for f in (job / "crops" / stem).glob("*") if f.name != "skip.json")
+        elif step == "erase":
+            yield job / "erase" / f"{stem}.ours.png"
+            yield job / "erase" / f"{stem}.regions.json"
+
     def mark(self, stem, step):
-        os.sync()
+        runtime_os.sync_files(self._outputs(stem, step))
         durable_write(self.d / f"{stem}.{step}", "")
 
     def enter(self, lane, stem, step):
@@ -207,7 +229,7 @@ class Progress:
         (self.d / f"_current.{lane}").unlink(missing_ok=True)
 
     def left_out(self):
-        return {f.name[:-len(".left-out")]: f.read_text() for f in self.d.glob("*.left-out")}
+        return {f.name[:-len(".left-out")]: f.read_text(encoding="utf-8-sig") for f in self.d.glob("*.left-out")}
 
     def interrupted(self):
         """At a resume: the steps the lanes were in when the last run stopped -> [(step, stem, times)]."""
@@ -215,7 +237,7 @@ class Progress:
         lanes = sorted(self.d.glob("_current.*"))
         for f in lanes:
             try:
-                step, stem = f.read_text().split(" ", 1)
+                step, stem = f.read_text(encoding="utf-8-sig").split(" ", 1)
             except (OSError, ValueError):
                 f.unlink(missing_ok=True)
                 continue
@@ -223,7 +245,7 @@ class Progress:
                 f.unlink(missing_ok=True)
                 continue
             c = self.d / f"{stem}.{step}.stops"
-            times = (int(c.read_text() or 0) if c.exists() else 0) + 1
+            times = (int(c.read_text(encoding="utf-8-sig") or 0) if c.exists() else 0) + 1
             durable_write(c, str(times))
             if times >= 2:
                 durable_write(self.d / f"{stem}.left-out", f"{step}: stopped the job {times} times")
@@ -245,7 +267,7 @@ class Progress:
 STEP_REVS = {"read": 4, "erase": 8}
 IMAGE_OPTS = ("art", "flux_steps", "private")  # what reading and erasing depend on: a change starts the job over
 LETTER_OPTS = ("format",)        # what only the lettered pages depend on: a change letters them again
-# every other option is the translation's: a change translates again, keeping the pages read and erased
+# A glyph backend change repeats reading in place. Other translation settings keep the pages read and erased.
 
 
 def forget_lettering(job, prog):
@@ -262,13 +284,13 @@ def forget_translation(job, prog):
     for f in list(prog.d.glob("*.translate")) + list(prog.d.glob("*.translate.stops")):
         f.unlink(missing_ok=True)
     for f in prog.d.glob("*.left-out"):  # a page left out while translating gets its chance with the new ones
-        if f.read_text().startswith("translate:"):
+        if f.read_text(encoding="utf-8-sig").startswith("translate:"):
             f.unlink(missing_ok=True)
     (prog.d / "_current.net").unlink(missing_ok=True)
     for f in ("translation.json", "translation_final.json"):
         (job / f).unlink(missing_ok=True)
     forget_lettering(job, prog)
-    os.sync()
+    runtime_os.sync_files()
     return len(list(prog.d.glob("*.erase")))
 
 
@@ -302,8 +324,8 @@ class Status:
                     "failed": len(self.failed)}
             try:
                 tmp = self.f.with_name("status.json.tmp")
-                tmp.write_text(json.dumps(data))
-                os.replace(tmp, self.f)
+                tmp.write_text(json.dumps(data), encoding="utf-8")
+                runtime_os.replace(tmp, self.f)
             except OSError:
                 pass
 
@@ -311,9 +333,9 @@ class Status:
         self.phase = phase
         self.write()
 
-    def close(self):
+    def close(self, phase="done"):
         self.stop.set()
-        self.set("done")
+        self.set(phase)
 
 
 # Limits on input from anyone else, checked before anything is unpacked: a "ZIP bomb" (a small archive that
@@ -359,7 +381,7 @@ def check_inputs(inputs):
         elif inp.suffix.lower() in (".cbz", ".zip"):
             with zipfile.ZipFile(inp) as z:
                 total += check_archive(z)
-                pages += sum(1 for n in z.namelist() if Path(n).suffix.lower() in IMAGE_EXT and "__MACOSX" not in n)
+                pages += sum(1 for n in z.namelist() if PurePosixPath(n).suffix.lower() in IMAGE_EXT and "__MACOSX" not in n)
             continue
         else:
             sizes = [inp.stat().st_size]
@@ -393,18 +415,23 @@ def unpack(inputs, pages_dir, numbered=False):
     p001, p002... (numbered). Returns the pages [{"stem", "name", "ext"}] and the archive's other entries
     (ComicInfo.xml...) as [(name, bytes)]. Raises InputRefused for inputs over LIMITS."""
     check_inputs(inputs)
+    with ExitStack() as archives:
+        return _unpack(inputs, pages_dir, numbered, archives)
+
+
+def _unpack(inputs, pages_dir, numbered, archives):
     found, other = [], []
     for inp in map(Path, inputs):
         if inp.is_dir():
-            found += [(str(p.relative_to(inp)), p.read_bytes) for p in inp.rglob("*")
+            found += [(p.relative_to(inp).as_posix(), p.read_bytes) for p in inp.rglob("*")
                       if p.is_file() and p.suffix.lower() in IMAGE_EXT]
         elif inp.suffix.lower() in (".cbz", ".zip"):
-            z = zipfile.ZipFile(inp)
+            z = archives.enter_context(zipfile.ZipFile(inp))
             for info in z.infolist():
                 n = info.filename
                 if n.endswith("/") or "__MACOSX" in n:
                     continue
-                if Path(n).suffix.lower() in IMAGE_EXT:
+                if PurePosixPath(n).suffix.lower() in IMAGE_EXT:
                     found.append((n, lambda info=info, z=z: z.read(info)))
                 else:
                     other.append((n, z.read(info)))
@@ -416,12 +443,17 @@ def unpack(inputs, pages_dir, numbered=False):
         if numbered:
             stem = f"p{i:03d}"
         else:
-            stem = re.sub(r"[^A-Za-z0-9_-]+", "_", str(Path(name).with_suffix(""))).strip("_") or "page"
+            stem = re.sub(r"[^A-Za-z0-9_-]+", "_", str(PurePosixPath(name).with_suffix(""))).strip("_") or "page"
+        # Only the on-disk cache is renamed. ZIP member names remain as supplied, including case.
+        if runtime_os.WINDOWS:
+            stem = stem[:80]  # leave headroom for nested cache files, e.g. crops/<stem>/ocr_routed.json
+            if re.fullmatch(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", stem, re.I):
+                stem = "_" + stem
         base, k = stem, 2
-        while stem in seen:
+        while (stem.lower() if runtime_os.WINDOWS else stem) in seen:
             stem, k = f"{base}_{k}", k + 1
-        seen.add(stem)
-        ext = Path(name).suffix.lower()
+        seen.add(stem.lower() if runtime_os.WINDOWS else stem)
+        ext = PurePosixPath(name).suffix.lower()
         data = read()
         check_page(data)
         page = {"stem": stem, "name": name, "ext": ext, "file": f"{stem}{ext}"}
@@ -495,11 +527,11 @@ def unpack_others(inputs):
     out = []
     for inp in map(Path, inputs):
         if inp.is_file() and inp.suffix.lower() in (".cbz", ".zip"):
-            z = zipfile.ZipFile(inp)
-            check_archive(z)
-            out += [(info.filename, z.read(info)) for info in z.infolist()
-                    if not info.is_dir() and "__MACOSX" not in info.filename
-                    and Path(info.filename).suffix.lower() not in IMAGE_EXT]
+            with zipfile.ZipFile(inp) as z:
+                check_archive(z)
+                out += [(info.filename, z.read(info)) for info in z.infolist()
+                        if not info.is_dir() and "__MACOSX" not in info.filename
+                        and PurePosixPath(info.filename).suffix.lower() not in IMAGE_EXT]
     return out
 
 
@@ -523,52 +555,54 @@ class Clock:
 
 
 class LlamaServer:
-    """A llama-server (llama.cpp built with HIP, LLAMA_SERVER) of this job's own, on a free port, stopped at the
-    end."""
+    """A llama-server of this job's own, on a free loopback port, stopped at the end."""
 
     def __init__(self, args, log_path):
         self.args, self.log_path, self.proc, self.log, self.url = args, log_path, None, None, None
 
     def start(self, timeout=300):
         import atexit
+        import http.client
         import socket
         import subprocess
-        import urllib.request
         from rocm_env import server_env  # PyTorch's ROCm from the venv, not the distro's
         with socket.socket() as sk:
             sk.bind(("127.0.0.1", 0))
             port = sk.getsockname()[1]
-        self.log = open(self.log_path, "w")
-        self.proc = subprocess.Popen([LLAMA_SERVER, *self.args, "--host", "127.0.0.1", "--port", str(port)],
-                                     stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=die_with_parent,
-                                     env=server_env(LLAMA_SERVER))
-        atexit.register(self.close)
-        t = time.time()
-        while True:
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"llama-server exited with code {self.proc.returncode}")
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
-                    if r.status == 200:
-                        break
-            except Exception:
-                pass
-            if time.time() - t > timeout:
-                raise RuntimeError(f"llama-server did not become ready within {timeout} s")
-            time.sleep(0.5)
-        self.url = f"http://127.0.0.1:{port}"
-        return port
+        url = f"http://127.0.0.1:{port}"
+        self.log = open(self.log_path, "wb")
+        try:
+            self.proc = runtime_os.popen([LLAMA_SERVER, *self.args, "--host", "127.0.0.1", "--port", str(port)],
+                                         stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=die_with_parent,
+                                         env=server_env(LLAMA_SERVER))
+            atexit.register(self.close)
+            deadline = time.monotonic() + timeout
+            while True:
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f"llama-server exited with code {self.proc.returncode}")
+                try:
+                    with open_model_url(url + "/health", timeout=5) as r:
+                        if r.status == 200:
+                            self.url = url
+                            return port
+                except (OSError, http.client.HTTPException):
+                    pass
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"llama-server did not become ready within {timeout} s")
+                time.sleep(0.5)
+        except BaseException:
+            self.close()
+            raise
 
     def close(self):
-        if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(30)
-            except Exception:
-                self.proc.kill()
-        if self.log is not None:
-            self.log.close()
-            self.log = None
+        import atexit
+        atexit.unregister(self.close)
+        try:
+            stop_server(self.proc)
+        finally:
+            if self.log is not None:
+                self.log.close()
+            self.proc = self.log = self.url = None
 
 
 class NeedsServer(Exception):
@@ -583,7 +617,7 @@ HANDOVER_S = 2.0  # the pause at each switch between PyTorch and llama-server wo
 def vram_used_mb():
     for f in sorted(Path("/sys/class/drm").glob("card*/device/mem_info_vram_used")):
         try:
-            return int(f.read_text()) // 2**20
+            return int(f.read_text(encoding="utf-8-sig")) // 2**20
         except (OSError, ValueError):
             pass
     return 0
@@ -607,8 +641,8 @@ class PaddleOCR:
 
     def __init__(self, log_path):
         self.srv = LlamaServer(["-m", str(PADDLE / "PaddleOCR-VL-1.6-GGUF.gguf"), "--mmproj",
-                                str(PADDLE / "PaddleOCR-VL-1.6-GGUF-mmproj.gguf"), "--temp", "0", "-ngl", "99",
-                                "-c", "8192"], log_path)
+                                str(PADDLE / "PaddleOCR-VL-1.6-GGUF-mmproj.gguf"), "--temp", "0",
+                                *llama_options(multimodal=True), "-c", "8192"], log_path)
         self.f, self.broken = None, None
         if os.environ.get("PADDLE_OFF"):  # test switch: no llama-server on the GPU; Hayai reads Korean/Chinese
             self.broken = "PADDLE_OFF set"
@@ -673,12 +707,16 @@ class Timed:
 
 
 class GpuLane:
-    """Every GPU model of the job, loaded once: detection, the OCR engines (on first use), LaMa and the
+    """Every vision model of the job, on CPU when no GPU is available: detection, the OCR engines, LaMa and the
     over-art eraser. Only one thread calls it. prof: time per model and step (the profile in timing.json)."""
 
     def __init__(self, art, job, vram_gb, flux_steps=4):
         import torch
-        self.torch, self.total = torch, torch.cuda.get_device_properties(0).total_memory
+        self.torch = torch
+        self.total = torch.cuda.get_device_properties(0).total_memory if torch.cuda.is_available() else 0
+        self.device = ("rocm" if torch.version.hip else "cuda") if self.total else "cpu"
+        if not self.total:
+            print("  PyTorch: CPU (no CUDA or ROCm device)", flush=True)
         self.cap(vram_gb)
         self.vram = {}  # per page: the most PyTorch held, GB
         self.vram_step = {"read": {}, "erase": {}}  # the same, per step
@@ -711,7 +749,8 @@ class GpuLane:
     def cap(self, gb):
         """A ceiling for PyTorch's caching allocator. Without one it kept every block it ever used, and with
         llama-server beside it the card sat at 16.0 of 16 GB. A page that needs more fails (kept untranslated)."""
-        self.torch.cuda.set_per_process_memory_fraction(min(1.0, gb * 2**30 / self.total), 0)
+        if self.total:
+            self.torch.cuda.set_per_process_memory_fraction(min(1.0, gb * 2**30 / self.total), 0)
 
     def engine(self, name):
         if name not in self.engines:
@@ -720,6 +759,8 @@ class GpuLane:
         return Timed(self.engines[name], lambda: f"{self.step}: ocr {name}", self.prof)
 
     def _track(self, stem, fn, step):
+        if not self.total:
+            return fn()
         self.torch.cuda.reset_peak_memory_stats()
         try:
             return fn()
@@ -768,6 +809,8 @@ class GpuLane:
         and its spare memory returned, the card's memory settled (a stopped server's is back), then a short pause.
         It happens twice per chapter, each time through here. (Added while llama-server ran on Vulkan, before the
         hangs were traced to Vulkan itself; kept, it costs ~5 s a chapter.)"""
+        if not self.total:
+            return
         self.torch.cuda.synchronize()
         self.torch.cuda.empty_cache()
         wait_vram_settled()
@@ -780,7 +823,7 @@ class GpuLane:
         line = self._track(stem, lambda: clock.run("gpu", "erase", stem, self.erase.erase_page, stem, self.lama,
                                                     self.art if art_eraser else "lama", flux, check,
                                                     lambda: self.engine("hayai"), extras=False), "erase")
-        print(f"{line}  VRAM {self.vram[stem]:.1f} GB", flush=True)
+        print(f"{line}  VRAM {self.vram[stem]:.1f} GB" if self.total else line, flush=True)
 
     def drop_readers(self):
         """Free what only reading needs (the two detectors, CPT-flex, PaddleOCR-VL's server). Erasing keeps the
@@ -792,7 +835,8 @@ class GpuLane:
         if p is not None:
             p.close()
         gc.collect()
-        self.torch.cuda.empty_cache()
+        if self.total:
+            self.torch.cuda.empty_cache()
 
     def close(self):
         """Stop the servers and free every model (the local translator needs the card next)."""
@@ -805,11 +849,25 @@ class GpuLane:
         self.models = self.lama = self.flux = self.glyph_check = None
         self.engines = {}
         gc.collect()
-        self.torch.cuda.empty_cache()
+        if self.total:
+            self.torch.cuda.empty_cache()
 
 
 # ---------------------------------------------------------------- lettering (runs in the CPU pool's processes)
-def _worker_init():
+def _redirect_private(log):
+    """Cover native output as well as Python: a Windows console stream can retain its original handle."""
+    plog = open(log, "a", encoding="utf-8", errors="backslashreplace", buffering=1)
+    sys.stdout.flush(), sys.stderr.flush()
+    os.dup2(plog.fileno(), 1), os.dup2(plog.fileno(), 2)
+    if runtime_os.WINDOWS:
+        sys.stdout = sys.stderr = plog
+    else:
+        plog.close()
+
+
+def _worker_init(private_log=None):
+    if private_log:  # spawn is not fork: Windows does not inherit the parent's Python stream objects
+        _redirect_private(private_log)
     die_with_parent()  # a lettering process ends with its job
     import cv2
     cv2.setNumThreads(1)  # one page per process: OpenCV's own threads would only fight the other workers
@@ -817,6 +875,11 @@ def _worker_init():
 
 
 def _rss_gb():
+    if runtime_os.WINDOWS:
+        try:
+            return runtime_os.win_native.peak_rss_gb()
+        except OSError:
+            return 0.0  # an unavailable diagnostic is not a failed page
     import resource
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 2)  # the process's peak RAM, GB
 
@@ -848,8 +911,8 @@ def letter_final(stem, entry, size, measured, out_path):
         img.save(tmp, quality=92)
     else:
         img.save(tmp)
-    os.replace(tmp, out_path)
-    (letter.OUT / f"{stem}.layout.json").write_text(json.dumps(layout, indent=1))
+    runtime_os.replace(tmp, out_path)
+    (letter.OUT / f"{stem}.layout.json").write_text(json.dumps(layout, indent=1), encoding="utf-8")
     return {"stem": stem, "layout": layout, "measured": measured, "t": (t, time.time()), "rss": _rss_gb()}
 
 
@@ -877,6 +940,12 @@ class Inline:
 
 # ---------------------------------------------------------------- the job
 def main(argv):
+    dml_runtime.clear_report()
+    with ExitStack() as stack:
+        return _main(argv, stack)
+
+
+def _main(argv, stack):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("inputs", nargs="+", help="a CBZ/ZIP, a folder of page images or image files: one chapter")
     ap.add_argument("-o", "--out", help="the output CBZ (default: <job>/<name>.en.cbz)")
@@ -910,7 +979,6 @@ def main(argv):
     ap.add_argument("--job", help="the job folder (default: app/out/jobs/<name>)")
     ap.add_argument("--vram", type=float, default=10.0, help="PyTorch's VRAM ceiling in GB (default: 10)")
     a = ap.parse_args(argv)
-    sys.path.insert(0, str(ROOT))  # (-I drops the script's own folder)
     import languages
     try:
         target = languages.lang(a.to)
@@ -931,6 +999,10 @@ def main(argv):
         os.environ.pop("DS_THINK", None)  # a DS_THINK in the shell means nothing to Hy-MT2
     if a.workers is None:
         a.workers = auto_workers()
+    elif a.workers <= 0:
+        ap.error("--workers must be positive")
+    elif runtime_os.WINDOWS:
+        a.workers = min(61, a.workers)
     art = a.art or {"fast": "lama", "quality": "flux"}[a.mode]
     if a.flux_steps != 4 and art != "flux":
         ap.error("--flux-steps is FLUX's setting; it applies to --mode quality (or --art flux)")
@@ -943,7 +1015,7 @@ def main(argv):
     shown = "the output file" if a.private else out_cbz.name  # (--private: no chapter's name in the console)
     if a.script:  # (a finished translation in another language would be lettered and marked as this one)
         try:
-            langs = {e.get("lang", "en") for e in json.loads(Path(a.script).read_text()).values() if isinstance(e, dict)}
+            langs = {e.get("lang", "en") for e in json.loads(Path(a.script).read_text(encoding="utf-8-sig")).values() if isinstance(e, dict)}
         except (OSError, ValueError, AttributeError) as e:
             ap.error(f"--script can't be read ({type(e).__name__})")
         if langs - {target.code}:
@@ -952,42 +1024,50 @@ def main(argv):
         print(f"REFUSED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
               file=sys.stderr, flush=True)
         sys.exit(2)
+    if (why := languages.too_long(out_cbz)):  # (Windows' 260 characters: refused now, not after the whole chapter)
+        print(f"REFUSED: {shown}'s {why}", file=sys.stderr, flush=True)
+        sys.exit(2)
     if target.code in languages.READ_FROM and (why := languages.probe(out_cbz.parent)):  # (before any GPU work)
         print(f"REFUSED: {why}", file=sys.stderr, flush=True)
         sys.exit(2)
     # one run at a time on a job folder: reletter.py (the owner's fixes, desktop app) takes the same lock, so a
     # page is never lettered again while this run deletes, writes or packs the pages (held until the run ends)
-    import fcntl
     job.parent.mkdir(parents=True, exist_ok=True)
-    job_lock = open(job.with_name(job.name + ".lock"), "w")
-    fcntl.flock(job_lock, fcntl.LOCK_EX)
-    # what the output depends on. Reading and erasing depend only on the pages, the eraser and --private (it
-    # names the pages); the other settings only on translating and lettering, so a change there keeps them
+    job_lock = stack.enter_context(open(job.with_name(job.name + ".lock"), "a+b"))
+    runtime_os.lock(job_lock)
+    # CPU jobs (including older jobs) have no glyph option. DirectML can produce slightly different masks.
     opts = {"art": art, "flux_steps": a.flux_steps if art == "flux" else None,
             "translator": a.translator, "think": think, "about": a.about, "format": a.format,
             "target": target.code,
             "private": a.private, "names": sha256_of([a.names]) if a.names else None,
             "script": sha256_of([a.script]) if a.script else None}
+    try:
+        directml = dml_runtime.requested()
+    except dml_runtime.DirectMLError:
+        print(dml_runtime.RECOVERY, flush=True)
+        return dml_runtime.FAILED
+    if directml:
+        opts["glyph"] = "directml"
     sha = sha256_of(a.inputs)
     try:  # the glossary as it is now: the job records it, and on resume a glossary that only gained names since
-        names_now = json.loads(Path(a.names).read_text()) if a.names else None  # (learned) is no other setting
+        names_now = json.loads(Path(a.names).read_text(encoding="utf-8-sig")) if a.names else None  # (learned) is no other setting
     except (OSError, ValueError):
         names_now = None
     names_digest = name_digests(names_now) if isinstance(names_now, dict) else None
     meta, retranslate, reletter = None, None, False
     if a.resume and (job / "job.json").exists():
         try:
-            meta = json.loads((job / "job.json").read_text())
+            meta = json.loads((job / "job.json").read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             meta = None
         old = dict(meta.get("options", {})) if meta else {}
         old.setdefault("think", False)  # a job from before --think
         old.setdefault("flux_steps", 4 if old.get("art") == "flux" else None)  # ...and from before --flux-steps
         old.setdefault("target", "en")  # ...and from before --to
-        if meta is not None and (meta.get("sha256") != sha or any(old.get(k) != opts[k] for k in IMAGE_OPTS)
+        if meta is not None and (meta.get("sha256") != sha or any(old.get(k) != opts.get(k) for k in IMAGE_OPTS)
                                  or old["target"] != opts["target"]):  # (a job holds one language: its fixes, names)
-            print(f"{job} holds a job for another input, eraser, --flux-steps, --private setting or language; run "
-                  "without --resume to start over", file=sys.stderr)
+            print(f"{job} holds a job for another input, eraser, --flux-steps, --private setting or language; "
+                  "run without --resume to start over", file=sys.stderr)
             sys.exit(3)
         was = meta.get("names_glossary") if meta else None
         if old.get("names") != opts["names"] and isinstance(was, dict) and isinstance(names_now, dict):
@@ -995,7 +1075,7 @@ def main(argv):
             added = [k for k in names_now if digest(k) not in was]
             try:  # the source text of the pages already translated, as the requests had it (DeepSeek's also sends
                 done = json.loads((job / ("translation_final.json" if (job / "translation_final.json").exists()
-                                          else "translation.json")).read_text())  # the second OCR reading, alt)
+                                          else "translation.json")).read_text(encoding="utf-8-sig"))  # the second OCR reading, alt)
                 alt = opts["translator"] == "deepseek"
                 src = " ".join(f"{b.get('src', '')} {b.get('alt', '') if alt else ''}" for e in done.values()
                                for b in e.get("blocks", []))
@@ -1006,7 +1086,7 @@ def main(argv):
                 # translated so far hold: they would have been spelled another way there, so then it translates again
                 old["names"] = opts["names"]
         if meta is not None:
-            changed = sorted(k for k in opts if old.get(k) != opts[k])
+            changed = sorted(k for k in opts if k != "glyph" and old.get(k) != opts[k])
             text = [k for k in changed if k not in LETTER_OPTS]
             retranslate = (f"other translation settings ({', '.join(text)})" if text
                            else "asked to translate again (--retranslate)" if a.retranslate else None)
@@ -1023,10 +1103,8 @@ def main(argv):
     # --private: everything the stages print (and the pool's processes, which inherit the descriptors) goes to
     # the job's private.log; the console gets say() only
     if a.private:
-        console = os.fdopen(os.dup(1), "w", buffering=1)
-        plog = open(job / "private.log", "a", buffering=1)
-        sys.stdout.flush(), sys.stderr.flush()
-        os.dup2(plog.fileno(), 1), os.dup2(plog.fileno(), 2)
+        console = os.fdopen(os.dup(1), "w", encoding="utf-8", errors="backslashreplace", buffering=1)
+        _redirect_private(job / "private.log")
     else:
         console = sys.stdout
 
@@ -1049,6 +1127,10 @@ def main(argv):
     stale = []
     if meta is not None:
         stale = [st for st in Progress.STEPS[:2] if meta.get("revs", {}).get(st, 1) != STEP_REVS[st]]
+        if old.get("glyph") != opts.get("glyph"):
+            # Exit 3 makes the front ends delete the job, including edits.json. Redo detection
+            # and everything downstream, retaining fixes for crops whose keys and source still match.
+            stale = ["read"]
         if stale or retranslate:
             # A reset drops the old translation attempts, including the network lane, as before.
             kept = forget_translation(job, prog)
@@ -1078,7 +1160,8 @@ def main(argv):
         except InputRefused as e:
             print(f"INPUT REFUSED: {e}", flush=True)
             sys.exit(5)
-        os.sync()  # the pages are on disk before job.json says they are there
+        # Commit the staged pages before job.json says they are there.
+        runtime_os.sync_files(f for folder in ("pages", "source") for f in (job / folder).glob("*"))
         durable_write(job / "job.json", json.dumps({"sha256": sha, "options": opts, "revs": STEP_REVS, "pages": pages,
                                                     "names_glossary": names_digest}, indent=1))
         resumed = False
@@ -1094,7 +1177,8 @@ def main(argv):
             + (f"; {len(failed)} pages left out (they stopped the job twice)" if failed else ""))
     # Each pass runs at most one task per page. Don't spawn and warm idle processes on a short chapter.
     a.workers = min(a.workers, max(1, sum(s not in failed for s in stems)))
-    say(f"{n} pages, over-art eraser {art}, translator {a.translator}{' (thinking)' if think else ''}, "
+    source = "supplied script" if a.script else a.translator + (" (thinking)" if think else "")
+    say(f"{n} pages, over-art eraser {art}, translator {source}, "
         + ("sequential" if a.sequential else f"overlapped, {a.workers} lettering processes"))
     status = Status(job, prog, n, failed)
 
@@ -1107,12 +1191,21 @@ def main(argv):
     if a.sequential:
         pool = Inline()
     else:
-        pool = ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn"), initializer=_worker_init)
+        private_log = job / "private.log" if a.private and runtime_os.WINDOWS else None
+        pool = ProcessPoolExecutor(a.workers, mp_context=mp.get_context("spawn"), initializer=_worker_init,
+                                   initargs=(private_log,))
         warm = [pool.submit(_warm) for _ in range(a.workers)]
     gpu = None
     if need_gpu:
         t = time.time()
-        gpu = GpuLane(art, job, a.vram, a.flux_steps)
+        try:
+            gpu = GpuLane(art, job, a.vram, a.flux_steps)
+        except dml_runtime.DirectMLError:
+            traceback.print_exc()
+            say(dml_runtime.RECOVERY)
+            status.close("DirectML unavailable")
+            pool.shutdown(wait=True, cancel_futures=True)
+            return dml_runtime.FAILED
         clock.add("gpu", "load models", "-", t, time.time())
     if not a.sequential:
         for w in warm:
@@ -1124,8 +1217,8 @@ def main(argv):
     translate.TARGET["code"] = target.code
     if names_unused:
         say(f"  the names glossary is for English: not used for {target.name}")
-    glossary = json.loads(Path(a.names).read_text()) if a.names else {}
-    given = json.loads(Path(a.script).read_text()) if a.script else None
+    glossary = json.loads(Path(a.names).read_text(encoding="utf-8-sig")) if a.names else {}
+    given = json.loads(Path(a.script).read_text(encoding="utf-8-sig")) if a.script else None
     # translations so far; after the shortening step, translation_final.json holds the finished script
     final_f = job / "translation_final.json"
     shortened = final_f.exists()
@@ -1155,6 +1248,8 @@ def main(argv):
         done, names = [], chapter_names
         for _ in stems:
             stem = ready.get()
+            if stem is None:  # stop the lane if the selected device failed
+                return
             if stem in failed:
                 continue
             if prog.done(stem, "translate") and stem in script:
@@ -1195,7 +1290,8 @@ def main(argv):
         if step == "read" and isinstance(e, torch.OutOfMemoryError) and not p.get("scaled"):
             from PIL import Image
             src = job / "pages" / p.get("file", f"{p['stem']}{p['ext']}")
-            im = Image.open(src).convert("RGB")
+            with Image.open(src) as original:
+                im = original.convert("RGB")
             k = min(0.7, (8e6 / (im.width * im.height)) ** 0.5)
             if not p.get("source"):
                 (job / "source").mkdir(exist_ok=True)
@@ -1204,7 +1300,7 @@ def main(argv):
             im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS).save(
                 job / "pages" / f"{p['stem']}.png")
             p["file"], p["scaled"] = f"{p['stem']}.png", True
-            os.sync()
+            runtime_os.sync_files((job / "pages" / p["file"], job / "source" / p["source"]))
             durable_write(job / "job.json", json.dumps({"sha256": sha, "options": opts, "revs": STEP_REVS,
                                                         "pages": pages}, indent=1))
             return f"at {round(im.width * k)}x{round(im.height * k)} px"
@@ -1238,6 +1334,8 @@ def main(argv):
         try:
             try:
                 run()
+            except dml_runtime.DirectMLError:
+                raise
             except Exception as e:
                 how = safer(p, step, e)
                 if how is None:
@@ -1245,6 +1343,10 @@ def main(argv):
                 print(f"{stem}: {step} failed ({type(e).__name__}); trying once more {how}", flush=True)
                 retried[stem] = f"{step}: {how}"
                 run(safe=True)
+        except dml_runtime.DirectMLError:
+            # Device problems affect every page. Never mark the page failed or publish an untranslated CBZ.
+            prog.leave("gpu")
+            raise
         except Exception as e:
             failed[stem] = failure(stem, step, e)
             print(f"{stem}: {step} FAILED ({failed[stem]}); the page stays untranslated", flush=True)
@@ -1317,7 +1419,7 @@ def main(argv):
             status.set("starting the local translator")
             if gpu is not None:
                 gpu.close()
-            mt = LlamaServer(["-m", str(HYMT), "--jinja", "-ngl", "99", "-c", "8192"], job / "mt_server.log")
+            mt = LlamaServer(["-m", str(HYMT), "--jinja", *llama_options(), "-c", "8192"], job / "mt_server.log")
             t = time.time()
             try:
                 mt.start()
@@ -1335,6 +1437,15 @@ def main(argv):
             translation_lane()
         if overlap:
             lane.join()
+    except dml_runtime.DirectMLError:
+        traceback.print_exc()
+        say(dml_runtime.RECOVERY)
+        if overlap:
+            ready.put(None)
+            lane.join()
+        status.close("DirectML unavailable")
+        pool.shutdown(wait=True, cancel_futures=True)
+        return dml_runtime.FAILED
     finally:
         if gpu is not None:
             gpu.close()
@@ -1371,7 +1482,7 @@ def main(argv):
         return res
 
     from letter import chapter_sizes
-    dims = {s: tuple(json.loads((job / "detect" / f"{s}.json").read_text())["size"]) for s in stems
+    dims = {s: tuple(json.loads((job / "detect" / f"{s}.json").read_text(encoding="utf-8-sig"))["size"]) for s in stems
             if (job / "detect" / f"{s}.json").exists()}
 
     def sizes_now():  # one dialogue size for the chapter, scaled for pages at another resolution
@@ -1397,7 +1508,7 @@ def main(argv):
         if given is None and not shortened:
             tight = [s for s in done if any(l.get("tight") for l in done[s]["layout"])]
             if tight and local and mt is None:  # resumed after translating: shortening needs the server again
-                mt = LlamaServer(["-m", str(HYMT), "--jinja", "-ngl", "99", "-c", "8192"], job / "mt_server.log")
+                mt = LlamaServer(["-m", str(HYMT), "--jinja", *llama_options(), "-c", "8192"], job / "mt_server.log")
                 try:
                     mt.start()
                     translate.URL = mt.url
@@ -1439,7 +1550,7 @@ def main(argv):
         for p in pages:
             f = final_path(p)
             if p["stem"] in done and p["stem"] not in failed and f.exists():
-                z.write(f, str(Path(p["name"]).with_suffix(f.suffix)))
+                z.write(f, str(PurePosixPath(p["name"]).with_suffix(f.suffix)))
             else:
                 z.write(job / "source" / p["source"] if p.get("source") else
                         job / "pages" / p.get("file", f"{p['stem']}{p['ext']}"), p["name"])
@@ -1448,7 +1559,7 @@ def main(argv):
             z.writestr(nm, data)
         if target.code != "en":  # (marked ours: a translation into a language the app reads is told from a raw)
             z.comment = languages.MARK + b" " + target.code.encode()
-    with open(tmp_cbz, "rb") as f:
+    with open(tmp_cbz, "rb+") as f:  # Windows _commit needs a writable handle
         os.fsync(f.fileno())
     if target.code in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
         try:
@@ -1457,7 +1568,7 @@ def main(argv):
             say(f"REFUSED: {e}")  # (the console, private or not: cli.py and the runner say why)
             sys.exit(2)
     else:
-        os.replace(tmp_cbz, out_cbz)
+        runtime_os.replace(tmp_cbz, out_cbz)
     clock.add("main", "write cbz", "-", t, time.time())
 
     total = time.time() - clock.t0
@@ -1468,6 +1579,7 @@ def main(argv):
     vram = gpu.vram if gpu is not None else {}
     prof = gpu.prof if gpu is not None else {}
     summary = {"t0": clock.t0, "resumed": resumed, "retried": retried,
+               "pytorch_device": getattr(gpu, "device", None),  # null if every vision step was resumed
                "profile": {k: {"s": round(v[0], 1), "calls": v[1]} for k, v in sorted(prof.items())}, "lettering_rss_gb": max(rss, default=0),
                "vram_gb_by_step": gpu.vram_step if gpu is not None else {}, "vram_cap_gb": a.vram, "vram_gb": vram, "translator": a.translator,
                "pages": n, "failed": failed, "kept_untranslated": kept, "art": art, "flux_steps": opts["flux_steps"],
@@ -1477,6 +1589,10 @@ def main(argv):
                "busy_s": {ln: {k: round(v, 1) for k, v in st.items()} for ln, st in busy.items()},
                "usage": dict(translate.USAGE), "output": str(out_cbz),
                "names_added": len(added)}  # (this run's, a count: the names are page text)
+    if proof := dml_runtime.report():
+        summary["directml"] = proof
+        for model, device in proof.items():
+            say(f"  DirectML: {model} on {device['adapter']}, {device['calls']} calls")
     durable_write(job / "timing.json", json.dumps({"summary": summary, "spans": clock.spans}, indent=1))
     durable_write(job / "progress" / "_complete", str(out_cbz).encode("utf-8", "surrogateescape"))
     status.close()
@@ -1489,9 +1605,12 @@ def main(argv):
         from collections import Counter
         kinds = Counter(": ".join(v.split(": ")[:2]) for v in failed.values())
         say("  failures: " + ", ".join(f"{k} x{c}" for k, c in kinds.items()))
+    cpu_only = summary["pytorch_device"] == "cpu"
     for ln, st in summary["busy_s"].items():
+        if cpu_only and ln == "gpu":
+            ln = "model"  # keep the lane key in timing.json for existing benchmarks
         say(f"  {ln:<5} busy {sum(st.values()):7.1f} s  " + "  ".join(f"{k} {v:.1f}" for k, v in st.items()))
-    say(f"  after the last GPU page: {summary['after_last_gpu_page_s']} s")
+    say(f"  after the last {'vision' if cpu_only else 'GPU'} page: {summary['after_last_gpu_page_s']} s")
     if prof:
         say("  model time: " + ", ".join(f"{k} {v[0]:.1f} s/{v[1]}" for k, v in sorted(prof.items())))
     if vram:
@@ -1503,4 +1622,6 @@ def main(argv):
     return 0 if not failed else 1
 
 if __name__ == "__main__":
+    runtime_os.configure_utf8()
+    runtime_os.protect_children()
     sys.exit(main(sys.argv[1:]))

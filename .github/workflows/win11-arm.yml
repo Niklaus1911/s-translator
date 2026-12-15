@@ -1,0 +1,71 @@
+name: Windows 11 text and desktop
+on:
+  push:
+    branches: [dot/windows-11]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    # Desktop Windows, x64 CPython via ARM64 emulation, no GPU or model downloads.
+    runs-on: windows-11-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Record actual Windows edition and Python architecture
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture
+          python -I -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform()); assert sysconfig.get_platform() == 'win-amd64'"
+      - name: Install locked text and Qt wheels into an x64 virtual environment
+        id: wheels
+        working-directory: app
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -I tests/qt_wheels.py > test-versions.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip install --only-binary=:all: --no-deps --require-hashes -r test-versions.txt
+      - name: Read and letter with UTF-8 mode off
+        working-directory: app
+        run: .\.venv\Scripts\python.exe -I -X utf8=0 tests/text_portability_test.py
+      - name: Render the actual Qt windows with public sample artwork
+        run: |
+          $preview = Join-Path $env:RUNNER_TEMP 'windows-preview'
+          New-Item -ItemType Directory -Force -Path $preview
+          .\app\.venv\Scripts\python.exe -I -X utf8 app\tests\gui_capture.py "$preview\desktop.png" --viewer "$preview\viewer.png"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Item -LiteralPath "$preview\desktop.png","$preview\viewer.png","$preview\LICENSE.txt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-11-arm-qt-preview
+          path: |
+            ${{ runner.temp }}/windows-preview/desktop.png
+            ${{ runner.temp }}/windows-preview/viewer.png
+            ${{ runner.temp }}/windows-preview/LICENSE.txt
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Validate DXGI enumeration and rejection of silent CPU fallback
+        working-directory: app
+        run: .\.venv\Scripts\python.exe -I -X utf8 tests/dml_runtime_test.py
+
+      - name: Exercise Windows locks, queue, cancellation and output publication
+        working-directory: app
+        run: .\.venv\Scripts\python.exe -I -X utf8 tests/runtime_os_test.py
+
+      - name: Verify private files, shortcuts and desktop controls
+        if: ${{ !cancelled() && steps.wheels.outcome == 'success' }}
+        working-directory: app
+        run: .\.venv\Scripts\python.exe -I -X utf8 tests/gui_portable_test.py
