@@ -263,8 +263,9 @@ class Progress:
 # 4: LaMa no longer sees a mirror image of the text it erases; 5: a line that starts with its speaker's name is
 # not a repeated sound. read 2: a crop with nothing to read is not text; 3: a line of which only a piece was
 # boxed is read whole (make_crops.unread_line). Erase 7: preserve protected regions and reject unsafe tight
-# punctuation masks. Erase 8: a kept label in the padding can't turn a blank box into dialogue.
-STEP_REVS = {"read": 4, "erase": 8}
+# punctuation masks. Erase 8: a kept label in the padding can't turn a blank box into dialogue. Erase 9:
+# recover glyphs when a gradient residual connects them to the whole local box.
+STEP_REVS = {"read": 4, "erase": 9}
 IMAGE_OPTS = ("art", "flux_steps", "private")  # what reading and erasing depend on: a change starts the job over
 LETTER_OPTS = ("format",)        # what only the lettered pages depend on: a change letters them again
 # A glyph backend change repeats reading in place. Other translation settings keep the pages read and erased.

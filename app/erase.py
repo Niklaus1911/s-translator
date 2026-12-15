@@ -918,6 +918,14 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 small[np.unique(lab[edge & ink])] = False  # touches the erase-area edge: a clipped line, not a dot
                 keep = np.nonzero(((hit >= 0.3 * cnt) | small) & (np.arange(n) > 0))[0]
                 ink = np.isin(lab, keep)
+                # A broad, slowly varying gradient can connect the whole box to the text in the
+                # residual image. In that case the component share test would throw away the
+                # glyph core along with the background. Keep only the residual close to known
+                # glyph pixels, where it can be an outline or anti-aliased fringe. The later
+                # safety margin still gives LaMa enough context without painting the whole box.
+                if g.any() and (ink & g).sum() < g.sum():
+                    ink |= (diff & dilate(g, 12))
+                    ink |= g
             # punctuation the detector's box missed (a leading "…", a trailing "!"): inside a balloon that the
             # second detector found, small marks of the text's colour within about one character of the box
             # belong to the text. Large marks (drawings, the balloon outline) are left alone.
