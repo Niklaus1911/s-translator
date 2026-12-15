@@ -34,6 +34,14 @@ def pages(jobs):
             if not boxes.exists():
                 continue
             entries = json.loads(boxes.read_text(encoding="utf-8"))
+            routed = page / "ocr_routed.json"
+            if routed.exists():
+                # A finished route records which crops production sends through
+                # the Japanese route. Keep Hayai-only English and other-language
+                # crops out of this engine-specific benchmark. This includes a
+                # crop whose empty CPT result later falls back to Hayai.
+                engines = json.loads(routed.read_text(encoding="utf-8"))
+                entries = [entry for entry in entries if engines.get(entry["file"], {}).get("lang") == "ja"]
             images = [Image.open(page / entry["file"]).convert("RGB") for entry in entries]
             if images:
                 out.append((str(job), page.name, images))
