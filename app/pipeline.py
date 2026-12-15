@@ -1058,6 +1058,7 @@ def main(argv):
     if stale:  # reading or erasing changed since this job ran: redo from the earliest such step
         for pg in meta["pages"]:
             prog.redo(pg["stem"], stale[0])
+        sync_directory(prog.d)  # the stale marks gone for good before job.json says the new revisions
         meta["revs"], meta["options"], meta["names_glossary"] = dict(STEP_REVS), opts, names_digest
         durable_write(job / "job.json", json.dumps(meta, indent=1))
         say(f"the {'reader' if stale[0] == 'read' else 'eraser'} changed since this job ran: "
