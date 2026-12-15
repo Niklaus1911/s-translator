@@ -1,4 +1,4 @@
-name: Windows 11 text portability
+name: Windows 11 text and desktop
 on:
   push:
     branches: [dot/windows-11]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  text:
+  desktop:
     # Desktop Windows, x64 CPython via ARM64 emulation, no GPU or model downloads.
     runs-on: windows-11-arm
     timeout-minutes: 12
@@ -27,12 +27,29 @@ jobs:
         run: |
           Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture
           python -I -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform()); assert sysconfig.get_platform() == 'win-amd64'"
-      - name: Install only the locked text test dependencies
+      - name: Install only the locked text and Qt dependencies
         working-directory: app
         run: |
-          python -I -c "import pathlib,tomllib; packages = tomllib.loads(pathlib.Path('uv.lock').read_text(encoding='utf-8'))['package']; print(*(p['name']+'=='+p['version'] for p in packages if p['name'] in {'pillow','pyphen','fonttools','numpy','opencv-python-headless'}), sep=chr(10))" > text-versions.txt
+          python -I -c "import pathlib,tomllib; packages = tomllib.loads(pathlib.Path('uv.lock').read_text(encoding='utf-8'))['package']; print(*(p['name']+'=='+p['version'] for p in packages if p['name'] in {'pillow','pyphen','fonttools','numpy','opencv-python-headless','pyqt6','pyqt6-sip','pyqt6-qt6'}), sep=chr(10))" > test-versions.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pip install --only-binary=:all: --no-deps -r text-versions.txt
+          python -m pip install --only-binary=:all: --no-deps -r test-versions.txt
       - name: Read and letter with UTF-8 mode off
         working-directory: app
         run: python -I -X utf8=0 tests/text_portability_test.py
+      - name: Render the actual Qt windows with public sample artwork
+        run: |
+          $preview = Join-Path $env:RUNNER_TEMP 'windows-preview'
+          New-Item -ItemType Directory -Force -Path $preview
+          python -I -X utf8 app\tests\gui_capture.py "$preview\desktop.png" --viewer "$preview\viewer.png"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Item -LiteralPath "$preview\desktop.png","$preview\viewer.png","$preview\LICENSE.txt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-11-arm-qt-preview
+          path: |
+            ${{ runner.temp }}/windows-preview/desktop.png
+            ${{ runner.temp }}/windows-preview/viewer.png
+            ${{ runner.temp }}/windows-preview/LICENSE.txt
+          if-no-files-found: error
+          retention-days: 7

@@ -74,7 +74,8 @@ def hard_fail(t, lang):
 def load_json(f, default=None):
     """A JSON file, or default ({}) when it is missing or unreadable (a cache cut short by a crash or a hang)."""
     try:
-        return json.loads(Path(f).read_text(encoding="utf-8"))
+        # Windows PowerShell may add a UTF-8 BOM to hand-edited skip.json.
+        return json.loads(Path(f).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {} if default is None else default
 

@@ -538,5 +538,5 @@ def _main(argv, cancelled):
 
 if __name__ == "__main__":
     runtime_os.configure_utf8()
-    runtime_os.protect_children()
+    runtime_os.protect_children(os.environ.get("S_TRANSLATOR_STOP_ID"))
     sys.exit(main(sys.argv[1:]))

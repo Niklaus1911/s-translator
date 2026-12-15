@@ -64,6 +64,10 @@ class TextPortability(unittest.TestCase):
             self.assertNotEqual(layout[0]["kind"], "source-kept")
             self.assertLess(np.asarray(canvas).min(), 128)
 
+    def test_windows_edited_skip(self):
+        (self.folder / "skip.json").write_text('["00.png"]', encoding="utf-8-sig")
+        self.assertEqual(ocr_route.not_text_crops(self.folder), {"00.png"})
+
     def test_font_lifetime(self):
         source = ROOT / "fonts" / "ShantellSans-Variable.ttf"
         path = self.folder / source.name

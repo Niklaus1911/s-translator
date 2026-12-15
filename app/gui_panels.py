@@ -7,6 +7,7 @@ from pathlib import Path
 
 import cli
 import languages
+import runtime_os
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STEPS, STOPPED, STOPPING,
                       THUMB_H, THUMB_W, chips, deepseek_key, fix_names, glossary_problem, learned_names, provider,
                       set_provider, thumbnail, tilde)
@@ -283,8 +284,11 @@ class Options(QtWidgets.QWidget):
                              "both modes.")
         self.quality.setToolTip("Text over artwork is redrawn with FLUX.2-klein: the best result, several times "
                                 "slower. Text in balloons is removed the same way in both modes.")
-        self.tiles = (Tile(self.fast, "~7 min / 50 pages", "Text on art: LaMa"),
-                      Tile(self.quality, "15–25 min / 50 pages", "Text on art: FLUX.2"))
+        # The Linux GPU estimates do not apply to the Windows CPU build.
+        fast, quality = (("Faster on CPU", "Much slower on CPU") if runtime_os.WINDOWS else
+                         ("~7 min / 50 pages", "15–25 min / 50 pages"))
+        self.tiles = (Tile(self.fast, fast, "Text on art: LaMa"),
+                      Tile(self.quality, quality, "Text on art: FLUX.2"))
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(8)
         for tile in self.tiles:

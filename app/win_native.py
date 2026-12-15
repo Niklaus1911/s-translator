@@ -23,6 +23,8 @@ _close = _api("CloseHandle", w.BOOL, w.HANDLE)
 _move = _api("MoveFileExW", w.BOOL, w.LPCWSTR, w.LPCWSTR, w.DWORD)
 _open_process = _api("OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
 _create_job = _api("CreateJobObjectW", w.HANDLE, w.LPVOID, w.LPCWSTR)
+_open_job = _api("OpenJobObjectW", w.HANDLE, w.DWORD, w.BOOL, w.LPCWSTR)
+_terminate_job = _api("TerminateJobObject", w.BOOL, w.HANDLE, w.UINT)
 _set_job = _api("SetInformationJobObject", w.BOOL, w.HANDLE, c.c_int, w.LPVOID, w.DWORD)
 _assign_job = _api("AssignProcessToJobObject", w.BOOL, w.HANDLE, w.HANDLE)
 _create_event = _api("CreateEventW", w.HANDLE, w.LPVOID, w.BOOL, w.BOOL, w.LPCWSTR)
@@ -45,12 +47,19 @@ class _ExtendedLimits(c.Structure):
     _fields_ = [("basic", _BasicLimits), ("io", c.c_uint64 * 6), ("memory", c.c_size_t * 4)]
 
 
-def attach_job(pid):
+def _job_name(token):
+    return "Local\\s-translator-job-" + str(token)
+
+
+def attach_job(pid, token=None):
     """Return a non-inherited Job Object handle. Its last close kills the entire assigned tree."""
     child = _check(_open_process(0x100 | 0x1, False, pid))  # PROCESS_SET_QUOTA | PROCESS_TERMINATE
     try:
-        job = _check(_create_job(None, None))
+        c.set_last_error(0)
+        job = _check(_create_job(None, _job_name(token) if token else None))
         try:
+            if token and c.get_last_error() == 183:  # ERROR_ALREADY_EXISTS: never adopt another job
+                raise FileExistsError("duplicate CLI stop token")
             info = _ExtendedLimits()
             info.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             _check(_set_job(job, 9, c.byref(info), c.sizeof(info)))  # JobObjectExtendedLimitInformation
@@ -71,12 +80,23 @@ def close_job(handle):
 _process_job = None
 
 
-def protect_children():
+def protect_children(token=None):
     # Keep this handle until process *exit*. Closing it earlier would terminate this process too.
     # Children belong to the job from creation; even a venv redirector cannot outrun assignment.
     global _process_job
     if _process_job is None:
-        _process_job = attach_job(os.getpid())
+        _process_job = attach_job(os.getpid(), token)
+
+
+def terminate_job(token):
+    """Last resort if the CLI has stopped responding. Killing a venv launcher alone may orphan Python."""
+    job = _open_job(0x0008, False, _job_name(token))  # JOB_OBJECT_TERMINATE
+    if not job:
+        return False
+    try:
+        return bool(_terminate_job(job, 130))
+    finally:
+        _close(job)
 
 
 def _event_name(token):

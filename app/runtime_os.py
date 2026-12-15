@@ -106,10 +106,10 @@ def sync_files(paths=()):
                 os.fsync(f.fileno())
 
 
-def protect_children():
+def protect_children(token=None):
     """Before launching any descendants, put this process in a kill-on-close Windows job."""
     if WINDOWS:
-        win_native.protect_children()
+        win_native.protect_children(token)
 
 
 def popen(args, *, preexec_fn=None, **kw):
@@ -126,7 +126,11 @@ def popen(args, *, preexec_fn=None, **kw):
 
 
 def request_stop(token):
-    return WINDOWS and win_native.request_stop(token)
+    return WINDOWS and bool(token) and win_native.request_stop(token)
+
+
+def terminate_job(token):
+    return WINDOWS and bool(token) and win_native.terminate_job(token)
 
 
 @contextlib.contextmanager

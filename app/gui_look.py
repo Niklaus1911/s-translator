@@ -116,7 +116,7 @@ QCheckBox::indicator, QRadioButton::indicator {{ width: 16px; height: 16px; back
 QCheckBox::indicator {{ border-radius: 4px; }}
 QRadioButton::indicator {{ border-radius: 9px; }}
 QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {n['accent']}; }}
-QCheckBox::indicator:checked {{ background: {n['fill']}; border-color: {n['fill']}; image: url("{check}"); }}
+QCheckBox::indicator:checked {{ background: {n['fill']}; border-color: {n['fill']}; image: url("{check.as_posix()}"); }}
 QRadioButton::indicator:checked {{ border-color: {n['fill']}; background: qradialgradient(cx: 0.5, cy: 0.5,
     radius: 0.5, fx: 0.5, fy: 0.5, stop: 0 {n['on_fill']}, stop: 0.32 {n['on_fill']}, stop: 0.42 {n['fill']},
     stop: 1 {n['fill']}); }}
