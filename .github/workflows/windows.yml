@@ -1,0 +1,101 @@
+name: Windows x64 setup and smoke tests
+
+on:
+  push:
+    branches: [dot/windows-11]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-x64-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpu:
+    # Hosted x64 is Windows Server, not a Windows 11 desktop or a GPU runner.
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: 'Test 漫画'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: 'Test 漫画'
+          persist-credentials: false
+
+      - name: Install the pinned CPU runtime, servers and fonts (no model weights)
+        shell: powershell
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture
+          .\setup.cmd --models=fonts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\setup.cmd --check --verify --models=fonts
+
+      - name: Exercise all four launchers outside the checkout
+        shell: powershell
+        run: |
+          $root = (Get-Location).Path
+          Set-Location -LiteralPath $env:RUNNER_TEMP
+          foreach ($script in 's-translator.cmd','s-translator-gui.cmd','s-translator-web.cmd','s-translator-runner.cmd') {
+            & (Join-Path $root $script) --help
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Isolate test jobs and disable model downloads
+        run: |
+          $homeDir = Join-Path $env:RUNNER_TEMP 'test home'
+          New-Item -ItemType Directory -Force -Path $homeDir
+          "HOME=$homeDir", "USERPROFILE=$homeDir", 'HF_HUB_OFFLINE=1', 'OMP_NUM_THREADS=1' |
+            Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Render the actual Qt windows with public sample artwork
+        run: |
+          $preview = Join-Path $env:RUNNER_TEMP 'windows-preview'
+          New-Item -ItemType Directory -Force -Path $preview
+          .\app\.venv\Scripts\python.exe -I -X utf8 app\tests\gui_capture.py "$preview\desktop.png" --viewer "$preview\viewer.png"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Item -LiteralPath "$preview\desktop.png","$preview\viewer.png","$preview\LICENSE.txt"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64-qt-preview
+          path: |
+            ${{ runner.temp }}/windows-preview/desktop.png
+            ${{ runner.temp }}/windows-preview/viewer.png
+            ${{ runner.temp }}/windows-preview/LICENSE.txt
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Spawn two workers, resume, edit a page and letter every target
+        working-directory: 'Test 漫画/app'
+        run: |
+          .\.venv\Scripts\python.exe -I -X utf8 tests\windows_smoke.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -I -X utf8 tests\languages_test.py --check-lettering
+
+      - name: Test native locks, ACLs, queue, Qt, loopback HTTP and model boundaries
+        working-directory: 'Test 漫画/app'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $failed = @()
+          foreach ($test in @(
+            'windows_setup', 'runtime_os', 'provider', 'gui_portable', 'gui',
+            'model_runtime', 'web_windows', 'web', 'web_pending_upload', 'web_page_cache', 'web_picture_colors',
+            'step_revisions', 'fast_unpack', 'manual_skip_letter', 'normalized', 'zip_members',
+            'chapter_context', 'translation_fidelity'
+          )) {
+            Write-Host "Running ${test}_test.py"
+            .\.venv\Scripts\python.exe -I -X utf8 "tests\${test}_test.py"
+            if ($LASTEXITCODE) { $failed += $test }
+          }
+          if ($failed) { throw "Failed: $($failed -join ', ')" }
+
+      - name: Exercise web settings
+        run: node --test app/tests/web_settings_queue_test.js

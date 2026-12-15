@@ -71,14 +71,14 @@ os.environ.setdefault("GPU_MAX_HW_QUEUES", "2")
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))  # -I drops the script's own folder; also needed in spawned workers
 import runtime_os  # noqa: E402
+from model_runtime import executable, llama_options, open_model_url, stop_server  # noqa: E402
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 PADDLE = ROOT / "models/PaddlePaddle__PaddleOCR-VL-1.6-GGUF"
 HYMT = ROOT / "models/tencent__Hy-MT2-7B-GGUF/HY-MT2-7B-Q8_0.gguf"
-# llama.cpp built with HIP (ROCm) by build_servers.sh, installed by setup.sh from the release: Vulkan compute on this
-# card (Mesa RADV) hard-hung the PC (FINDINGS, "Later the same day"). LLAMA_SERVER points at another binary (an A/B
-# test).
-LLAMA_SERVER = os.environ.get("LLAMA_SERVER") or str(ROOT / ".tools/servers/llama-server/llama-server")
+
+# HIP on Linux, CPU on Windows. Do not select Vulkan automatically (FINDINGS, "Later the same day").
+LLAMA_SERVER = executable(ROOT, "llama-server", "LLAMA_SERVER")
 
 
 def natural(s):
@@ -553,52 +553,54 @@ class Clock:
 
 
 class LlamaServer:
-    """A llama-server (llama.cpp built with HIP, LLAMA_SERVER) of this job's own, on a free port, stopped at the
-    end."""
+    """A llama-server of this job's own, on a free loopback port, stopped at the end."""
 
     def __init__(self, args, log_path):
         self.args, self.log_path, self.proc, self.log, self.url = args, log_path, None, None, None
 
     def start(self, timeout=300):
         import atexit
+        import http.client
         import socket
         import subprocess
-        import urllib.request
         from rocm_env import server_env  # PyTorch's ROCm from the venv, not the distro's
         with socket.socket() as sk:
             sk.bind(("127.0.0.1", 0))
             port = sk.getsockname()[1]
-        self.log = open(self.log_path, "w")
-        self.proc = subprocess.Popen([LLAMA_SERVER, *self.args, "--host", "127.0.0.1", "--port", str(port)],
-                                     stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=die_with_parent,
-                                     env=server_env(LLAMA_SERVER))
-        atexit.register(self.close)
-        t = time.time()
-        while True:
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"llama-server exited with code {self.proc.returncode}")
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
-                    if r.status == 200:
-                        break
-            except Exception:
-                pass
-            if time.time() - t > timeout:
-                raise RuntimeError(f"llama-server did not become ready within {timeout} s")
-            time.sleep(0.5)
-        self.url = f"http://127.0.0.1:{port}"
-        return port
+        url = f"http://127.0.0.1:{port}"
+        self.log = open(self.log_path, "wb")
+        try:
+            self.proc = runtime_os.popen([LLAMA_SERVER, *self.args, "--host", "127.0.0.1", "--port", str(port)],
+                                         stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=die_with_parent,
+                                         env=server_env(LLAMA_SERVER))
+            atexit.register(self.close)
+            deadline = time.monotonic() + timeout
+            while True:
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f"llama-server exited with code {self.proc.returncode}")
+                try:
+                    with open_model_url(url + "/health", timeout=5) as r:
+                        if r.status == 200:
+                            self.url = url
+                            return port
+                except (OSError, http.client.HTTPException):
+                    pass
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"llama-server did not become ready within {timeout} s")
+                time.sleep(0.5)
+        except BaseException:
+            self.close()
+            raise
 
     def close(self):
-        if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(30)
-            except Exception:
-                self.proc.kill()
-        if self.log is not None:
-            self.log.close()
-            self.log = None
+        import atexit
+        atexit.unregister(self.close)
+        try:
+            stop_server(self.proc)
+        finally:
+            if self.log is not None:
+                self.log.close()
+            self.proc = self.log = self.url = None
 
 
 class NeedsServer(Exception):
@@ -637,8 +639,8 @@ class PaddleOCR:
 
     def __init__(self, log_path):
         self.srv = LlamaServer(["-m", str(PADDLE / "PaddleOCR-VL-1.6-GGUF.gguf"), "--mmproj",
-                                str(PADDLE / "PaddleOCR-VL-1.6-GGUF-mmproj.gguf"), "--temp", "0", "-ngl", "99",
-                                "-c", "8192"], log_path)
+                                str(PADDLE / "PaddleOCR-VL-1.6-GGUF-mmproj.gguf"), "--temp", "0",
+                                *llama_options(multimodal=True), "-c", "8192"], log_path)
         self.f, self.broken = None, None
         if os.environ.get("PADDLE_OFF"):  # test switch: no llama-server on the GPU; Hayai reads Korean/Chinese
             self.broken = "PADDLE_OFF set"
@@ -703,12 +705,16 @@ class Timed:
 
 
 class GpuLane:
-    """Every GPU model of the job, loaded once: detection, the OCR engines (on first use), LaMa and the
+    """Every vision model of the job, on CPU when no GPU is available: detection, the OCR engines, LaMa and the
     over-art eraser. Only one thread calls it. prof: time per model and step (the profile in timing.json)."""
 
     def __init__(self, art, job, vram_gb, flux_steps=4):
         import torch
-        self.torch, self.total = torch, torch.cuda.get_device_properties(0).total_memory
+        self.torch = torch
+        self.total = torch.cuda.get_device_properties(0).total_memory if torch.cuda.is_available() else 0
+        self.device = ("rocm" if torch.version.hip else "cuda") if self.total else "cpu"
+        if not self.total:
+            print("  PyTorch: CPU (no CUDA or ROCm device)", flush=True)
         self.cap(vram_gb)
         self.vram = {}  # per page: the most PyTorch held, GB
         self.vram_step = {"read": {}, "erase": {}}  # the same, per step
@@ -741,7 +747,8 @@ class GpuLane:
     def cap(self, gb):
         """A ceiling for PyTorch's caching allocator. Without one it kept every block it ever used, and with
         llama-server beside it the card sat at 16.0 of 16 GB. A page that needs more fails (kept untranslated)."""
-        self.torch.cuda.set_per_process_memory_fraction(min(1.0, gb * 2**30 / self.total), 0)
+        if self.total:
+            self.torch.cuda.set_per_process_memory_fraction(min(1.0, gb * 2**30 / self.total), 0)
 
     def engine(self, name):
         if name not in self.engines:
@@ -750,6 +757,8 @@ class GpuLane:
         return Timed(self.engines[name], lambda: f"{self.step}: ocr {name}", self.prof)
 
     def _track(self, stem, fn, step):
+        if not self.total:
+            return fn()
         self.torch.cuda.reset_peak_memory_stats()
         try:
             return fn()
@@ -798,6 +807,8 @@ class GpuLane:
         and its spare memory returned, the card's memory settled (a stopped server's is back), then a short pause.
         It happens twice per chapter, each time through here. (Added while llama-server ran on Vulkan, before the
         hangs were traced to Vulkan itself; kept, it costs ~5 s a chapter.)"""
+        if not self.total:
+            return
         self.torch.cuda.synchronize()
         self.torch.cuda.empty_cache()
         wait_vram_settled()
@@ -810,7 +821,7 @@ class GpuLane:
         line = self._track(stem, lambda: clock.run("gpu", "erase", stem, self.erase.erase_page, stem, self.lama,
                                                     self.art if art_eraser else "lama", flux, check,
                                                     lambda: self.engine("hayai"), extras=False), "erase")
-        print(f"{line}  VRAM {self.vram[stem]:.1f} GB", flush=True)
+        print(f"{line}  VRAM {self.vram[stem]:.1f} GB" if self.total else line, flush=True)
 
     def drop_readers(self):
         """Free what only reading needs (the two detectors, CPT-flex, PaddleOCR-VL's server). Erasing keeps the
@@ -822,7 +833,8 @@ class GpuLane:
         if p is not None:
             p.close()
         gc.collect()
-        self.torch.cuda.empty_cache()
+        if self.total:
+            self.torch.cuda.empty_cache()
 
     def close(self):
         """Stop the servers and free every model (the local translator needs the card next)."""
@@ -835,7 +847,8 @@ class GpuLane:
         self.models = self.lama = self.flux = self.glyph_check = None
         self.engines = {}
         gc.collect()
-        self.torch.cuda.empty_cache()
+        if self.total:
+            self.torch.cuda.empty_cache()
 
 
 # ---------------------------------------------------------------- lettering (runs in the CPU pool's processes)
@@ -1373,7 +1386,7 @@ def _main(argv, stack):
             status.set("starting the local translator")
             if gpu is not None:
                 gpu.close()
-            mt = LlamaServer(["-m", str(HYMT), "--jinja", "-ngl", "99", "-c", "8192"], job / "mt_server.log")
+            mt = LlamaServer(["-m", str(HYMT), "--jinja", *llama_options(), "-c", "8192"], job / "mt_server.log")
             t = time.time()
             try:
                 mt.start()
@@ -1453,7 +1466,7 @@ def _main(argv, stack):
         if given is None and not shortened:
             tight = [s for s in done if any(l.get("tight") for l in done[s]["layout"])]
             if tight and local and mt is None:  # resumed after translating: shortening needs the server again
-                mt = LlamaServer(["-m", str(HYMT), "--jinja", "-ngl", "99", "-c", "8192"], job / "mt_server.log")
+                mt = LlamaServer(["-m", str(HYMT), "--jinja", *llama_options(), "-c", "8192"], job / "mt_server.log")
                 try:
                     mt.start()
                     translate.URL = mt.url
@@ -1524,6 +1537,7 @@ def _main(argv, stack):
     vram = gpu.vram if gpu is not None else {}
     prof = gpu.prof if gpu is not None else {}
     summary = {"t0": clock.t0, "resumed": resumed, "retried": retried,
+               "pytorch_device": getattr(gpu, "device", None),  # null if every vision step was resumed
                "profile": {k: {"s": round(v[0], 1), "calls": v[1]} for k, v in sorted(prof.items())}, "lettering_rss_gb": max(rss, default=0),
                "vram_gb_by_step": gpu.vram_step if gpu is not None else {}, "vram_cap_gb": a.vram, "vram_gb": vram, "translator": a.translator,
                "pages": n, "failed": failed, "kept_untranslated": kept, "art": art, "flux_steps": opts["flux_steps"],
@@ -1545,9 +1559,12 @@ def _main(argv, stack):
         from collections import Counter
         kinds = Counter(": ".join(v.split(": ")[:2]) for v in failed.values())
         say("  failures: " + ", ".join(f"{k} x{c}" for k, c in kinds.items()))
+    cpu_only = summary["pytorch_device"] == "cpu"
     for ln, st in summary["busy_s"].items():
+        if cpu_only and ln == "gpu":
+            ln = "model"  # keep the lane key in timing.json for existing benchmarks
         say(f"  {ln:<5} busy {sum(st.values()):7.1f} s  " + "  ".join(f"{k} {v:.1f}" for k, v in st.items()))
-    say(f"  after the last GPU page: {summary['after_last_gpu_page_s']} s")
+    say(f"  after the last {'vision' if cpu_only else 'GPU'} page: {summary['after_last_gpu_page_s']} s")
     if prof:
         say("  model time: " + ", ".join(f"{k} {v[0]:.1f} s/{v[1]}" for k, v in sorted(prof.items())))
     if vram:

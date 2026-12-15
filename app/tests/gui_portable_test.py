@@ -67,6 +67,7 @@ class Desktop(unittest.TestCase):
         self.assertIsNone(chapters.glossary_problem(str(job / edits.FILE)))
         (job / edits.FILE).write_text(json.dumps(record), encoding="utf-8-sig")
         self.assertIsNone(chapters.glossary_problem(str(job / edits.FILE)))
+        self.assertEqual(edits.load(job), record)
         self.assertEqual(chapters.tilde(Path.home() / TEXT), str(Path("~") / TEXT))
         win = gui.Main(self.state, job)
         win.options.set({"offline": True, "about": TEXT})
@@ -77,6 +78,51 @@ class Desktop(unittest.TestCase):
         self.assertNotEqual(gui.server_name(self.state), gui.server_name(self.root / "another.json"))
         if runtime_os.WINDOWS:
             self.assertEqual(gui.server_name(self.state), gui.server_name(self.root / "gui.json"))
+
+    def test_windows_job_handle_is_released_once(self):
+        proc = Mock()
+        with (patch.object(runtime_os, "attach_job", create=True, side_effect=[123, OSError]) as attach,
+              patch.object(runtime_os, "close_job", create=True) as close):
+            gui_windows.guard_child(proc)
+            for _ in range(2):
+                proc.started.connect.call_args.args[0]()
+                proc.finished.connect.call_args.args[0]()
+            self.assertEqual(attach.call_count, 2)
+            close.assert_called_once_with(123)
+
+    @unittest.skipUnless(runtime_os.WINDOWS, "Windows named pipes only")
+    def test_windows_second_process_hands_over_unicode_path(self):
+        # Exercise the actual launcher while another process holds this list's lock. The parent's
+        # event loop must remain active to receive the chapter, including on named-pipe backends.
+        page = self.root / "page.png"
+        img = gui.QtGui.QImage(30, 40, gui.QtGui.QImage.Format.Format_RGB32)
+        img.fill(gui.QtGui.QColor("white"))
+        self.assertTrue(img.save(str(page)))
+        win = gui.Main(self.state, self.root / "jobs")
+        self.addCleanup(win.close)
+        win.options.set({"offline": True})
+        win.tell = Mock()
+        win.serve(gui.server_name(self.state))
+        self.assertTrue(win.server.isListening(), win.server.errorString())
+        cmd = [sys.executable, *runtime_os.PY_FLAGS, str(APP / "gui.py"), "--state", str(self.state), str(page)]
+        with self.state.with_name(self.state.name + ".lock").open("a+b") as lock:
+            runtime_os.lock(lock)
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+                until = time.monotonic() + 30
+                while (proc.poll() is None or not win.chapters) and time.monotonic() < until:
+                    self.app.processEvents()
+                    time.sleep(0.01)
+                if proc.poll() is None:
+                    proc.kill()
+                output = proc.communicate()[0].decode("utf-8", errors="replace")
+            self.assertEqual(proc.returncode, 0, output)
+            self.assertIn("already open", output)
+            self.assertEqual(len(win.chapters), 1, output)
+            self.assertEqual([Path(p) for p in win.chapters[0].paths], [page.resolve()])
+            win.tell.assert_not_called()
+            for pool in (win.pool, win.cover_pool, win.pages.pool):
+                pool.shutdown(wait=True)
+        win.close()
 
     def test_windowed_error_hook(self):
         with patch.object(sys, "stderr", None), patch.object(sys, "excepthook"):

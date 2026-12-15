@@ -21,6 +21,7 @@ def _check(value):
 
 _close = _api("CloseHandle", w.BOOL, w.HANDLE)
 _move = _api("MoveFileExW", w.BOOL, w.LPCWSTR, w.LPCWSTR, w.DWORD)
+_open_file = _api("CreateFileW", w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE)
 _open_process = _api("OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
 _create_job = _api("CreateJobObjectW", w.HANDLE, w.LPVOID, w.LPCWSTR)
 _open_job = _api("OpenJobObjectW", w.HANDLE, w.DWORD, w.BOOL, w.LPCWSTR)
@@ -31,6 +32,16 @@ _create_event = _api("CreateEventW", w.HANDLE, w.LPVOID, w.BOOL, w.BOOL, w.LPCWS
 _open_event = _api("OpenEventW", w.HANDLE, w.DWORD, w.BOOL, w.LPCWSTR)
 _set_event = _api("SetEvent", w.BOOL, w.HANDLE)
 _wait = _api("WaitForSingleObject", w.DWORD, w.HANDLE, w.DWORD)
+
+
+def inbox_busy(path):
+    """An Explorer copy can pause with a stable size and an old mtime. Don't fail it as a damaged ZIP."""
+    # GENERIC_READ, share read and delete but not write, OPEN_EXISTING. Don't modify the file.
+    handle = _open_file(os.fspath(path), 0x80000000, 0x1 | 0x4, None, 3, 0, None)
+    if handle == w.HANDLE(-1).value:
+        return c.get_last_error() in (32, 33)  # sharing / lock violation; ordinary errors go to validation
+    _close(handle)
+    return False
 
 
 def replace(src, dst):

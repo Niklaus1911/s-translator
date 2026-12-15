@@ -11,6 +11,7 @@ translating and lettering run (in quality mode, minutes instead of most of the t
 are kept apart, and so are quality jobs with --flux-steps 3 and jobs into each language. Inputs named *.en.cbz
 (or *.fr.cbz, ...: any language but those it reads from) are taken for earlier outputs and skipped."""
 import argparse
+import contextlib
 import glob
 import json
 import os
@@ -380,8 +381,8 @@ def run_chapter(i, total, label, paths, out, args, say):
             say(f"    {f}")
         if sm and sm.get("names_added"):
             say(f"    {names_line(sm['names_added'])}")
-        if args.discard_job:
-            discard(job)
+        if args.discard_job and not discard(job):
+            say("  the job folder is busy or could not be removed; it was kept")
         return 1 if kept or code == 1 else 0
     if code == 5:  # over pipeline.LIMITS (a ZIP bomb, a giant page...): retrying won't help
         reason = next((ln for ln in reversed(log.read_text(encoding="utf-8", errors="replace").splitlines())
@@ -399,10 +400,23 @@ def run_chapter(i, total, label, paths, out, args, say):
 
 
 def discard(job):
-    shutil.rmtree(job, ignore_errors=True)
-    shutil.rmtree(job.parent / f"{job.name}.sys", ignore_errors=True)
-    (job.parent / f"{job.name}.console.log").unlink(missing_ok=True)
-    (job.parent / f"{job.name}.lock").unlink(missing_ok=True)
+    """Pruning precedes the GPU lock; never tear down another pipeline's or editor's live cache."""
+    lock_path = job.with_name(job.name + ".lock")
+    try:
+        with lock_path.open("a+b") as f:
+            runtime_os.lock(f, blocking=False)
+            lock_path.touch()  # defer orphan cleanup in case another process is already waiting
+            shutil.rmtree(job, ignore_errors=True)
+            if job.exists():
+                return False
+            shutil.rmtree(job.with_name(job.name + ".sys"), ignore_errors=True)
+            with contextlib.suppress(PermissionError):  # another Windows reader may still hold the log
+                job.with_name(job.name + ".console.log").unlink(missing_ok=True)
+    except OSError:
+        return False
+    # Don't unlink a lock while another process could already be waiting on its handle. Orphan cleanup
+    # below removes yesterday's unused locks and logs.
+    return True
 
 
 def du(d):
@@ -422,27 +436,26 @@ def prune(jobs):
         mark = d / "progress" / "_complete"
         if mark.exists():
             if now - mark.stat().st_mtime > KEEP_DAYS * 86400:
-                discard(d)
-                gone += 1
+                gone += int(discard(d))
             else:
                 done.append((mark.stat().st_mtime, d))
         else:
             moved = max((f.stat().st_mtime for f in (d, d / "progress", d / "status.json") if f.exists()))
             if now - moved > STALE_DAYS * 86400:
-                discard(d)
-                gone += 1
+                gone += int(discard(d))
     sizes = {d: du(d) for _, d in done}
     total = sum(sizes.values())
     for _, d in sorted(done):
         if total <= KEEP_GB * 2**30:
             break
-        total -= sizes[d]
-        discard(d)
-        gone += 1
+        if discard(d):
+            total -= sizes[d]
+            gone += 1
     for f in jobs.iterdir():  # logs left by jobs that are gone (or never got a folder)
         base = next((f.name[:-len(x)] for x in (".sys", ".console.log", ".lock") if f.name.endswith(x)), None)
         if base and not (jobs / base).exists() and now - f.stat().st_mtime > 86400:
-            shutil.rmtree(f, ignore_errors=True) if f.is_dir() else f.unlink(missing_ok=True)
+            with contextlib.suppress(PermissionError):  # open Windows handles cannot be unlinked
+                shutil.rmtree(f, ignore_errors=True) if f.is_dir() else f.unlink(missing_ok=True)
     return gone
 
 

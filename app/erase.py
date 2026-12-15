@@ -26,10 +26,12 @@ ROOT = Path(__file__).resolve().parent
 OUT_ROOT = Path(os.environ.get("BENCH_OUT") or ROOT / "out")  # BENCH_OUT: a pipeline job's own folder
 # stable-diffusion.cpp built with HIP (ROCm) by build_servers.sh, installed by setup.sh: the Vulkan
 # build hard-hung the PC (FINDINGS, "Later the same day"). SD_SERVER points at another binary (an A/B test).
-SD_SERVER = os.environ.get("SD_SERVER") or str(ROOT / ".tools/servers/sd-server/sd-server")
 sys.path.insert(0, str(ROOT))
+import runtime_os  # noqa: E402
+from model_runtime import executable, open_model_url, stop_server  # noqa: E402
 from make_crops import merged_boxes  # noqa: E402
 
+SD_SERVER = executable(ROOT, "sd-server", "SD_SERVER")
 PAGES = Path(os.environ.get("PAGES_DIR") or ROOT.parent / "samples" / "demo" / "full")
 DET = OUT_ROOT / "detect"
 OUT = Path(os.environ.get("ERASE_OUT") or OUT_ROOT / "erase")  # ERASE_OUT: write a check run elsewhere
@@ -38,6 +40,8 @@ DEV = "cuda" if torch.cuda.is_available() else "cpu"
 
 def vram_free_gb():
     """Free VRAM on the card in GB (amdgpu sysfs), or None when it can't be read."""
+    if os.name == "nt":
+        return None  # the bundled Windows server runs on CPU
     for f in sorted(Path("/sys/class/drm").glob("card*/device/mem_info_vram_total")):
         try:
             total, used = int(f.read_text()), int((f.parent / "mem_info_vram_used").read_text())
@@ -99,10 +103,11 @@ class FluxSdcpp:
     PROMPT = "remove all text"  # longer "reconstruct the background" prompts make FLUX invent scenery
     NEEDS_GB = 11.0  # sd-server's peak while generating: 8.3 GB of models plus its working buffers (measured)
 
-    def __init__(self, steps=4, side=768, timeout=180):
+    def __init__(self, steps=4, side=768, timeout=None):
         # nothing starts here: the server (8.3 GB VRAM, ~15-20 s) starts on the first region over artwork, so a run
         # whose pages have none (flat balloons only, most B&W pages) never pays for it
-        self.steps, self.side, self.timeout = steps, side, timeout
+        self.steps, self.side = steps, side
+        self.timeout = timeout if timeout is not None else (1800 if os.name == "nt" else 180)
         self.proc, self.log, self.url, self.broken = None, None, None, None
 
     def _ensure(self):
@@ -121,7 +126,7 @@ class FluxSdcpp:
             self.url, self.broken = None, f"FLUX unavailable ({e})"
             tail = ""
             if started and (OUT / "sdcpp_server.log").exists():
-                tail = " | ".join((OUT / "sdcpp_server.log").read_text(errors="replace").strip().splitlines()[-3:])
+                tail = " | ".join((OUT / "sdcpp_server.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:])
             print(f"  ! {self.broken}; LaMa erases text over art for the rest of this run. {tail[:400]}")
             raise RuntimeError(self.broken)
 
@@ -142,20 +147,20 @@ class FluxSdcpp:
             port = sk.getsockname()[1]
         self.url = f"http://127.0.0.1:{port}"
         m = ROOT / "models/sdcpp"
-        cmd = [SD_SERVER, "--listen-port", str(port),
+        cmd = [SD_SERVER, "--listen-ip", "127.0.0.1", "--listen-port", str(port),
                "--diffusion-model", str(m / "flux-2-klein-4b-Q8_0.gguf"), "--llm", str(m / "Qwen3-4B-Q8_0.gguf"),
                "--vae", str(m / "full_encoder_small_decoder.safetensors")]
         OUT.mkdir(parents=True, exist_ok=True)
-        self.log = open(OUT / "sdcpp_server.log", "w")
+        self.log = open(OUT / "sdcpp_server.log", "wb")
         from rocm_env import server_env  # PyTorch's ROCm from the venv, not the distro's
-        self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=die_with_parent,
+        self.proc = runtime_os.popen(cmd, stdout=self.log, stderr=subprocess.STDOUT, preexec_fn=die_with_parent,
                                      env=server_env(SD_SERVER))
         atexit.register(self.close)
-        t = time.time()
+        t = time.monotonic()
         while not self._ready():
             if self.proc.poll() is not None:
                 raise RuntimeError(f"sd-server exited with code {self.proc.returncode}")
-            if time.time() - t > 300:
+            if time.monotonic() - t > 300:
                 raise RuntimeError("sd-server did not become ready within 300 s")
             time.sleep(1)
 
@@ -163,7 +168,7 @@ class FluxSdcpp:
         import urllib.request
         req = urllib.request.Request(self.url + path, data=json.dumps(data).encode() if data is not None else None,
                                      method=method, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with open_model_url(req, timeout=60) as r:
             return json.load(r)
 
     def _ready(self):
@@ -173,15 +178,14 @@ class FluxSdcpp:
             return False
 
     def close(self):
-        if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(30)
-            except Exception:
-                self.proc.kill()
-        if self.log is not None:
-            self.log.close()
-            self.log = None
+        import atexit
+        atexit.unregister(self.close)
+        try:
+            stop_server(self.proc)
+        finally:
+            if self.log is not None:
+                self.log.close()
+            self.proc = self.log = self.url = None
 
     def __call__(self, rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
         import base64
@@ -201,14 +205,14 @@ class FluxSdcpp:
                 "init_image": b64(im), "mask_image": b64(mk), "ref_images": [b64(im)], "output_format": "png",
                 "sample_params": {"sample_method": "euler", "sample_steps": self.steps, "guidance": {"txt_cfg": 1.0}}}
         job = self._call("POST", "/sdcpp/v1/img_gen", body)
-        t = time.time()
+        t = time.monotonic()
         while True:
             j = self._call("GET", f"/sdcpp/v1/jobs/{job['id']}")
             if j["status"] == "completed":
                 break
             if j["status"] in ("failed", "cancelled"):
                 raise RuntimeError(f"sd.cpp job {j['status']}: {j.get('error')}")
-            if time.time() - t > self.timeout:
+            if time.monotonic() - t > self.timeout:
                 try:
                     self._call("POST", f"/sdcpp/v1/jobs/{job['id']}/cancel", {})
                 except Exception:
@@ -1298,7 +1302,7 @@ def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     """Erase one page: out/erase/<stem>.ours.png and .regions.json (what the letterer and translator read);
     extras: also .orig.png, .ours_<art>.png and .ours_mask.png for looking at. Returns a one-line summary."""
     OUT.mkdir(parents=True, exist_ok=True)
-    det = json.loads((DET / f"{stem}.json").read_text())
+    det = json.loads((DET / f"{stem}.json").read_text(encoding="utf-8"))
     page = Image.open(PAGES / det["page"]).convert("RGB")
     rgb = np.asarray(page).copy()
     glyph = np.asarray(Image.open(DET / f"{stem}.glyphs.png")) > 0
@@ -1311,7 +1315,7 @@ def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     skipped, protected = [], []
     if skip:
         manual = set(load_json(crops / "skip.json", default=[]))
-        cb = {b["file"]: b["box"] for b in json.loads((crops / "boxes.json").read_text())}
+        cb = {b["file"]: b["box"] for b in json.loads((crops / "boxes.json").read_text(encoding="utf-8"))}
         skipped = [b for f, b in cb.items() if f in skip and f not in manual]
         protected = [b for f, b in cb.items() if f in manual]
         read = [b for f, b in cb.items() if f not in skip]
@@ -1340,7 +1344,7 @@ def erase_page(stem, lama, art, flux, glyph_check, ocr_fn, extras=True):
     if extras:
         Image.fromarray(o).save(OUT / f"{stem}.ours_{art}.png")  # kept per eraser for side-by-side comparison
         Image.fromarray((om * 255).astype(np.uint8)).save(OUT / f"{stem}.ours_mask.png")
-    (OUT / f"{stem}.regions.json").write_text(json.dumps(log, indent=1))
+    (OUT / f"{stem}.regions.json").write_text(json.dumps(log, indent=1), encoding="utf-8")
     for x in log:
         if x["method"] == "lama" and flux is not None and not x.get("verify"):
             x["method"] = art

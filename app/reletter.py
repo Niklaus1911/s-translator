@@ -53,7 +53,7 @@ def balloons(job, stem):
     fixes = edits.load(job).get(stem, {})
     shown = edits.apply(entry, fixes)
     try:
-        layout = json.loads((job / "letter" / f"{stem}.layout.json").read_text(encoding="utf-8"))
+        layout = json.loads((job / "letter" / f"{stem}.layout.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         layout = []
     by_file = {f: i for i, b in enumerate(entry["blocks"]) for f in b["files"]}
@@ -80,17 +80,17 @@ def chapter_size(job, stem):
 
     def size(s):
         try:
-            return next((x["page_size"] for x in json.loads((job / "letter" / f"{s}.layout.json").read_text(encoding="utf-8"))
+            return next((x["page_size"] for x in json.loads((job / "letter" / f"{s}.layout.json").read_text(encoding="utf-8-sig"))
                          if x.get("page_size")), None)
         except (OSError, ValueError):
             return None
     if (own := size(stem)) is not None:
         return own
-    stems = [p["stem"] for p in json.loads((job / "job.json").read_text(encoding="utf-8"))["pages"]]
+    stems = [p["stem"] for p in json.loads((job / "job.json").read_text(encoding="utf-8-sig"))["pages"]]
     dims = {}
     for s in stems:
         try:
-            dims[s] = tuple(json.loads((job / "detect" / f"{s}.json").read_text(encoding="utf-8"))["size"])
+            dims[s] = tuple(json.loads((job / "detect" / f"{s}.json").read_text(encoding="utf-8-sig"))["size"])
         except (OSError, ValueError, KeyError):
             pass
     if stem not in dims:
@@ -108,7 +108,7 @@ def page(job, stem, out_cbz, changes):
     if not out_cbz.is_file():
         raise FileNotFoundError(f"{out_cbz.name} isn't there (moved or deleted); nothing was changed")
     held = lock(job)  # noqa: F841  (released when the process ends)
-    meta = json.loads((job / "job.json").read_text(encoding="utf-8"))
+    meta = json.loads((job / "job.json").read_text(encoding="utf-8-sig"))
     import languages
     target = meta.get("options", {}).get("target", "en")
     if languages.stranger(out_cbz, target):

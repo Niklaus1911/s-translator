@@ -78,4 +78,4 @@ if __name__ == "__main__":
     parser.add_argument("--viewer", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="s-translator-desktop-") as home:
-        capture(Path(home), args.desktop, args.viewer)
+        capture(Path(home).resolve(), args.desktop, args.viewer)

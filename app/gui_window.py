@@ -1140,7 +1140,7 @@ class Main(QtWidgets.QMainWindow):
     # --- kept between sessions
     def load(self):
         try:
-            data = json.loads(self.state_file.read_text(encoding="utf-8"))
+            data = json.loads(self.state_file.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             data = {}
         if not isinstance(data, dict):

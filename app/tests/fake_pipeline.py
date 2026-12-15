@@ -89,7 +89,7 @@ def main(argv):
     sha = sha256_of(a.inputs)
     meta = None
     if a.resume and (job / "job.json").exists():
-        meta = json.loads((job / "job.json").read_text())
+        meta = json.loads((job / "job.json").read_bytes())
         if meta["sha256"] != sha or any(meta["options"].get(k) != opts[k] for k in IMAGE_OPTS) \
                 or meta["options"].get("target", "en") != opts["target"]:
             print(f"{job} holds a job for another input, eraser, --flux-steps or --private setting", file=sys.stderr)

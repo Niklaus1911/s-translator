@@ -115,7 +115,8 @@ def ready_inputs(inbox, seen):
             continue
         sig = (st.st_size, st.st_mtime)
         if seen.get(f) == sig and time.time() - st.st_mtime > 5:
-            out.append((st.st_mtime, f))
+            if not (runtime_os.WINDOWS and runtime_os.win_native.inbox_busy(f)):
+                out.append((st.st_mtime, f))
         seen[f] = sig
     return [f for _, f in sorted(out, key=lambda item: item[0])]
 
@@ -381,6 +382,7 @@ def run_job(root, cbz):
         cmd += ["--workers", str(s["workers"])]
     before = output_stamp(out)
     log(root, f"{jid}: start {attempts} ({s['mode']}, {s['translator']})")
+
     def run(args):
         p = runtime_os.popen(args, cwd=ROOT, stdout=con, stderr=subprocess.STDOUT, preexec_fn=die_with_parent)
         STOP["child"] = p

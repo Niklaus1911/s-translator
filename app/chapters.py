@@ -120,7 +120,7 @@ def deepseek_key():
     if os.environ.get("DEEPSEEK_API_KEY", "").strip():
         return True
     try:
-        lines = (ROOT.parent / ".env").read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = (ROOT.parent / ".env").read_text(encoding="utf-8-sig", errors="replace").splitlines()
     except OSError:
         return False
     for line in lines:

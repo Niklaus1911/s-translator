@@ -62,6 +62,35 @@ with open(sys.argv[2], 'a+b') as f:
     print("ok: a second interpreter cannot enter the lock until unlock or close")
 
 
+def busy_files(root):
+    jobs = root / "old jobs"
+    job = jobs / "ancient"
+    (job / "progress").mkdir(parents=True)
+    (job / ".pipeline-job").touch()
+    mark = job / "progress" / "_complete"
+    mark.touch()
+    then = time.time() - 86400 * (cli.KEEP_DAYS + 2)
+    os.utime(mark, (then, then))
+    with job.with_suffix(".lock").open("a+b") as held:
+        runtime_os.lock(held)
+        assert cli.prune(jobs) == 0 and mark.exists()
+    assert cli.prune(jobs) == 1 and not job.exists()
+    if runtime_os.WINDOWS:
+        inbox = root / "copying"
+        inbox.mkdir()
+        upload = inbox / "drawing.cbz"
+        archive(upload)
+        with upload.open("ab"), patch.object(runner.time, "time", return_value=time.time() + 100):
+            seen = {}
+            assert runner.ready_inputs(inbox, seen) == []
+            assert runner.ready_inputs(inbox, seen) == [], "an in-progress upload was considered ready"
+        with patch.object(runner.time, "time", return_value=time.time() + 100):
+            runner.ready_inputs(inbox, seen)  # mtime may have changed on close
+            assert runner.ready_inputs(inbox, seen) == [upload]
+        print("ok: Windows copy handles defer inbox validation")
+    print("ok: housekeeping respects live job locks")
+
+
 def outputs(root):
     tmp, out = root / "発行.cbz.part", root / "発行.cbz"
     assert languages.probe(root) is None
@@ -203,6 +232,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="s-translator 雪 ") as tmp:
         base = Path(tmp)
         locks(base)
+        busy_files(base)
         outputs(base)
         staging(base)
         queue(base)

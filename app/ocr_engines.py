@@ -40,16 +40,25 @@ def eng_hayai(patches=512, half=False):
     its call (2 of 165 changed). In float32 the readings are the same alone or together, the same as fp16's alone,
     and it is about as fast (FINDINGS, "Speed: Hayai reads a page's crops together")."""
     import torch
-    dtype = None if half else torch.float32
-    from transformers import AutoModel, AutoProcessor, PreTrainedTokenizerFast
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = None if half and device == "cuda" else torch.float32
+    from transformers import AutoConfig, AutoModel, PreTrainedTokenizerFast, Siglip2ImageProcessor, Siglip2VisionConfig
     d = str(MODELS / "JustANormalTinkerer__hayai-ocr-v2.5-nova")
-    model = AutoModel.from_pretrained(d, trust_remote_code=True).cuda().eval()
-    tok = PreTrainedTokenizerFast.from_pretrained(d)
-    proc = AutoProcessor.from_pretrained("google/siglip2-base-patch16-naflex")
+    config = AutoConfig.from_pretrained(d, trust_remote_code=True, local_files_only=True)
+    processor = MODELS / "google__siglip2-base-patch16-naflex"
+    if processor.is_dir() or sys.platform == "win32":
+        # Hayai otherwise makes its own Hub call for the vision config, even with local_files_only=True.
+        config.vision_config = Siglip2VisionConfig.from_pretrained(str(processor), local_files_only=True)
+        proc = Siglip2ImageProcessor.from_pretrained(str(processor), local_files_only=True)
+    else:  # pre-existing Linux installs may have only the Hugging Face cache
+        from transformers import AutoProcessor
+        proc = AutoProcessor.from_pretrained("google/siglip2-base-patch16-naflex")
+    model = AutoModel.from_pretrained(d, config=config, trust_remote_code=True, local_files_only=True).to(device).eval()
+    tok = PreTrainedTokenizerFast.from_pretrained(d, local_files_only=True)
 
     def batch(ims):
         """The readings of several crops from one call (the model packs a ragged batch itself)."""
-        x = proc(images=list(ims), max_num_patches=patches, return_tensors="pt").to("cuda")
+        x = proc(images=list(ims), max_num_patches=patches, return_tensors="pt").to(device)
         with torch.no_grad():
             return model.generate(pixel_values=x["pixel_values"], pixel_attention_mask=x["pixel_attention_mask"],
                                   spatial_shapes=x["spatial_shapes"], tokenizer=tok, max_new_tokens=128,
@@ -80,6 +89,7 @@ def eng_llama(port):
     import time
     import urllib.error
     import urllib.request
+    from model_runtime import open_model_url
 
     def f(im):
         buf = io.BytesIO()
@@ -92,7 +102,7 @@ def eng_llama(port):
             try:
                 req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
                                              data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(req, timeout=120) as r:
+                with open_model_url(req, timeout=300 if sys.platform == "win32" else 120) as r:
                     return json.load(r)["choices"][0]["message"]["content"].strip()
             except urllib.error.HTTPError as e:
                 if 400 <= e.code < 500 or k == 2:

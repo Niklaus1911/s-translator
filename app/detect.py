@@ -85,7 +85,7 @@ def load_koharu():
     names = ["text", "onomatopoeia", "bubble", "panel"]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        m = RFDETRSeg2XLarge(pretrain_weights=None, resolution=1152, num_select=160, num_classes=4)
+        m = RFDETRSeg2XLarge(pretrain_weights=None, resolution=1152, num_select=160, num_classes=4, device=DEV)
     m.model.model.load_state_dict(load_file(str(MODELS / "mayocream__koharu-layout-rfdetr-seg-2xl-1152/model.safetensors"),
                                             device="cpu"), strict=True)
     m.model.class_names = names
@@ -218,7 +218,7 @@ def detect_page(models, p, preview=True):
         x.pop("mask", None)
     np.savez_compressed(OUT / f"{p.stem}.masks.npz", **masks)
     (OUT / f"{p.stem}.json").write_text(json.dumps({"page": p.name, "size": [im.width, im.height],
-                                                    "koharu": kd, "ogkalu": od}, indent=1))
+                                                    "koharu": kd, "ogkalu": od}, indent=1), encoding="utf-8")
     cnt = lambda ds: {c: sum(x["cls"] == c for x in ds) for c in sorted({x["cls"] for x in ds})}
     return f"{p.name:<26} koharu {cnt(kd)} ({tk:.1f}s) | ogkalu {cnt(od)} ({to:.1f}s) | glyphseg {tg:.1f}s"
 

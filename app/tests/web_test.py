@@ -114,7 +114,7 @@ def find_job():
         if TMP in job.parents or "edit_tmp" in job.parts or (job / edits.FILE).exists():
             continue
         try:
-            meta = json.loads(f.read_text())
+            meta = json.loads(f.read_bytes())
         except (OSError, ValueError):
             continue
         if meta.get("sha256") == sha and (job / "progress" / "_complete").exists() and (job / "letter").is_dir() \
@@ -284,21 +284,22 @@ def main(argv):
         assert b.ask("POST", "/api/glossary", bad)[0] == 409, bad
     got = b.post("/api/glossary", {"name": "../My series", "names": {" 小辣椒 ": "Pepper "}, "use": True})
     assert got["id"] == "own/My series" and got["state"]["options"]["names"] == "own/My series", got["id"]
-    assert json.loads((home / "glossaries" / "My series.json").read_text()) == {"小辣椒": "Pepper"}
+    glossary = home / "glossaries" / "My series.json"
+    assert json.loads(glossary.read_bytes()) == {"小辣椒": "Pepper"}
     assert "Names glossary" in got["state"]["chapters"][0]["chips"]
     assert f"--names={lib.own_names / 'My series.json'}" in lib.chapters[0].command(jobs)
     # a chapter added a name while the editor was open (translate.learn): saving what it showed is refused
     opened = b.get("/api/glossary/own/My%20series")
-    (home / "glossaries" / "My series.json").write_text(json.dumps({"小辣椒": "Pepper", "萝卜头": "Carrot"}, ensure_ascii=False))
+    glossary.write_text(json.dumps({"小辣椒": "Pepper", "萝卜头": "Carrot"}, ensure_ascii=False), encoding="utf-8")
     code, data, _ = b.ask("POST", "/api/glossary", {"name": "My series", "names": {"小辣椒": "Pepper!"}, "use": True,
                                                     "version": opened["version"]})
     assert code == 409 and "changed since you opened it" in data["error"], data
-    assert "萝卜头" in json.loads((home / "glossaries" / "My series.json").read_text())
+    assert "萝卜头" in json.loads(glossary.read_bytes())
     again = b.get("/api/glossary/own/My%20series")
     assert list(again["names"]) == ["小辣椒", "萝卜头"]  # (in the file's order: names a chapter added come last)
     got = b.post("/api/glossary", {"name": "My series", "names": {**again["names"], "小辣椒": "Pepper!"}, "use": True,
                                    "version": again["version"]})
-    assert json.loads((home / "glossaries" / "My series.json").read_text()) == {"小辣椒": "Pepper!", "萝卜头": "Carrot"}
+    assert json.loads(glossary.read_bytes()) == {"小辣椒": "Pepper!", "萝卜头": "Carrot"}
     got = b.post("/api/glossary", {"name": "My series", "names": {"小辣椒": "Pepper"}, "use": True})  # (as before)
     lib.chapters[0].log.append("(as if it had run with this glossary)")
     code, data, _ = b.ask("DELETE", "/api/glossary/own/My%20series")
@@ -307,7 +308,10 @@ def main(argv):
     assert b.ask("DELETE", "/api/glossary/app/pepper_carrot.zh")[0] == 409  # (the examples stay)
     assert b.ask("GET", "/api/glossary/own/..%2F..%2Fweb")[0] == 404
     code, data, _ = b.ask("DELETE", "/api/glossary/own/My%20series")  # chapters not started yet let go of it
-    assert code == 200 and data["state"]["options"]["names"] == "" and not list((home / "glossaries").iterdir()), data
+    assert code == 200 and data["state"]["options"]["names"] == "", data
+    # Windows holds a persistent directory lock file across independent edits.
+    remaining = {p.name for p in (home / "glossaries").iterdir()}
+    assert remaining <= ({".s-translator-glossary.lock"} if os.name == "nt" else set()), remaining
     assert "Names glossary" not in data["state"]["chapters"][0]["chips"] and "--names" not in " ".join(lib.chapters[0].command(jobs))
 
     # --- the PC's folders: what --browse names, and nothing outside it
@@ -467,18 +471,18 @@ def main(argv):
 
     # --- Edit text, on a copy of a finished job of samples/color/pages (the stand-in letters nothing)
     src = Path(argv[0]).resolve() if argv else find_job()
-    if src is None or json.loads((src / "job.json").read_text()).get("revs") != pipeline.STEP_REVS:
+    if src is None or json.loads((src / "job.json").read_bytes()).get("revs") != pipeline.STEP_REVS:
         print("web_test: Edit text NOT checked: no private fast job of samples/color/pages without fixes under app/out/, "
               "made by the reader and eraser as they are now (see tests/edit_test.py)")
     else:
         shutil.copytree(DEMO, pc / "full")
         job = jobs / f"job-{cli.sha256_of([pc / 'full'])[:12]}-fast"
-        assert json.loads((src / "job.json").read_text())["sha256"] == cli.sha256_of([pc / "full"]), src
+        assert json.loads((src / "job.json").read_bytes())["sha256"] == cli.sha256_of([pc / "full"]), src
         shutil.rmtree(job, ignore_errors=True)  # (the stand-in's job for ch7, the same pages)
         shutil.copytree(src, job)
         out = pc / "full.en.cbz"
         with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:  # the job's own lettered pages, as its CBZ
-            for p in json.loads((job / "job.json").read_text())["pages"]:
+            for p in json.loads((job / "job.json").read_bytes())["pages"]:
                 f = next((job / "final").glob(p["stem"] + ".*"))
                 z.write(f, str(Path(p["name"]).with_suffix(f.suffix)))
         full = b.post("/api/add", {"root": 0, "paths": ["full"]})["state"]["chapters"][-1]
@@ -525,7 +529,7 @@ def main(argv):
     lib.shutdown()
     server.shutdown()
     server.server_close()
-    saved = json.loads((home / "web.json").read_text())
+    saved = json.loads((home / "web.json").read_bytes())
     assert [c["state"] for c in saved["chapters"]] == ["stopped"] and saved["options"]["mode"] == "fast", saved
     saved["chapters"][0]["state"] = "running"  # (as when the app was killed)
     (home / "web.json").write_text(json.dumps(saved))

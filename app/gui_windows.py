@@ -85,8 +85,10 @@ def guard_child(proc):
             pass
 
     def finished(*_):
-        if job is not None:
-            runtime_os.close_job(job)
+        nonlocal job
+        handle, job = job, None
+        if handle is not None:
+            runtime_os.close_job(handle)
 
     proc.started.connect(started)
     proc.finished.connect(finished)

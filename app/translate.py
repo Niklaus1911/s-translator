@@ -42,6 +42,7 @@ ROOT = Path(__file__).resolve().parent
 OUT_ROOT = Path(os.environ.get("BENCH_OUT") or ROOT / "out")  # BENCH_OUT: a pipeline job's own folder
 sys.path.insert(0, str(ROOT))
 import runtime_os  # noqa: E402
+from model_runtime import open_model_url  # noqa: E402
 CROPS = OUT_ROOT / "crops"
 ERASE = OUT_ROOT / "erase"
 URL = os.environ.get("MT_URL", "http://127.0.0.1:8083")
@@ -621,7 +622,7 @@ def chat(prompt, max_tokens=2048, tries=3):
         try:
             req = urllib.request.Request(URL + "/v1/chat/completions", data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with open_model_url(req, timeout=300) as r:
                 content = json.load(r)["choices"][0]["message"]["content"]
                 if isinstance(content, str) and _SURROGATE.search(content):
                     raise UnicodeError("completion contains a lone surrogate")
