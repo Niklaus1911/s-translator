@@ -60,7 +60,7 @@ the same eight pages, not new books or detector outputs.
 Rerun on CPU with PyTorch 2.13.0+cpu and OpenCV 5.0.0. This measures erasing, not
 detection, OCR, translation, chapter throughput or GPU performance. V10 can add
 CPU work on eligible marks without a second inference call. The reviewed follow-up
-raises the eraser revision to 7: an existing job with up-to-date reader results
+raises the eraser revision to 9: an existing job with up-to-date reader results
 keeps them, but resumes by erasing and translating again. Use a fresh job when comparing the
 output without changing a cache.
 

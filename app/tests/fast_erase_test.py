@@ -134,11 +134,12 @@ def connected_gradient():
                      120 + .08 * x + .05 * y,
                      160 + .10 * x + .05 * y), 2).clip(0, 255).astype(np.uint8)
     glyph = np.zeros((H, W), bool)
-    glyph[70:105, 95:102] = glyph[70:105, 113:120] = True
-    page[glyph] = 0
+    glyph[70:105, 95:102] = True
+    page[glyph] = (240, 240, 240)
     artwork = np.zeros_like(glyph)
     artwork[70:105, 84:86] = True
-    page[artwork] = (220, 30, 30)
+    artwork[70:105, 111:117] = True
+    page[artwork] = 0
     box = {"box_i": [84, 64, 130, 111]}
     calls = []
 
@@ -152,6 +153,7 @@ def connected_gradient():
         out, mask, log = erase.ours(page, [box], glyph, [], None)
     assert calls == [False, True]
     assert log[0]["method"] == "gradient" and mask[glyph].all()
+    assert np.any(out[glyph] != page[glyph]) and (out[glyph] == 0).all()
     assert not mask[artwork].any() and np.array_equal(out[artwork], page[artwork])
     assert np.array_equal(out[~mask], page[~mask])
     print("  ok   a gradient residual that joins the box still keeps the glyph and its local margin")
