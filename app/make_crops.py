@@ -78,36 +78,69 @@ def unread_line(box, hits, held, sfx, glyph):
     return None
 
 
+def stop_at_neighbours(old, grown, existing, overlaps):
+    """Keep the original box and as much of the extension as fits between separate readings."""
+    clipped = list(grown)
+    for other in existing:
+        if inter(clipped, other) <= inter(old, other) or overlaps(old, other):
+            continue
+        choices = []
+        for lo, hi in ((0, 2), (1, 3)):
+            candidate = list(clipped)
+            if old[hi] <= other[lo]:
+                candidate[hi] = other[lo]
+            elif other[hi] <= old[lo]:
+                candidate[lo] = other[hi]
+            else:
+                continue
+            choices.append(candidate)
+        if not choices:  # Existing partial intersection: there is no clean cut that keeps the original box.
+            return old
+        # A diagonal neighbour admits two cuts. Discard the smaller part of the extension.
+        clipped = max(choices, key=area)
+    return clipped
+
+
 def merged_boxes(det, union=False, glyph=None):
     """union=False: koharu boxes plus ogkalu boxes nobody covers (used for OCR crops).
-    union=True: overlapping boxes from either detector are merged into their union (used for erasing),
-    so a box that only caught part of the text (e.g. the ッ of フッ) grows to the full extent.
+    union=True: grow overlapping boxes to their union (for erasing), without growing into
+    a separate reading. A box that only caught part of the text (e.g. the ッ of フッ) grows to the full extent.
     glyph: the page's glyph mask; with it, a covered ogkalu box with text that no box holds is the box
     (unread_line), in place of the boxes inside it."""
+    def overlaps(a, b):
+        return inter(a, b) / max(1, min(area(a), area(b))) >= 0.5
+
     kor = [x for x in det["koharu"] if x["cls"] == "text"]
     ogk = [x for x in det["ogkalu"] if x["cls"] in ("text_bubble", "text_free")]
     ono = [x["box"] for x in det["koharu"] if x["cls"] == "onomatopoeia"]
     boxes = [dict(box=list(x["box"]), src="koharu") for x in kor]
     for x in ogk:
-        hits = [b for b in boxes if inter(x["box"], b["box"]) / max(1, min(area(x["box"]), area(b["box"]))) >= 0.5]
+        hits = [b for b in boxes if overlaps(x["box"], b["box"])]
         if not hits:
             boxes.append(dict(box=list(x["box"]), src="ogkalu"))
             continue
         if union:
+            existing = [b["box"] for b in boxes]
             for b in hits:
                 # only grow a box to a similar-sized partner: one big ogkalu box over a whole column of text
                 # must not inflate every line box to the full column (that erased the drawings in it)
                 if area(x["box"]) > 2.5 * area(b["box"]):
                     continue
-                b["box"] = [min(b["box"][0], x["box"][0]), min(b["box"][1], x["box"][1]),
-                            max(b["box"][2], x["box"][2]), max(b["box"][3], x["box"][3])]
+                old = b["box"]
+                grown = [min(old[0], x["box"][0]), min(old[1], x["box"][1]),
+                         max(old[2], x["box"][2]), max(old[3], x["box"][3])]
+                # Clip an extension at a separate reading, rather than dropping its punctuation
+                # solely because the second detector crossed the neighbour's box.
+                clipped = stop_at_neighbours(old, grown, existing, overlaps)
+                if clipped == old:
+                    continue
+                b["box"] = clipped
                 b["src"] = "union"
         line = glyph is not None and unread_line(x["box"], [b["box"] for b in hits], [b["box"] for b in boxes],
                                                  ono, glyph)
         if line:
-            # the line is read, erased and translated as one: a box of its own for the unread part would sit
-            # right beside the other, and the grouping joins such neighbours in the order of vertical text
-            # (a single horizontal line looks vertical to it), the second sentence before the first
+            # Read, erase and translate the whole line: splitting it beside the piece risks giving two
+            # halves of a sentence separate translations, or asking for the end before the beginning.
             inside = [b for b in hits if inter(x["box"], b["box"]) >= 0.85 * area(b["box"])]
             boxes = [b for b in boxes if not any(b is h for h in inside)]
             boxes.append(dict(box=line, src="ogkalu-line"))
@@ -136,19 +169,26 @@ def crop_page(stem, sheet=True):
     sheet for looking at. Returns the boxes."""
     det = json.loads((DET / f"{stem}.json").read_text())
     page = Image.open(PAGES / det["page"]).convert("RGB")
-    boxes = merged_boxes(det, glyph=glyph_mask(stem))
-    boxes.sort(key=lambda b: (round(b["box"][1] / 200), -b["box"][0]))  # rough top-to-bottom, right-to-left
+    detected = merged_boxes(det, glyph=glyph_mask(stem))
+    detected.sort(key=lambda b: (round(b["box"][1] / 200), -b["box"][0]))  # rough top-to-bottom, right-to-left
     d = OUT / stem
     d.mkdir(parents=True, exist_ok=True)
-    cells = []
-    for i, b in enumerate(boxes):
+    cells, boxes = [], []
+    for i, b in enumerate(detected):
+        # Clip *after* numbering: even a box wholly outside the page has a slot in old
+        # scripts and skip.json. The visible box is what the eraser could have kept.
         x0, y0, x1, y1 = b["box"]
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(page.width, x1), min(page.height, y1)
+        if round(x1) <= round(x0) or round(y1) <= round(y0):
+            continue
+        b["box"] = [x0, y0, x1, y1]
         pad = max(4, int(0.04 * max(x1 - x0, y1 - y0)))
         crop = page.crop((max(0, int(x0) - pad), max(0, int(y0) - pad),
                           min(page.width, int(x1) + pad), min(page.height, int(y1) + pad)))
         name = f"{i:02d}.png"
         crop.save(d / name)
         b["file"] = name
+        boxes.append(b)
         cells.append((name, crop))
     (d / "boxes.json").write_text(json.dumps(boxes, indent=1))
     if not sheet:

@@ -93,6 +93,13 @@ with patch.object(translate, "load_env", lambda: None), patch.object(translate, 
                 assert translate.ds_chat([]) == {"1": "Right"} and request.call_count == 2, text
     check("any other reply that doesn't parse is retried, not read in part", not_that_slip)
 
+    def malformed_unicode():
+        with patch.object(translate.urllib.request, "urlopen", side_effect=[
+                raw(r'{"1":"Hi\ud800"}'), raw(r'{"1":"Hi \ud83d\ude00!"}')]) as request:
+            out, names = translate.ds_translate("p", [{"src": "こんにちは"}], {"1": 0}, {}, "", [])
+            assert out == {"1": "Hi 😀!"} and names == {} and request.call_count == 2, out
+    check("DeepSeek ignores lone surrogates in balloon replies, not valid pairs", malformed_unicode)
+
     def endpoint():
         seen = []
 

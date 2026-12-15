@@ -56,6 +56,10 @@ PREFS = {  # a quiet Firefox: nothing of its own on the network, no first-run pa
 MIN_WIDTH = 500  # Firefox's window is never narrower (CSS pixels): a phone's width comes from zooming the page 4:3
 
 
+class StaleElementError(RuntimeError):
+    """This element changed between lookup and the browser command."""
+
+
 class Firefox:
     """A headless Firefox whose page is width x height CSS pixels, and its Marionette connection."""
     def __init__(self, exe, profile, width, height, scale=1, dark=False):
@@ -112,7 +116,8 @@ class Firefox:
         self.sock.sendall(str(len(data)).encode() + b":" + data)
         _, _, err, result = self.read()
         if err:
-            raise RuntimeError(f"{name}: {err.get('message', err)}")
+            kind = StaleElementError if err.get("error") == "stale element reference" else RuntimeError
+            raise kind(f"{name}: {err.get('message', err)}")
         return result.get("value") if isinstance(result, dict) and "value" in result else result
 
     def go(self, url):
@@ -129,8 +134,17 @@ class Firefox:
 
     def click(self, css, text=None):
         """A real click on a shown element: it fails when something else covers it."""
-        el = wait(f"{css} {text or ''} to click", lambda: self.find(css, text), 20)
-        self.cmd("WebDriver:ElementClick", {"id": el[ELEMENT]})
+        def click_current():
+            el = self.find(css, text)
+            if el is None:
+                return False
+            try:
+                self.cmd("WebDriver:ElementClick", {"id": el[ELEMENT]})
+            except StaleElementError:
+                return False  # a redraw replaced the old node before the click
+            return True
+
+        wait(f"{css} {text or ''} to click", click_current, 20)
 
     def type(self, css, text, clear=True):
         el = wait(f"{css} to type in", lambda: self.find(css), 20)
@@ -454,7 +468,7 @@ def edit_text(fx, lib):
     fx.js(f"location.hash = '#/c/{full.id}/p/1'")
     wait("its first page", lambda: fx.text(".viewer .where") == f"Page 1 of {N}")
     wait("Edit text allowed", lambda: "Change a balloon" in (fx.js(
-        "return document.querySelector('.viewer header .btn').title") or ""))
+        "return document.querySelector('.viewer header .btn')?.title") or ""))
     fx.click(".viewer header .btn", "Edit text")
     wait("the balloons outlined", lambda: len(fx.texts(".balloon")) > 1)
     assert fx.text(".editor b") == "Edit text" and "Tap a balloon" in fx.text(".editor .hint")
@@ -479,11 +493,11 @@ def edit_text(fx, lib):
     fx.type(".editor textarea", "A fix of mine!")
     wait("the draft", lambda: fx.find(".balloon.draft.sel") and "1 balloon changed on this page" in fx.text(".editor .status"))
     fx.shot("phone-11-balloon")
-    fx.js("location.reload()")  # English typed and not lettered is kept in the browser
+    fx.cmd("WebDriver:Refresh", {})  # wait for navigation, not a match in the outgoing document
     wait("the viewer again", lambda: fx.text(".viewer .where") == f"Page 1 of {N}")
     watch_errors(fx)
     wait("Edit text allowed again", lambda: "Change a balloon" in (fx.js(  # (a click before that does nothing)
-        "return document.querySelector('.viewer header .btn').title") or ""))
+        "return document.querySelector('.viewer header .btn')?.title") or ""))
     fx.click(".viewer header .btn", "Edit text")
     wait("the draft is still there", lambda: fx.find(".balloon.draft"))
     assert "1 balloon changed on this page" in fx.text(".editor .status")
@@ -550,7 +564,7 @@ def desktop(fx, url, access, lib):
         fx.js(f"location.hash = '#/c/{lib.chapters[-1].id}/p/1'")
         wait("the finished chapter's first page", lambda: fx.text(".viewer .where") == f"Page 1 of {N}")
         wait("Edit text allowed", lambda: "Change a balloon" in (fx.js(
-            "return document.querySelector('.viewer header .btn').title") or ""))
+            "return document.querySelector('.viewer header .btn')?.title") or ""))
         fx.js(key, "e")
         wait("the balloons outlined", lambda: len(fx.texts(".balloon")) > 1)
         fx.click(".balloon[aria-label='Balloon 1']")

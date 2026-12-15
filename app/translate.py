@@ -12,8 +12,8 @@ One request per page: the page's text blocks (automatic grouping, routed OCR) go
 terminology mode). The background: an optional line about the series and, for DeepSeek, the chapter's earlier
 pages (the last 8, at most 120 balloons: each balloon's source and the English it got, earlier()), so it can tell
 who speaks to whom and who "she" is, and keep a voice or a term as earlier pages had it; Hy-MT2 gets the last 3 of
-those pages (at most 40 balloons) and answers greedily (HY). If the reply is not the same JSON, each block is
-translated on its own instead. Sound effects and text already in English that the eraser kept are not translated.
+those pages (at most 40 balloons) and answers greedily (HY). Hy-MT2 retries bad values separately; if the JSON or
+keys are wrong it retries every block. Sound effects and text already in English that the eraser kept are not translated.
 
 Names within a chapter (DeepSeek): a page's reply also lists the names it used, {source name: English}; they go
 into the page's entry ("names"), and a later page whose text holds one of them gets it with the name list, so a
@@ -32,6 +32,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -303,6 +304,21 @@ CLOSED_EARLY = re.compile(r'"\s*\]\s*(,\s*"?names"?\s*:)')
 NAMES_AFTER = re.compile(r'\s*,?\s*(?:\{\s*)?"?names"?\s*:\s*')
 
 
+def unambiguous(pairs):
+    """Model JSON with the same key twice has no safe answer (json.loads would silently keep the last).
+    A bad nested names object is ignored without losing the balloons."""
+    obj = dict(pairs)
+    return obj if len(obj) == len(pairs) else None
+
+
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def model_text(value):
+    """JSON parsers accept escaped lone surrogates, but saved translations must be valid UTF-8."""
+    return value.strip() if isinstance(value, str) and not _SURROGATE.search(value) else ""
+
+
 def reply_object(content):
     """A reply's JSON. JSON mode still sends some that don't parse, nearly always one slip: the balloons' object
     closed before "names" ('"12": "Splash"}, "names": {...}}', with "]" for "}", or "names" unquoted or in a
@@ -310,9 +326,9 @@ def reply_object(content):
     balloon it lacks is asked again by ds_translate. Anything else raises json.JSONDecodeError (retried by
     ds_chat)."""
     try:
-        return json.loads(content)
+        return json.loads(content, object_pairs_hook=unambiguous)
     except json.JSONDecodeError:
-        dec = json.JSONDecoder()
+        dec = json.JSONDecoder(object_pairs_hook=unambiguous)
         fixed = CLOSED_EARLY.sub(r'"}\1', content, count=1)
         obj, end = dec.raw_decode(fixed)
         m = NAMES_AFTER.match(fixed, end)
@@ -372,7 +388,7 @@ def ds_chat(messages, max_tokens=8192, tries=4):
                 raise RuntimeError(f"DeepSeek rejected the request (HTTP {e.code}): "
                                    f"{e.read().decode(errors='replace')[:200]}") from None
             last = e
-        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError,
+        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError, UnicodeError,
                 KeyError, IndexError, TypeError, AttributeError) as e:
             last = e
         if k < tries - 1:
@@ -451,9 +467,7 @@ def used_names(found, text, english):
     said = " ".join(english.values())
     out = {}
     for k, v in found.items():
-        if not (isinstance(k, str) and isinstance(v, str)):
-            continue
-        k, v = k.strip(), v.strip()
+        k, v = model_text(k), model_text(v)
         if k and v and len(k) <= 24 and len(v) <= 48 and CJK.search(k) and k in text and says(said, v):
             out[k] = v
     return out
@@ -592,7 +606,7 @@ def ds_translate(stem, blocks, todo, glossary, about, previous, names=None):
             {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
     for _ in range(2):
         d = ds_chat(msgs)
-        out = {k: d[k].strip() for k in todo if isinstance(d.get(k), str) and d[k].strip()}
+        out = {k: line for k in todo if (line := model_text(d.get(k)))}
         if len(out) == len(todo):
             break
     else:
@@ -612,13 +626,17 @@ def chat(prompt, max_tokens=2048, tries=3):
             req = urllib.request.Request(URL + "/v1/chat/completions", data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=300) as r:
-                return json.load(r)["choices"][0]["message"]["content"].strip()
+                content = json.load(r)["choices"][0]["message"]["content"]
+                if isinstance(content, str) and _SURROGATE.search(content):
+                    raise UnicodeError("completion contains a lone surrogate")
+                return content.strip()
         except urllib.error.HTTPError as e:
             if 400 <= e.code < 500:
                 raise RuntimeError(f"translation request rejected (HTTP {e.code}): "
                                    f"{e.read().decode(errors='replace')[:200]}") from None
             last = e
-        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError, KeyError, IndexError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, json.JSONDecodeError, UnicodeError,
+                KeyError, IndexError, TypeError, AttributeError) as e:
             last = e
         if k < tries - 1:
             time.sleep(2 * (k + 1))
@@ -633,13 +651,34 @@ def inter(a, b):
     return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
 
 
+def repeated_piece(piece, whole):
+    """A crop just short of being inside another: require the actual words, punctuation included, in both
+    readings. A short shout or a stutter isn't enough evidence to drop a line."""
+    if piece["lang"] != whole["lang"]:
+        return False
+    part = " ".join(piece["text"].split())
+    letters = [c for c in part if c.isalpha()]
+    if len(letters) < 4 or len(set(letters)) < 3 or part not in " ".join(whole["text"].split()):
+        return False
+    alt = " ".join((piece.get("alt") or piece["text"]).split())
+    return bool(alt) and alt in " ".join((whole.get("alt") or whole["text"]).split())
+
+
 def block_text(files, boxes, routed):
     """Text of one block. The detector often returns a box and a near-copy of it, or a box spanning several
     smaller ones: a member that lies inside a bigger member is dropped (its text is already in the bigger
     box's reading). The rest is joined in reading order."""
+    if len(files) == 1:  # no overlap or language vote for the common case
+        one = routed[files[0]]
+        return one["text"] or "", one["lang"], [files[0]]
     keep = []
     for f in sorted(files, key=lambda f: -area(boxes[f])):
-        if not any(inter(boxes[f], boxes[k]) >= 0.85 * area(boxes[f]) for k in keep):
+        size = area(boxes[f])
+        for k in keep:
+            overlap = inter(boxes[f], boxes[k])
+            if overlap >= 0.85 * size or (overlap >= 0.8 * size and repeated_piece(routed[f], routed[k])):
+                break
+        else:
             keep.append(f)
     keep = [f for f in files if f in keep]
     # the block's language is the majority of its members that are not English: a Latin "OK!" or a stray
@@ -658,16 +697,18 @@ def terminology(glossary, text):
 
 
 def parse_json_reply(reply, keys):
+    """Hy-MT2's page answer. Wrong keys: don't risk moving a line to another balloon. Right keys:
+    preserve the usable values so only the empty or mistyped ones need to be asked again."""
     m = re.search(r"\{.*\}", reply, re.S)
     if not m:
         return None
     try:
-        d = json.loads(m.group(0))
+        d = json.loads(m.group(0), object_pairs_hook=unambiguous)
     except json.JSONDecodeError:
         return None
-    if set(d) != set(keys) or not all(isinstance(v, str) and v.strip() for v in d.values()):
+    if not isinstance(d, dict) or set(d) != set(keys):
         return None
-    return {k: d[k].strip() for k in keys}
+    return {k: text for k in keys if (text := model_text(d[k]))}
 
 
 def hy_translate(stem, blocks, todo, glossary, about, previous):
@@ -694,10 +735,14 @@ def hy_translate(stem, blocks, todo, glossary, about, previous):
         out = None
         background = hy_background(about, [])  # (refused, it may have been too long: the blocks go without history)
     mode = "page"
-    if out is None:  # one block at a time (slower, always well-formed), with the background (no history if refused)
+    if out is None or len(out) != len(todo):  # one block at a time, with the background (no history if refused)
         mode = "per block"
-        out, done = {}, []
+        partial, out, done = out or {}, {}, []
         for k, i in todo.items():
+            if k in partial and not leak_re().search(partial[k]):
+                out[k] = partial[k]
+                done.append(out[k])  # only earlier balloons, never a later answer that happened to be good
+                continue
             s = blocks[i]["src"]
             ctx = list(background)
             if done:  # this page's earlier blocks keep names and terms consistent within the page
@@ -727,14 +772,22 @@ def translate_page(stem, glossary, about, previous, names=None):
     boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text())}
     routed = json.loads((CROPS / stem / "ocr_routed.json").read_text())
     # the eraser decides what disappears from the page; whatever it erased must get text back. Text it kept
-    # (sound effects over art, English) is not translated; English it erased is lettered again as it is.
+    # (sound effects over art, English, or a box with no ink to remove) is not translated;
+    # English it erased is lettered again as it is.
     regf = ERASE / f"{stem}.regions.json"
     regs = json.loads(regf.read_text()) if regf.exists() else []
     kept = [r["box"] for r in regs if r["method"] in ("keep-sfx", "skip-english")]
-    erased = [r["box"] for r in regs if r["method"] not in ("keep-sfx", "skip-english")]
+    empty = [r["box"] for r in regs if r["method"] == "keep-no-ink"]
+    erased = [r["box"] for r in regs if r["method"] not in ("keep-sfx", "skip-english", "keep-no-ink")]
     blocks, todo, found = [], {}, {}
+
+    def covered(f, regions):
+        return any(inter(boxes[f], k) > 0.5 * area(boxes[f]) for k in regions)
+
     def is_kept(f):
-        return any(inter(boxes[f], k) > 0.5 * area(boxes[f]) for k in kept)
+        # A crop with no ink must not be overprinted, unless another region actually erased it.
+        return covered(f, kept) or (covered(f, empty) and not covered(f, erased))
+
     for g in group_blocks(stem):
         src, lang, used = block_text(g["files"], boxes, routed)
         stay = [f for f in used if is_kept(f)]
@@ -744,19 +797,22 @@ def translate_page(stem, glossary, about, previous, names=None):
             # (the whole block used to be skipped, and the tag stayed empty)
             s_src, s_lang, _ = block_text([f for f in g["files"] if is_kept(f)], boxes, routed)
             blocks.append({"files": [f for f in g["files"] if is_kept(f)], "src": s_src, "lang": s_lang,
-                           "skip": "kept by the eraser (sound effect or English)"})
+                           "skip": "kept by the eraser"})
             g = {**g, "files": [f for f in g["files"] if not is_kept(f)]}
             src, lang, used = block_text(g["files"], boxes, routed)
         b = {"files": g["files"], "src": src, "lang": lang}
-        alt = ("" if lang in ("ja", "zh") else " ").join(routed[f].get("alt", "") for f in used if routed[f].get("alt"))
-        if alt:
-            b["alt"] = alt  # a second OCR engine's reading (used by the DeepSeek backend to repair OCR errors)
+        alt = [routed[f].get("alt") or "" for f in used]
+        if any(t.strip() for t in alt):
+            # The second reading is of the same balloon. Keep a crop read only once (e.g. a model number
+            # in Latin script) in both versions, instead of giving DeepSeek a version missing that crop.
+            readings = (t if t.strip() else routed[f]["text"] for f, t in zip(used, alt))
+            b["alt"] = ("" if lang in ("ja", "zh") else " ").join(t for t in readings if t)
         if any(is_kept(f) for f in used):
-            b["skip"] = "kept by the eraser (sound effect or English)"
+            b["skip"] = "kept by the eraser"
         elif not src.strip():
             b["skip"] = "no text"
         elif lang == "en":
-            if any(inter(boxes[f], k) > 0.5 * area(boxes[f]) for f in used for k in erased):
+            if any(covered(f, erased) for f in used):
                 b["text"], b["passthrough"] = src, True  # erased English: put it back unchanged
             else:
                 b["skip"] = "already English"
@@ -803,6 +859,18 @@ def translate_page(stem, glossary, about, previous, names=None):
              "blocks": [b for b in blocks if "text" in b], "skipped": [b for b in blocks if "skip" in b]}
     if found:
         entry["names"] = found
+    # A reply need not list a name it used (Hy-MT2 never does). Protect the spellings actually present in
+    # this balloon from shortening, also after a resume. These aren't new names to learn or pass on.
+    if glossary or names:
+        known = {**(names or {}), **(glossary or {})}
+        for b in entry["blocks"]:
+            if b.get("passthrough") or not b["text"]:
+                continue
+            alt = b.get("alt", "") if BACKEND["name"] == "deepseek" else ""
+            protected = [v for k, v in known.items() if k and (k in b["src"] or k in alt) and isinstance(v, str)
+                         and v and v not in found.values() and says(b["text"], v)]
+            if protected:
+                b["keep_names"] = protected
     return entry
 
 
@@ -820,6 +888,30 @@ def shorten(script_path, layout_dir):
     print(f"{n} blocks shortened")
     if USAGE["requests"]:
         print(f"DeepSeek: {USAGE['requests']} requests, {USAGE['prompt']} prompt tokens, {USAGE['completion']} completion tokens")
+
+
+def figures(line, code=None):
+    """Digits, separators, signs and certain numeric scale suffixes to keep when rewording a line.
+    Match full-width forms and a typographical minus too, without changing the text we actually letter."""
+    # Normalize width only. Whole-line NFKC turns 2² into 22, and 1½ into 11⁄2.
+    line = re.sub(r"[\uff01-\uffef]+", lambda m: unicodedata.normalize("NFKC", m[0]), line).replace("−", "-")
+
+    def starts_number(tail):
+        # A minus can precede a currency symbol or a fraction without its leading zero: −€25, −.5.
+        tail = tail.lstrip()
+        if tail and unicodedata.category(tail[0]) == "Sc":
+            tail = tail[1:].lstrip()
+        return tail[:1].isnumeric() or (tail.startswith((".", ",", "٫")) and tail[1:2].isdecimal())
+
+    # Also keep literal numerals (Ⅳ, ½, ²), currency and maths symbols in any script.
+    # In Japanese and Chinese, 100万円 is not 100円. In Korean, only protect these
+    # suffixes before 원 (currency), since standalone 만 also means "only".
+    scale = (r"(?<=\d)[^\S\r\n]*[十百千万萬亿億兆]+|" if code in ("ja", "zh", "zh-Hant", "yue") else
+             r"(?<=\d)[^\S\r\n]*[십백천만억조]+(?=[^\S\r\n]*원)|" if code == "ko" else "")
+    parts = re.finditer(r"\d+|[.,٫](?=\d)|(?<=\d)[:/٬⁄](?=\d)|[%‰٪]|" + scale + r"(\S)", line)
+    return [m[0].strip().replace("萬", "万").replace("億", "亿") for m in parts
+            if not m[1] or unicodedata.category(m[1]) in ("Nl", "No", "Sc", "Sm")
+            or (m[1] in "-–" and starts_number(line[m.end():]))]
 
 
 def shorten_page(stem, entry, layout, keep=()):
@@ -847,8 +939,11 @@ def shorten_page(stem, entry, layout, keep=()):
             continue  # the owner's own words (edits.py)
         if b.get("passthrough") or (len(old.split()) <= 2 if lg.spaced else len(old) <= 6):
             continue  # a word or two ("...Huh?", "Domo...") cannot get shorter, only worse
+        if not any(c.isalpha() for c in old):
+            continue  # just numbers or punctuation: nothing to rephrase
         cap = max(8, int(len(old) * (lay["size"] / (0.85 * lay["page_size"])) ** 2))
-        named = [v for v in dict.fromkeys((entry.get("names") or {}).values()) if says(old, v, lg.code)]
+        spellings = [*(entry.get("names") or {}).values(), *b.get("keep_names", [])]
+        named = [v for v in dict.fromkeys(spellings) if says(old, v, lg.code)]
         rest = old
         for v in named:
             rest = re.sub(re.escape(v), " ", rest, flags=re.I)
@@ -860,8 +955,6 @@ def shorten_page(stem, entry, layout, keep=()):
                 new = chat(f"Please translate the following text into {lname}. Note that the translation style "
                            f"must strictly conform to [short, natural spoken {lname} for a comic speech balloon, "
                            f"at most {cap} characters]:\n\n{b['src']}")
-                if not new.strip():
-                    continue  # keep the translation rather than restore the source on a blank reply
             else:  # an LLM can rephrase its own English directly
                 ask = {"source": b["src"], "current_english" if lg.code == "en" else "current_text": old,
                        "max_characters": cap}
@@ -873,12 +966,18 @@ def shorten_page(stem, entry, layout, keep=()):
                                 "Answer with JSON only: {\"text\": \"...\"}."},
                                {"role": "user", "content": json.dumps(ask, ensure_ascii=False)}]
                               ).get("text", old)
-                new = (new.strip() or old) if isinstance(new, str) else old
-                if not all(says(new, v, lg.code) for v in named):
-                    print(f"{stem}: the shorter line lost a name: {old!r} stays, not {new!r}")
-                    continue
         except RuntimeError as e:  # keep the longer line rather than lose the run
             print(f"{stem}: shortening failed ({e})")
+            continue
+        new = model_text(new)
+        if not any(c.isalpha() for c in new):
+            continue  # neither a blank nor a model's "..." in place of speech
+        if not all(says(new, v, lg.code) for v in named):
+            print(f"{stem}: the shorter line lost a name: {old!r} stays, not {new!r}")
+            continue
+        numbers = figures(old, lg.code)
+        if any(part.isnumeric() for part in numbers) and numbers != figures(new, lg.code):
+            print(f"{stem}: the shorter line changed a number: {old!r} stays, not {new!r}")
             continue
         if leak_re(lg.code).search(new) and not leak_re(lg.code).search(old):  # (a source word copied in: the font
             # can't draw it)
