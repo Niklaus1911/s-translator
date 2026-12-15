@@ -1,0 +1,156 @@
+"""Install/check Windows x64 runtime files and model groups. Run via setup.cmd."""
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path, PureWindowsPath
+
+APP = Path(__file__).resolve().parent
+sys.path.insert(0, str(APP))  # -I drops the script's directory
+import fetch_models as models  # noqa: E402
+
+TOOLS = APP / ".tools"
+UV = TOOLS / "uv.exe"
+CPT = APP / "models" / "_src_manga-ocr-CPT"
+# CPU releases from the same commits as build_servers.sh, not the Linux HIP binaries.
+SERVERS = {
+    "llama-server": (
+        "https://github.com/ggml-org/llama.cpp/releases/download/b11429/llama-b11429-bin-win-cpu-x64.zip",
+        19398918, "1283323272b04cd07905816a597a0da810918102de958f4ff6f7bbaa70ed2efe"),
+    "sd-server": (
+        "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1052-f5df5f8/"
+        "sd-master-f5df5f8-bin-win-cpu-x64.zip",
+        18106014, "e270ea153b46229aca3db951ea96fd8f8aa3dbdf9bb3c58faa7cf4454263732a"),
+}
+FRIBIDI = (
+    "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-fribidi-1.0.18-1-any.pkg.tar.zst",
+    85961, "4837d3626349c617aaa2db3d116f9b7ea208b11644f507a6a83eab36bb3ac920")
+GROUPS = tuple(models.DEFAULT)
+
+
+def archive(spec, check):
+    """Keep the original small, pinned archives for offline validation and repair."""
+    url, size, digest = spec
+    path = TOOLS / "downloads" / url.rsplit("/", 1)[-1]
+    if not path.is_file() or path.stat().st_size != size or models.sha256(path) != digest:
+        if check:
+            raise models.Fail(f"missing or damaged {path}; rerun setup.cmd")
+        models.download(url, path, size, digest, path.name)
+    return path
+
+
+def put(path, data, check):
+    """Only materialize known members, verify existing files, never run a partially extracted binary."""
+    if path.is_file() and models.sha256(path) == hashlib.sha256(data).hexdigest():
+        return
+    if check:
+        raise models.Fail(f"missing or damaged {path}; rerun setup.cmd")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        staged.write_bytes(data)
+        os.replace(staged, path)
+
+
+def server(name, spec, check):
+    target = TOOLS / "servers" / name
+    exe = name + ".exe"
+    with zipfile.ZipFile(archive(spec, check)) as z:
+        if exe not in z.namelist():
+            raise models.Fail(f"{exe} not in {z.filename}")
+        for member in z.namelist():
+            if PureWindowsPath(member).name != member or ":" in member:
+                raise models.Fail(f"unexpected archive path: {member!r}")
+            if member == exe or member.endswith((".dll", ".txt")) or member.startswith("LICENSE"):
+                put(target / member, z.read(member), check)
+    return target / exe
+
+
+def fribidi(check):
+    """Private UCRT64 build for Pillow's RAQM; no global installation or PATH change."""
+    import zstandard
+    wanted = {"ucrt64/bin/libfribidi-0.dll": "fribidi.dll",
+              "ucrt64/share/licenses/fribidi/COPYING": "COPYING"}
+    with open(archive(FRIBIDI, check), "rb") as f, zstandard.ZstdDecompressor().stream_reader(f) as stream:
+        with tarfile.open(fileobj=stream, mode="r|") as tar:
+            for entry in tar:
+                if entry.name in wanted and entry.isfile():
+                    put(TOOLS / "fribidi" / wanted.pop(entry.name), tar.extractfile(entry).read(), check)
+    if wanted:
+        raise models.Fail("incomplete FriBiDi archive")
+
+
+def parse(argv):
+    ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    ap.add_argument("--check", action="store_true", help="check the installation without downloading anything")
+    ap.add_argument("--verify", action="store_true", help="also hash existing model files")
+    ap.add_argument("--models", metavar="GROUPS", help="comma-separated base,quality,offline,fonts, or none")
+    args = ap.parse_args(argv)
+    groups = GROUPS if args.models is None else () if args.models == "none" else tuple(args.models.split(","))
+    if set(groups) - set(GROUPS):
+        ap.error("expected a comma-separated subset of base,quality,offline,fonts, or none")
+    return args, list(dict.fromkeys(groups))
+
+
+def main(argv=None):
+    args, groups = parse(argv)
+    if sys.platform != "win32" or sys.maxsize < 2**32 or sys.version_info[:2] != (3, 12):
+        raise models.Fail("run setup.cmd on 64-bit Windows with its managed Python 3.12")
+    if not UV.is_file() or models.sha256(UV) != os.environ.get("ST_UV_SHA256"):
+        raise models.Fail("uv missing or damaged; run setup.cmd")
+    if args.check:
+        subprocess.run([UV, "sync", "--check", "--frozen", "--offline", "--inexact", "--no-python-downloads",
+                        "--python", sys.executable], cwd=APP, check=True)
+    if "base" in groups and not shutil.which("git"):
+        raise models.Fail("install Git for Windows, reopen your terminal and run setup.cmd again")
+
+    # Run version probes before multi-GB downloads. An absent MSVC runtime is easy to fix.
+    for name, spec in SERVERS.items():
+        exe = server(name, spec, args.check)
+        subprocess.run([exe, "--version"], cwd=exe.parent, check=True, timeout=60)
+    fribidi(args.check)
+    os.environ["HF_HUB_OFFLINE"] = "1"  # runtime probes should never fetch weights
+    os.environ["NO_ALBUMENTATIONS_UPDATE"] = "1"
+    import languages
+    if not languages.raqm():
+        raise models.Fail("Pillow cannot load FriBiDi; close the app and rerun setup.cmd")
+    import torch
+    import torchvision
+    import cv2  # noqa: F401
+    import onnxruntime  # noqa: F401
+    from PyQt6 import QtWidgets  # noqa: F401
+    print(f"  ok       Python {sys.version.split()[0]}, torch {torch.__version__}, "
+          f"torchvision {torchvision.__version__}, OpenCV, ONNX Runtime, Qt and FriBiDi")
+
+    if groups and not args.check:
+        models.fetch(APP / "models", groups, args.verify)
+        if "base" in groups:
+            subprocess.run([UV, "pip", "install", "--python", sys.executable, "--no-deps", "-e", CPT],
+                           cwd=APP, check=True)
+    required = {"base"} if args.check and args.models is None else set(groups)
+    if models.check(APP / "models", groups, required, args.check and args.verify):
+        raise models.Fail("requested models incomplete; run setup.cmd with the matching --models option")
+    if "base" in groups:
+        # A newly installed editable package isn't in this process's sys.path yet.
+        subprocess.run([sys.executable, "-I", "-X", "utf8", "-B", "-c",
+                        "from manga_ocr_cpt import MangaOcrCPT"], cwd=APP, check=True)
+    print("Windows runtime checks passed." if "base" in groups else
+          "Runtime checks passed; base models not checked. Install base before translating.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (models.Fail, ImportError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, tarfile.TarError) as e:
+        print(f"Setup failed: {e}", file=sys.stderr)
+        print("For DLL load errors, check the x64 Visual C++ Redistributable. See docs/windows.md.",
+              file=sys.stderr)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        print("Stopped; run setup.cmd again to resume.", file=sys.stderr)
+        sys.exit(130)

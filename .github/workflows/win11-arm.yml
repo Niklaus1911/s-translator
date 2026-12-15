@@ -27,20 +27,34 @@ jobs:
         run: |
           Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture
           python -I -c "import sys, sysconfig; print(sys.version, sysconfig.get_platform()); assert sysconfig.get_platform() == 'win-amd64'"
-      - name: Install only the locked text and Qt dependencies
+      - name: Install locked text and Qt wheels into an x64 virtual environment
+        id: wheels
         working-directory: app
         run: |
-          python -I -c "import pathlib,tomllib; packages = tomllib.loads(pathlib.Path('uv.lock').read_text(encoding='utf-8'))['package']; print(*(p['name']+'=='+p['version'] for p in packages if p['name'] in {'pillow','pyphen','fonttools','numpy','opencv-python-headless','pyqt6','pyqt6-sip','pyqt6-qt6'}), sep=chr(10))" > test-versions.txt
+          python -m venv .venv
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pip install --only-binary=:all: --no-deps -r test-versions.txt
+          @'
+          import tomllib
+          from pathlib import Path
+          needed = {'pillow', 'pyphen', 'fonttools', 'numpy', 'opencv-python-headless',
+                    'pyqt6', 'pyqt6-sip', 'pyqt6-qt6'}
+          with Path('uv.lock').open('rb') as lock:
+              for p in tomllib.load(lock)['package']:
+                  if p['name'] in needed:
+                      print(p['name'] + '==' + p['version'], *('--hash=' + w['hash'] for w in p['wheels']))
+                      needed.remove(p['name'])
+          assert not needed, needed
+          '@ | python -I - > test-versions.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip install --only-binary=:all: --no-deps --require-hashes -r test-versions.txt
       - name: Read and letter with UTF-8 mode off
         working-directory: app
-        run: python -I -X utf8=0 tests/text_portability_test.py
+        run: .\.venv\Scripts\python.exe -I -X utf8=0 tests/text_portability_test.py
       - name: Render the actual Qt windows with public sample artwork
         run: |
           $preview = Join-Path $env:RUNNER_TEMP 'windows-preview'
           New-Item -ItemType Directory -Force -Path $preview
-          python -I -X utf8 app\tests\gui_capture.py "$preview\desktop.png" --viewer "$preview\viewer.png"
+          .\app\.venv\Scripts\python.exe -I -X utf8 app\tests\gui_capture.py "$preview\desktop.png" --viewer "$preview\viewer.png"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-Item -LiteralPath "$preview\desktop.png","$preview\viewer.png","$preview\LICENSE.txt"
 
@@ -53,3 +67,12 @@ jobs:
             ${{ runner.temp }}/windows-preview/LICENSE.txt
           if-no-files-found: error
           retention-days: 7
+
+      - name: Exercise Windows locks, queue, cancellation and output publication
+        working-directory: app
+        run: .\.venv\Scripts\python.exe -I -X utf8 tests/runtime_os_test.py
+
+      - name: Verify private files, shortcuts and desktop controls
+        if: ${{ !cancelled() && steps.wheels.outcome == 'success' }}
+        working-directory: app
+        run: .\.venv\Scripts\python.exe -I -X utf8 tests/gui_portable_test.py

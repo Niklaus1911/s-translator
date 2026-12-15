@@ -19,21 +19,39 @@ dependencies = [
     "segmentation-models-pytorch==0.6.0",
     # PyTorch for ROCm 7.2, from PyTorch's index; llama-server and sd-server use its ROCm libraries too (rocm_env.py):
     # they were built with ROCm 7.2 and abort on 7.1's runtime (FINDINGS, "Independent of the distro")
-    "torch==2.13.0+rocm7.2",
-    "torchvision==0.28.0+rocm7.2",
-    "triton-rocm==3.7.1",  # torch's own, listed so that it comes from PyTorch's index too (uv's sources are per direct dependency)
+    "torch==2.13.0+rocm7.2; sys_platform == 'linux'",
+    "torchvision==0.28.0+rocm7.2; sys_platform == 'linux'",
+    "triton-rocm==3.7.1; sys_platform == 'linux'",  # torch's own, listed so that it comes from PyTorch's index too (uv's sources are per direct dependency)
+    # Native Windows uses the matching CPU builds, not the Linux-only ROCm stack.
+    "torch==2.13.0+cpu; sys_platform == 'win32'",
+    "torchvision==0.28.0+cpu; sys_platform == 'win32'",
+    "zstandard==0.25.0; sys_platform == 'win32'",  # unpack the pinned FriBiDi DLL (Windows-only)
 ]
 
 [tool.uv]
 package = false
-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
 
 [[tool.uv.index]]
 name = "pytorch-rocm"
 url = "https://download.pytorch.org/whl/rocm7.2"
 explicit = true
 
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.uv.sources]
-torch = { index = "pytorch-rocm" }
-torchvision = { index = "pytorch-rocm" }
+torch = [
+    { index = "pytorch-rocm", marker = "sys_platform == 'linux'" },
+    { index = "pytorch-cpu", marker = "sys_platform == 'win32'" },
+]
+torchvision = [
+    { index = "pytorch-rocm", marker = "sys_platform == 'linux'" },
+    { index = "pytorch-cpu", marker = "sys_platform == 'win32'" },
+]
 triton-rocm = { index = "pytorch-rocm" }

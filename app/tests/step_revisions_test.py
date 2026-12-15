@@ -20,7 +20,7 @@ class Prepared(Exception):
 
 
 def prepare(args):
-    with patch.object(pipeline, "Status", side_effect=Prepared), patch.object(os, "sync"), \
+    with patch.object(pipeline, "Status", side_effect=Prepared), patch.object(os, "sync", create=True), \
             patch.dict(os.environ), contextlib.redirect_stdout(io.StringIO()):
         try:
             pipeline.main(args)
@@ -96,7 +96,7 @@ def check_interrupted(step, completed):
         progress.enter("gpu", stem, step)
         assert progress.interrupted() == [(step, stem, 1)]
         progress.enter("gpu", stem, step)
-        with patch.object(os, "sync"):
+        with patch.object(os, "sync", create=True):
             for done in ("read", "erase"):
                 progress.mark(earlier, done)
             for done in progress.STEPS[:progress.STEPS.index(step) + int(completed)]:

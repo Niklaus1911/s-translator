@@ -12,6 +12,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Linux_x86--64-2b6a3b" alt="platform: Linux x86-64">
+  <img src="https://img.shields.io/badge/platform-Windows_11_x64_%C2%B7_CPU-1d5fd1" alt="platform: Windows 11 x64, CPU">
   <img src="https://img.shields.io/badge/GPU-AMD_%C2%B7_ROCm_7.2-a8261d" alt="GPU: AMD, ROCm 7.2">
   <img src="https://img.shields.io/badge/Python-3.12-1d5fd1" alt="Python 3.12">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-6f5a00" alt="licence: MIT"></a>
@@ -20,6 +21,7 @@
 <p align="center">
   <a href="#will-it-run-on-my-machine">Requirements</a> ·
   <a href="#install">Install</a> ·
+  <a href="docs/windows.md">Windows 11</a> ·
   <a href="#use-it">Use it</a> ·
   <a href="#fast-or-quality">Fast or quality</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -42,13 +44,19 @@
   **letters** the English in a comic font, sized for the chapter and coloured like the original. Sound effects stay
   as drawn.
 - **Two modes:** Fast, where LaMa paints over text on artwork, and Quality, where FLUX.2-klein redraws it.
-- **Translates** with DeepSeek, or offline with Hy-MT2-7B on your own GPU.
+- **Translates** with DeepSeek, or offline with Hy-MT2-7B on your own machine.
 - **Picks up where it stopped** after Stop, a crash or a reboot. Translating again with other settings reuses the
   pages already read and erased.
 - **Lets you fix any line:** change a balloon's English and only that page is lettered again, in seconds.
 - **Runs four ways:** a desktop app, a web app for your phone, the `s-translator` command, and an inbox runner.
 
 ## Will it run on my machine?
+
+**Windows 11 x64:** [native CPU setup](docs/windows.md), including the desktop app. No WSL or GPU required.
+Allow about 20 GB for the full model set plus room for the environment and jobs. Try Fast first: CPU inference,
+especially Quality or offline translation, can be much slower than the Linux GPU figures below.
+
+**Linux with an AMD GPU:**
 
 | | Needs | Tested on |
 |---|---|---|
@@ -64,10 +72,27 @@ From the distribution it needs only the amdgpu driver and the usual tools: `curl
 prebuilt release, made by `app/build_servers.sh` in AMD's ROCm container.
 
 > [!NOTE]
-> Not supported: NVIDIA and Intel GPUs, macOS and Windows. Of the AMD cards, only the RX 6800 XT has been tested;
-> the GPU servers are built for the others, but nobody has run them there yet.
+> The Windows installer uses the CPU. GPU acceleration is for AMD on Linux; only the RX 6800 XT has been
+> tested. The Linux servers are built for the other listed cards, but nobody has run them there yet. macOS
+> isn't supported.
 
 ## Install
+
+**Windows 11:** install [Git for Windows](https://git-scm.com/downloads/win) and the
+[x64 Visual C++ runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
+In PowerShell:
+
+```powershell
+git clone https://github.com/Niklaus1911/s-translator
+cd s-translator
+.\setup.cmd
+.\s-translator-gui.cmd
+```
+
+See [Windows setup](docs/windows.md) for smaller downloads, the Start Menu shortcut, all four launchers,
+verification and repair.
+
+**Linux:**
 
 ```bash
 git clone https://github.com/Niklaus1911/s-translator
@@ -80,7 +105,8 @@ cd s-translator
 and stable-diffusion.cpp built for ROCm, 58 MB, checked by their SHA-256), then checks everything. A cut-off model
 download resumes when you run it again.
 
-Put your DeepSeek key in `.env`, at the top of the checkout:
+**On either platform:** skip the key if you use `--offline`. For online translation put your DeepSeek key
+in `.env`, at the top of the checkout:
 
 ```
 DEEPSEEK_API_KEY=your-key
@@ -91,7 +117,7 @@ Another provider of DeepSeek's models with an OpenAI-style API takes its address
 `DEEPSEEK_URL=https://host/v1` (the key is sent only there; `/chat/completions` is added). The desktop app sets
 these three lines too: Settings, **Provider** (it never shows the key).
 
-To have the commands on your `PATH` and the app in the application menu:
+On Linux, to have the commands on your `PATH` and the app in the application menu:
 
 ```bash
 ln -sf "$PWD/s-translator" "$PWD/s-translator-gui" "$PWD/s-translator-web" ~/.local/bin/
@@ -99,7 +125,7 @@ s-translator-gui --install-menu
 ```
 
 <details>
-<summary><b>Setup options</b></summary>
+<summary><b>Linux setup options</b></summary>
 
 | | |
 |---|---|
@@ -113,6 +139,9 @@ s-translator-gui --install-menu
 </details>
 
 ## Use it
+
+On Windows, run the matching `.cmd` file from the checkout, e.g. `.\s-translator.cmd --help` or
+`.\s-translator-runner.cmd --once`. See [Windows commands](docs/windows.md#run).
 
 ### The desktop app
 
@@ -278,6 +307,8 @@ empty.
 
 ## Fast or quality?
 
+The speed and video memory figures are for Linux with an RX 6800 XT, not Windows CPU inference.
+
 | | Fast | Quality |
 |---|---|---|
 | **Text over artwork** | Painted over by LaMa | Redrawn by FLUX.2-klein; LaMa where a redraw fails its check |
@@ -315,12 +346,12 @@ English is the default. Both translators, DeepSeek and the offline Hy-MT2, also 
 | Tibetan | Tibetan `bo` |
 
 Latin and Cyrillic are lettered in capitals in Shantell Sans, a hand-lettered font with every accent; the other
-scripts in Noto fonts (`./setup.sh --models=fonts`, 56 MB), right to left where they are written so, with each
-script's own line breaking. Arabic, Persian, Urdu, Uyghur, Hebrew, the Indian scripts and Tibetan also need FriBiDi,
-a system library most desktop distros have (the `fribidi` package, the one thing taken from the distro besides the
-GPU driver and glibc; `./setup.sh --check` says whether it is there);
-without it they are refused with that reason, and the other languages work. Each language is a job of its own: translating a chapter into French doesn't replace its
-English. A balloon already in Japanese or Korean, translated into that language, is lettered as it was read.
+scripts in Noto fonts (`./setup.sh --models=fonts` or `.\setup.cmd --models=fonts`, 56 MB), right to left where
+they are written so, with each script's own line breaking. Arabic, Persian, Urdu, Uyghur, Hebrew, the Indian scripts
+and Tibetan also need FriBiDi. Windows setup installs a private copy. On Linux, most desktop distros have it
+(the `fribidi` package; `./setup.sh --check` says whether it is there). Without it those scripts are refused with
+that reason, and the other languages work. Each language is a job of its own: translating a chapter into French
+doesn't replace its English. A balloon already in Japanese or Korean, translated into that language, is lettered as it was read.
 
 Not yet: the names glossary is English only (it is left out, and says so, for other languages); English text already
 on the page stays English; Thai, Khmer and Burmese (no spaces between words: they need a word splitter) and Mongolian
@@ -337,14 +368,14 @@ in its traditional script aren't offered.
 | **Translation** | DeepSeek, one request per page with both OCR readings and the chapter's earlier pages (their text and the English they got) as context; Hy-MT2-7B offline | `translate.py` |
 | **Lettering** | A comic font sized for the chapter and coloured like the original; a shorter line where the English doesn't fit | `letter.py` |
 
-`app/pipeline.py` overlaps three lanes on different pages: the GPU (detection, OCR, erasing), the translator (in
+`app/pipeline.py` overlaps three lanes on different pages: detection, OCR and erasing, the translator (in
 page order) and a pool of lettering processes. A page that fails at any step is kept untranslated and the job goes
 on. Every stage was chosen by side-by-side tests on real pages; the measurements are in
 [app/FINDINGS.md](app/FINDINGS.md).
 
 ## Models and licences
 
-`setup.sh` downloads every model from its own source at a fixed revision ([app/models.json](app/models.json));
+`setup.sh` or `setup.cmd` downloads each requested model from its own source at a fixed revision ([app/models.json](app/models.json));
 none is redistributed here. `app/fetch_models.py --list` shows them all.
 
 > [!IMPORTANT]
@@ -360,7 +391,7 @@ none is redistributed here. `app/fetch_models.py --list` shows them all.
 | base | Koharu RF-DETR layout detector | Other: Manga109 terms |
 | base | ogkalu comic text and bubble detector | Apache-2.0 |
 | base | Manga-Text-Segmentation-2025 | Not stated |
-| base | Hayai OCR v2.5 | Apache-2.0 |
+| base | Hayai OCR v2.5 and SigLIP 2 vision and preprocessor configs | Apache-2.0 |
 | base | manga-ocr CPT-flex | CC BY-NC-SA 4.0 |
 | base | PaddleOCR-VL 1.6 | Apache-2.0 |
 | base | LaMa, anime and manga | Apache-2.0 |
@@ -372,6 +403,7 @@ none is redistributed here. `app/fetch_models.py --list` shows them all.
 
 ## Development
 
+- Windows: [native checks and repair](docs/windows.md#check-and-repair). Use `.venv\Scripts\python.exe -I -X utf8` instead of `.venv/bin/python -I` from `app/`.
 - `app/` holds the stage scripts, `pipeline.py`, the app and the benchmarks. Each stage also runs on its own, e.g.
   `.venv/bin/python -I erase.py <page>`.
 - [app/FINDINGS.md](app/FINDINGS.md) records every measurement and decision, dated.
@@ -394,7 +426,9 @@ none is redistributed here. `app/fetch_models.py --list` shows them all.
 s-translator          the command
 s-translator-gui      the desktop app
 s-translator-web      the web app, for a phone on the home network
-setup.sh              sets everything up and checks it, on any distro
+setup.sh              Linux setup and checks
+setup.cmd             Windows setup and checks
+s-translator*.cmd     Windows command, desktop, web and runner launchers
 LICENSE               MIT, for the code (third-party pages, fonts and models keep their own)
 docs/images/          the screenshots in this README
 app/                  the stages, pipeline.py, cli.py, gui.py, web.py, runner.py, FINDINGS.md
@@ -416,9 +450,9 @@ samples/demo/         sources.json: the benchmarks' demo pages, fetched by app/b
 - The pages in the screenshots: [Pepper&Carrot](https://www.peppercarrot.com) by David Revoy, episodes 6, 31 and 37,
   CC BY 4.0; the Korean and Chinese editions, translated into English by s-translator.
 - Lettering fonts: SIL Open Font License (`app/fonts/OFL.txt`); DejaVu Sans under its own licence
-  (`app/fonts/DejaVu-LICENSE.txt`); the Noto fonts for other scripts, downloaded by `setup.sh`, SIL Open Font License
+  (`app/fonts/DejaVu-LICENSE.txt`); the Noto fonts for other scripts, downloaded by the installer, SIL Open Font License
   (`app/models/fonts_noto/OFL.txt`).
-- GPU servers: [llama.cpp](https://github.com/ggml-org/llama.cpp) and
+- Inference servers: [llama.cpp](https://github.com/ggml-org/llama.cpp) and
   [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), MIT.
 
 ## Licence

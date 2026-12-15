@@ -4,6 +4,7 @@ lettered as before. Also: what the translators are asked, file names and job fol
 network (DeepSeek and Hy-MT2 are stand-ins). A language whose font isn't installed (./setup.sh --models=fonts), or
 that needs FriBiDi on a system without it, is skipped from the lettering, and the test says so. Run from app/:
   .venv/bin/python -I tests/languages_test.py [SHEET.png]   (with SHEET.png: every language's balloon, to look at)
+  .venv\\Scripts\\python.exe -I -X utf8 tests\\languages_test.py --check-lettering  (font checks only; no skips)
 """
 import contextlib
 import io
@@ -633,6 +634,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tiles = lettering(Path(tmp))
     without_raqm()
+    if sys.argv[1:] == ["--check-lettering"]:
+        # A partial font installation must not produce a passing Windows setup check.
+        print(f"Lettering: {len(tiles)}/{len(languages.LANGS)} targets, skipped {skipped}, failed {fails}")
+        return int(bool(fails or skipped) or len(tiles) != len(languages.LANGS))
     asking()
     leaks()
     naming()
