@@ -172,6 +172,29 @@ def distinct_readings():
     print("  ok   separate readings survive broad and partial unions in either order; duplicates still merge")
 
 
+def close_readings():
+    # The second detector picked up trailing punctuation 16 px beyond the first
+    # crop. A fractional box overlap must neither drop it nor reassign a logo.
+    line, logo = [28, 49, 146, 78], [175, 49, 295, 78]
+    glyph = np.zeros((160, 310), bool)
+    glyph[52:75, 35:145:10] = True
+    glyph[52:68, 162:168] = glyph[71:75, 162:168] = True
+    glyph[52:75, 176:185] = True
+    page = np.where(glyph[:, :, None], 10, 255).astype(np.uint8).repeat(3, 2)
+    for stop in (175, 175.01, 176):
+        for order in ((line, logo), (logo, line)):
+            det = {"koharu": [{"cls": "text", "box": b} for b in order],
+                   "ogkalu": [{"cls": "text_free", "box": [28, 49, stop, 78]}]}
+            regions = erase.merged_boxes(det, union=True, glyph=glyph)
+            for r in regions:
+                r["box_i"] = list(map(round, r["box"]))
+                r["latin"] = r["box"] == logo
+            out, mask, _ = erase.ours(page, regions, glyph, [], None)
+            assert (out[:, :175] == 255).all() and mask[glyph & (np.arange(310) < 175)].all()
+            assert np.array_equal(page[:, 175:], out[:, 175:]) and not mask[49:78, 175:295].any()
+    print("  ok   a near-touch keeps the missed mark, not a single pixel of the next reading")
+
+
 def no_ink():
     # OCR can return a confident-looking reading of an entirely blank area.
     # Otsu should still recover a real mark with an empty segmenter mask.
@@ -234,6 +257,7 @@ if __name__ == "__main__":
     skipped()
     punctuation()
     distinct_readings()
+    close_readings()
     no_ink()
     gradient_sound()
     clipped_edges()

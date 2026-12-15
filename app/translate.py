@@ -886,10 +886,18 @@ def figures(line):
     Match full-width forms and a typographical minus too, without changing the text we actually letter."""
     # Normalize width only. Whole-line NFKC turns 2² into 22, and 1½ into 11⁄2.
     line = re.sub(r"[\uff01-\uffef]+", lambda m: unicodedata.normalize("NFKC", m[0]), line).replace("−", "-")
+
+    def starts_number(tail):
+        # A minus can precede a currency symbol or a fraction without its leading zero: −€25, −.5.
+        tail = tail.lstrip()
+        if tail and unicodedata.category(tail[0]) == "Sc":
+            tail = tail[1:].lstrip()
+        return tail[:1].isnumeric() or (tail.startswith((".", ",", "٫")) and tail[1:2].isdecimal())
+
     # Also keep literal numerals (Ⅳ, ½, ²), currency and maths symbols in any script.
-    parts = re.finditer(r"\d+|(?<=\d)[.,:/٫٬⁄](?=\d)|[%‰٪]|(\S)", line)
+    parts = re.finditer(r"\d+|[.,٫](?=\d)|(?<=\d)[:/٬⁄](?=\d)|[%‰٪]|(\S)", line)
     return [m[0] for m in parts if not m[1] or unicodedata.category(m[1]) in ("Nl", "No", "Sc", "Sm")
-            or (m[1] in "-–" and line[m.end():].lstrip()[:1].isnumeric())]
+            or (m[1] in "-–" and starts_number(line[m.end():]))]
 
 
 def shorten_page(stem, entry, layout, keep=()):

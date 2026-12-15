@@ -109,11 +109,21 @@ def merged_boxes(det, union=False, glyph=None):
                 # A wide box can cover distinct readings, e.g. a logo and dialogue. Growing
                 # even partway into another crop erases its letters or lends its sound-effect
                 # flag to the dialogue. Still merge duplicate hits and check for unread text.
-                if grown != old and any(inter(grown, other) > inter(old, other) and not overlaps(old, other)
-                                        for other in existing):
-                    continue
-                b["box"] = grown
-                b["src"] = "union"
+                for other in existing:
+                    if inter(grown, other) <= inter(old, other) or overlaps(old, other):
+                        continue
+                    # A near-touch (same <2 px tolerance as deduplication below) must not
+                    # cost the whole extension. Stop at the neighbour, in either axis.
+                    for lo, hi in ((0, 2), (1, 3)):
+                        if old[hi] <= other[lo] and grown[hi] - other[lo] < 2:
+                            grown[hi] = other[lo]
+                        elif other[hi] <= old[lo] and other[hi] - grown[lo] < 2:
+                            grown[lo] = other[hi]
+                    if inter(grown, other):
+                        break  # more than a near-touch: retain the original reading
+                else:
+                    b["box"] = grown
+                    b["src"] = "union"
         line = glyph is not None and unread_line(x["box"], [b["box"] for b in hits], [b["box"] for b in boxes],
                                                  ono, glyph)
         if line:
