@@ -660,6 +660,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
     log = []
     pending = []  # (full-page mask, log indices, area) of regions over art (LaMa / FLUX / OSOR)
     gray_full = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    neighbours = [*skipped, *protected, *(r["box_i"] for r in regions if r.get("latin") or r.get("sfx"))]
     for r in regions:
         x0, y0, x1, y1 = r["box_i"]
         if r.get("latin"):  # already in the target script (e.g. "HAPPY", a logo, a copyright line): keep it
@@ -673,13 +674,30 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
         bx = np.zeros(img.shape[:2], bool)
         bx[max(0, y0 - pad - WY0):y1 + pad - WY0, max(0, x0 - pad - WX0):x1 + pad - WX0] = True
         g = glyph[win] & bx
+        # Padding can pick up a label even when the box itself is blank. Ignore the neighbour's
+        # glyphs as evidence for this reading, but keep any overlap inside the actual text box.
+        adjacent = False
+        inside = np.s_[y0 - WY0:y1 - WY0, x0 - WX0:x1 - WX0]
+        if neighbours and np.count_nonzero(g[inside]) < 15:
+            for box in neighbours:
+                left, top, right, bottom = map(round, box)
+                if (left < x1 + pad and right > x0 - pad and top < y1 + pad and bottom > y0 - pad
+                        and not (x0 <= left and right <= x1 and y0 <= top and bottom <= y1)):
+                    adjacent = True
+                    g[max(0, top - WY0):bottom - WY0, max(0, left - WX0):right - WX0] = False
+            if adjacent:
+                g[inside] = glyph[y0:y1, x0:x1]
         has_glyph = g.sum() >= 15
         if not has_glyph:  # segmenter missed it: Otsu inside the box, minority class = text
             sub = gray_full[y0:y1, x0:x1]
             _, th = cv2.threshold(sub, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             t = th == 0 if (th == 0).mean() < 0.5 else th > 0
+            if adjacent and not t.any():  # don't rediscover the same label as stray punctuation
+                log.append({"box": r["box_i"], "method": "keep-no-ink", "grow_px": 0, "ring_std": 0,
+                            "in_bubble": False, "ocr": r.get("ocr")})
+                continue
             g = np.zeros_like(bx)
-            g[y0 - WY0:y1 - WY0, x0 - WX0:x1 - WX0] = t
+            g[inside] = t
         # bubble that owns this text
         bub = None
         for bm in bubbles:

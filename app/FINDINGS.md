@@ -3862,6 +3862,21 @@ The app still uses the same OCR engines, translation models and normal request c
   The two [CPU replays](benchmarks/results/fast_cpu_replay.md) hold model outputs fixed,
   and the [artwork report](benchmarks/results/fast_art.md) lists remaining misses.
 
+## Fast mode review (2026-12-15)
+
+On a synthetic page with three rows in one saved line, the new grouping split off the last row.
+Edit text lost that row on export when the translation was empty. Moving all the crops with their
+script block restores all three rows exactly in the CBZ. Both Edit text commands see the same box
+(`tests/keep_source_test.py`).
+
+On white paper a kept label two pixels from a blank box could give the box enough ink to accept
+a phantom OCR reading. Erase revision 8 ignores the label as evidence in the padding. The blank
+box now has an empty erase mask, and a real letter missed by the segmenter still erases in the
+same position (`tests/erase_preserve_test.py`).
+
+Both mocked translators could shorten 3千円 to 3円. The check now keeps tens, hundreds and
+thousands in Japanese and Chinese, and in Korean amounts in won (`tests/translation_fidelity_test.py`).
+
 ## Open items
 1. Translation step (DeepSeek): per-block text from the automatic grouping, both OCR readings for ZH/KO, and
    a shorter rewrite for blocks flagged `tight`, with the space as a character budget. A one-word block
