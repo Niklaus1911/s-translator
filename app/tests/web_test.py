@@ -152,7 +152,15 @@ def synthetic_edit(b, pc, jobs):
     shutil.copytree(source, job)
     ch = b.post("/api/add", {"root": 0, "paths": [raw.name]})["state"]["chapters"][-1]
     endpoint = f"/api/chapter/{ch['id']}"
-    wait("editable CBZ", lambda: b.get(endpoint + "/pages")["can_edit"])
+
+    def ready():
+        # can_edit means the job exists, not that a freshly copied final image has settled.
+        # The browser only enables Edit Text for a page with its own edit flag.
+        view = b.get(endpoint + "/pages")
+        return (view["can_edit"] and len(view["pages"]) == 2 and
+                all(p["edit"] and p["kind"] == "translated" for p in view["pages"]))
+
+    wait("both CBZ pages translated and editable", ready)
     got = b.get(endpoint + "/balloons/2")
     block = got["balloons"][0]["blocks"][0]
     assert got["fixes"] == 1 and block["fix"] is None  # only the first page was fixed
