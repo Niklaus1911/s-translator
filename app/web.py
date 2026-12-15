@@ -521,6 +521,9 @@ class Library:
         for label, paths, stem, folder in todo:
             ch = WebChapter(label, paths, stem, folder, {**opts, "out_dir": self.out_dir_for(folder, paths)},
                             upload=upload)
+            if languages.too_long(ch.out):
+                msgs.append(f"{label}: its translation's file name would be too long")
+                continue
             if browse_root is not None and ch.out.is_symlink() and not ch.out.resolve().is_relative_to(browse_root):
                 msgs.append(f"{label}: its translation links outside the browsable folder")
                 continue

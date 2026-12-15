@@ -7,6 +7,7 @@ traditional characters. Not offered: Thai, Khmer and Burmese, whose words are no
 word splitter), and Mongolian's traditional script (written top to bottom) (FINDINGS, "Other languages than
 English").
 """
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -167,7 +168,16 @@ def ours(path):
 def stranger(path, code):
     """A file where a translation into a language the app reads would go, and that isn't one of ours: someone's raw
     named ch.ja.cbz beside ch.cbz. Never written over, never taken for the translation."""
-    return code in READ_FROM and Path(path).exists() and not ours(path)
+    try:
+        there = Path(path).exists()
+    except OSError:  # (a name too long to be there)
+        return False
+    return code in READ_FROM and there and not ours(path)
+
+
+def too_long(path):
+    """Whether a translation's file name, or the temp file written beside it (.part), passes 255 bytes."""
+    return len(os.fsencode(Path(path).name + ".part")) > 255
 
 
 def _renameat2(old, new, flags):
@@ -183,20 +193,20 @@ def _renameat2(old, new, flags):
         raise OSError(e, os.strerror(e))
 
 
-def publish(tmp, out, code, shown=None):
+def publish(tmp, out, code, shown=None, kept="the translation is kept in its .part file"):
     """Put a finished CBZ (tmp) in place as out without ever writing over, or deleting, someone's file. It is first
     renamed to a short staging name of its own that no cleanup removes; then, where no file is, renamed to out by a
     rename that fails if one turned up meanwhile; where one is, swapped with it, and if the one that was there isn't
     ours (a raw: stranger), swapped back. Whatever ends up under the staging name and isn't ours stays there (the error
     says so), never deleted. FileExistsError when out isn't ours, or this file system can't do these renames (then
-    nothing is replaced: another output folder will do). shown: the output's name in messages (--private: none)."""
+    nothing is replaced: another output folder will do). shown: the output's name in messages (--private: none);
+    kept: what the messages say of the translation when it isn't put in place (reletter.py deletes its temp file)."""
     import errno
     import os
     import secrets
     unsupported = (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.ENOTSUP)
     out, shown = Path(out), shown or Path(out).name
     stage = out.with_name(f".s-translator-{secrets.token_hex(4)}.incoming")
-    kept = "the translation is kept in its .part file"
     os.rename(tmp, stage)
     try:
         _renameat2(stage, out, 1)  # RENAME_NOREPLACE

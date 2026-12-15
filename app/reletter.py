@@ -158,7 +158,8 @@ def page(job, stem, out_cbz, changes):
         edits.save(job, fixes)
         try:
             if target in languages.READ_FROM:  # (a raw named like the translation may have turned up meanwhile)
-                languages.publish(part, out_cbz, target)
+                languages.publish(part, out_cbz, target,
+                                  kept="the fix is saved: Letter again or Translate again puts it in")
             else:
                 os.replace(part, out_cbz)
             os.replace(tmp, final)

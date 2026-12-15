@@ -404,8 +404,8 @@ function chapter(id) {
   return app.state && app.state.chapters.find(c => c.id === id);
 }
 async function act(id, key) {
-  await ui.settings.flush();  // (the settings just chosen first: a chapter started now runs with them)
-  return api("POST", `/api/chapter/${id}/${key}`);
+  if (key === "resume" || key === "again") await ui.settings.flush();  // (the settings just chosen first: a chapter
+  return api("POST", `/api/chapter/${id}/${key}`);                      // started now runs with them; Stop waits not)
 }
 function badge() {
   const el = h("span", {class: "badge"}, h("i"), h("span"));
@@ -551,18 +551,25 @@ async function clearFinished() {
 
 // --- the settings (for new chapters, and every chapter not started yet)
 function buildSettings() {
-  const st = {pending: {}, timer: null, sending: null};
-  st.flush = () => {  // (what was just chosen goes to the PC now: Translate never runs with the settings before it)
+  const st = {pending: {}, timer: null, chain: Promise.resolve()};
+  // what was just chosen goes to the PC now, one save after another; a save the PC refused keeps its choices
+  // (sent again next time) and fails the promise, so Translate never starts with the settings before them
+  st.flush = () => {
     clearTimeout(st.timer);
     const p = st.pending;
     st.pending = {};
-    if (Object.keys(p).length) st.sending = api("POST", "/api/options", p).catch(tell);
-    return st.sending || Promise.resolve();
+    if (Object.keys(p).length) {
+      st.chain = st.chain.catch(() => {}).then(() => api("POST", "/api/options", p)).catch(e => {
+        st.pending = {...p, ...st.pending};
+        throw e;
+      });
+    }
+    return st.chain;
   };
   const send = patch => {
     Object.assign(st.pending, patch);
     clearTimeout(st.timer);
-    st.timer = setTimeout(st.flush, 350);
+    st.timer = setTimeout(() => st.flush().catch(tell), 350);
   };
   const tile = (mode, name, a, b) => h("button", {type: "button", class: "tile", onclick: () => send({mode})},
     h("b", {text: name}), h("span", {text: a}), h("span", {text: b}));

@@ -328,6 +328,9 @@ def strangers(tmp):
     a = chapters.Chapter("ch.cbz", [str(tmp / "ch.cbz")], "ch", tmp, opts)
     b = chapters.Chapter("ch.ja.cbz", [str(raw)], "ch.ja", tmp, opts)
     c = chapters.Chapter("x.cbz", [str(tmp / "x.cbz")], "x", tmp, opts)
+    longer = chapters.Chapter("x", [str(tmp / ("m" * 244 + ".cbz"))], "m" * 244, tmp, {**opts, "target": "zh-Hant"})
+    expect("the apps: a translation whose file name would be too long is refused, not an error",
+           "too long" in (chapters.out_problem(longer, [longer]) or ""))
     expect("the apps: ch.cbz into Japanese clashes with the chapter ch.ja.cbz, and alone with the raw itself",
            "ch.ja.cbz" in (chapters.out_problem(a, [a, b]) or "") and "ch.cbz" in (chapters.out_problem(b, [a, b]) or "")
            and "isn't one of our translations" in (chapters.out_problem(a, [a]) or "")
@@ -338,6 +341,11 @@ def strangers(tmp):
     Image.new("RGB", (64, 64), "white").save(pages / "001.png")
     expect("the pipeline refuses to write over it (exit 2, before any GPU work)",
            exit_of(pipeline.main, [str(pages), "--job", str(tmp / "j"), "--to", "ja", "-o", str(raw)]) == 2)
+    script = tmp / "fr.json"
+    script.write_text(json.dumps({"001": {"lang": "fr", "blocks": [], "skipped": []}}))
+    expect("the pipeline refuses a --script in another language than --to (before touching any job)",
+           exit_of(pipeline.main, [str(pages), "--job", str(tmp / "js"), "--to", "ja", "--script", str(script)]) == 2
+           and not (tmp / "js").exists())
     said = io.StringIO()
     try:
         with contextlib.redirect_stdout(said):
@@ -522,6 +530,32 @@ def runner_jobs(tmp):
            (root / "outbox" / "x.ja.cbz").read_bytes() == b"another job's translation"
            and (root / "outbox" / "x.ja.report.txt").read_text().startswith("ch.cbz\noutput: x.ja.cbz")
            and new.exists() and "no output (refused" in new.read_text())
+    # a name too long for its translation's (and its report's temp file) gets a short numbered one, never a stall
+    long_cbz = root / "inbox" / ("n" * 244 + ".cbz")
+    long_cbz.write_bytes(b"pk, long")
+    (root / "inbox" / ("n" * 244 + ".json")).write_text('{"to": "zh-Hant"}')
+    sp.Popen = Done
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            runner.run_job(root, long_cbz)
+    finally:
+        sp.Popen = popen
+    expect("the runner: a name too long for its translation's gets a short one (no stall)",
+           (root / "outbox" / "inbox file (1).zh-Hant.report.txt").exists())
+    # settings beside an archive that can't be read or moved stay where they are: the archive still goes on
+    a_cbz, a_json = root / "inbox" / "one.cbz", root / "inbox" / "one.json"
+    a_cbz.write_bytes(b"pk")
+    a_json.write_text("{}")
+    (root / "inbox" / "one.zip").write_bytes(b"pk")
+    a_json.chmod(0)
+    try:
+        runner.move_aside(a_cbz, root / "failed")
+        moved = not a_cbz.exists()
+    except OSError:
+        moved = False
+    finally:
+        a_json.chmod(0o600)
+    expect("the runner: an archive goes on even when its settings file can't be read", moved)
     expect("the runner's reports: English's as before, another language's with its code",
            runner.report_of(tmp / "ch.en.cbz", "en").name == "ch.report.txt"
            and runner.report_of(tmp / "ch.ja.cbz", "ja").name == "ch.ja.report.txt")

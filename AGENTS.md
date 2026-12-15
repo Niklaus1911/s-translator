@@ -222,8 +222,13 @@ file is the rules and the working habits that aren't obvious from the code.
   settings' types (and a file that can't be read, or a name too long for its translation's); a chapter's that can't
   be used go to `failed/` with a report, a bad `runner.json` stops it; each
   language of a file is a job of its own (`job_id`, `report_of`; the report's name is taken when the output's is,
-  with a `job:` line that a resumed job checks; a refused job, exit 2 or 5, gets its report). The runner takes `"to"`. Test: `tests/languages_test.py` (no GPU, no network, ~2 s: all 35 lettered on a test page, the prompts per
-  target, the leaks, names, job and file names).
+  with a `job:` line that a resumed job checks; a refused job, exit 2 or 5, gets its report). The runner takes
+  `"to"`. `pipeline.py` run by hand keeps another language's jobs in `out/jobs-CODE/` (English's in `out/jobs/`), and
+  refuses a `--script` in another language than `--to`. A translation whose file name (with `.part`) would pass 255
+  bytes is refused (`languages.too_long`); the runner names such an output `inbox file (N)`. The web app sends the
+  settings just chosen, one save after another, before Translate, Resume or Translate again, and starts nothing when
+  a save was refused. Test: `tests/languages_test.py` (no GPU, no network, ~3 s: all 35 lettered on a test page, the
+  prompts per target, the leaks, names, job and file names, publishing, the runner's names and reports).
 - Text boxes: `make_crops.merged_boxes` gives the boxes to read (`crop_page`) and, with `union=True`, to erase
   (`erase_page`): Koharu's text boxes, and ogkalu's where no box covers them. With the page's glyph mask, a covered
   ogkalu box of which a part is in no box (`unread_line`: a line of which Koharu boxed one end) is the box, in

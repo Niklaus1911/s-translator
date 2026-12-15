@@ -447,6 +447,9 @@ def main(argv):
     for k, (label, paths, stem, folder) in enumerate(todo, 1):
         name = f"chapter {k}" if args.private else label
         out = output_path(stem, folder, args.out, args.out_dir, args.to)
+        if languages.too_long(out):
+            over.append(f"{name}'s translation's file name would be too long (-o names it)")
+            continue
         if out.resolve() in given:  # (a raw named ch.ja.cbz beside ch.cbz going into Japanese: never written over)
             over.append(f"{name}'s translation would be written over " + (
                 f"chapter {given[out.resolve()]}'s input" if args.private else str(out))

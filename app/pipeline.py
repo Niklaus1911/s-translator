@@ -909,10 +909,18 @@ def main(argv):
         ap.error("--flux-steps is FLUX's setting; it applies to --mode quality (or --art flux)")
     local = a.translator == "hymt" and not a.script
     name = Path(a.inputs[0]).stem if len(a.inputs) == 1 else "job"
-    # (each language a job of its own: English's keeps its name, another's would start it over)
-    job = Path(a.job) if a.job else ROOT / "out" / "jobs" / (name if target.code == "en" else f"{name}-{target.code}")
+    # (each language its own jobs: English's where they always were, another's in a folder of its own, out/jobs-fr/,
+    # so no chapter's name can make one language's job another's)
+    job = Path(a.job) if a.job else ROOT / "out" / ("jobs" if target.code == "en" else f"jobs-{target.code}") / name
     out_cbz = Path(a.out) if a.out else job / f"{name}{languages.suffix(target.code)}.cbz"
     shown = "the output file" if a.private else out_cbz.name  # (--private: no chapter's name in the console)
+    if a.script:  # (a finished translation in another language would be lettered and marked as this one)
+        try:
+            langs = {e.get("lang", "en") for e in json.loads(Path(a.script).read_text()).values() if isinstance(e, dict)}
+        except (OSError, ValueError, AttributeError) as e:
+            ap.error(f"--script can't be read ({type(e).__name__})")
+        if langs - {target.code}:
+            ap.error(f"--script is a translation into {', '.join(sorted(langs))}, not {target.code} (--to)")
     if languages.stranger(out_cbz, target.code):  # (a raw named like the translation: never written over)
         print(f"FAILED: {shown} is there and isn't one of our translations: -o names the output elsewhere",
               file=sys.stderr)
@@ -1413,7 +1421,7 @@ def main(argv):
         try:
             languages.publish(tmp_cbz, out_cbz, target.code, shown)
         except FileExistsError as e:
-            print(f"FAILED: {e}", file=sys.stderr)
+            say(f"FAILED: {e}")  # (on the console, --private or not: it says where each file is)
             sys.exit(2)
     else:
         os.replace(tmp_cbz, out_cbz)
@@ -1440,7 +1448,7 @@ def main(argv):
     durable_write(job / "progress" / "_complete", str(out_cbz))
     status.close()
     say(f"\n{n} pages in {total:.1f} s ({total / max(1, n):.1f} s/page){' (resumed)' if resumed else ''}; "
-        f"{len(failed)} failed, {kept} kept untranslated; wrote {out_cbz}")
+        f"{len(failed)} failed, {kept} kept untranslated; wrote {shown if a.private else out_cbz}")
     if retried:
         from collections import Counter
         say("  retried with safer settings: " + ", ".join(f"{k} x{c}" for k, c in Counter(retried.values()).items()))

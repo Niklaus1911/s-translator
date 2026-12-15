@@ -214,7 +214,10 @@ def move_aside(src, folder):
                             and f.is_file() for f in src.parent.iterdir())
     shutil.move(str(src), str(dst))
     if paired:
-        (shutil.copy2 if shared else shutil.move)(str(side), str(dst.with_suffix(".json")))
+        try:
+            (shutil.copy2 if shared else shutil.move)(str(side), str(dst.with_suffix(".json")))
+        except OSError:  # (settings that can't be read or moved stay where they are: the archive has gone on)
+            pass
     return dst
 
 
@@ -273,9 +276,16 @@ def run_job(root, cbz):
         elif not mine:  # (a job from before reservations, nothing in the way: its names taken now)
             write_whole(rep, f"{cbz.name}\nnot finished yet\njob: {jid}\n")
     if out is None:
-        out, k = root / "outbox" / f"{cbz.stem}{end}", 2
+        def fits(name):  # (its .part file and its report's temp file within the file system's 255 bytes)
+            return max(len(os.fsencode(name + ".part")),
+                       len(os.fsencode(report_of(Path(name), s["to"]).name + ".tmp"))) <= 255
+
+        def name_for(k):  # (numbered from 2; a name too long for that gets a short one)
+            name = f"{cbz.stem}{end}" if k == 1 else f"{cbz.stem} ({k}){end}"
+            return name if fits(name) else f"inbox file ({k}){end}"
+        out, k = root / "outbox" / name_for(1), 2
         while out.exists() or report_of(out, s["to"]).exists():  # an earlier job's output, or report, stays
-            out, k = root / "outbox" / f"{cbz.stem} ({k}){end}", k + 1
+            out, k = root / "outbox" / name_for(k), k + 1
         (root / "outbox").mkdir(exist_ok=True)
         # (its report is written now, so the name is taken: a later job never picks it, even while this one waits
         # to resume; report() writes the outcome over it)
@@ -363,11 +373,19 @@ def main(argv):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     log(root, f"runner started on {root}")
-    seen, waiting = {}, False
+    seen, waiting, skipped = {}, False, set()
+
+    def aside(cbz, folder):  # (one that can't be moved stays in the inbox, skipped until the runner starts again)
+        try:
+            move_aside(cbz, root / folder)
+        except OSError as e:
+            log(root, f"an inbox file can't be moved to {folder}/ ({e.strerror or e}): skipped until the runner "
+                      "starts again")
+            skipped.add(cbz)
     while not STOP["now"]:
-        todo = ready_inputs(root / "inbox", seen)
+        todo = [f for f in ready_inputs(root / "inbox", seen) if f not in skipped]
         if not todo:
-            if a.once and not any(f.suffix.lower() in (".cbz", ".zip") and f.is_file()
+            if a.once and not any(f.suffix.lower() in (".cbz", ".zip") and f.is_file() and f not in skipped
                                   for f in (root / "inbox").iterdir()):
                 break
             time.sleep(3)
@@ -386,13 +404,13 @@ def main(argv):
             ok = zipfile.is_zipfile(cbz) and check_inputs([cbz]) is None and zipfile.ZipFile(cbz).testzip() is None
         except InputRefused as e:
             log(root, f"an inbox file was refused ({e}); moved to failed/")
-            move_aside(cbz, root / "failed")
+            aside(cbz, "failed")
             continue
         except (OSError, zipfile.BadZipFile):
             ok = False
         if not ok:
             log(root, "an inbox file is not a readable CBZ/ZIP; moved to failed/")
-            move_aside(cbz, root / "failed")
+            aside(cbz, "failed")
             continue
         try:  # (settings that can't be used never get better by trying again: not a job's attempt)
             settings(root)
@@ -400,10 +418,7 @@ def main(argv):
             log(root, f"runner.json can't be used ({e}); the runner stops: fix it, then start it again")
             break
         try:
-            to = settings(root, cbz)["to"]
-            # (the longest name it may need, a numbered report's temp file, must fit the file system's 255 bytes)
-            if len(os.fsencode(f"{cbz.stem} (99){languages.suffix(to)}.report.txt.tmp")) > 255:
-                raise ValueError("its name is too long for its translation's name")
+            settings(root, cbz)
         except (ValueError, OSError) as e:  # (OSError: a name too long for even its settings file's)
             try:
                 rep, k = root / "outbox" / f"{cbz.stem}.report.txt", 2
@@ -415,7 +430,7 @@ def main(argv):
             except OSError:  # (a name too long even for that: the log says it, and the file still moves on)
                 where = "no report: its name is too long"
             log(root, f"an inbox file's settings can't be used; moved to failed/ ({where})")
-            move_aside(cbz, root / "failed")
+            aside(cbz, "failed")
             continue
         try:
             # an s-translator command may be translating right now

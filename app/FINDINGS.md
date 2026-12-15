@@ -3635,6 +3635,34 @@ problems, each fixed:
     file, or in place with the other file under the staging name.
   - With `--private` they name no chapter.
 
+**A seventh look** (the owner: one more round, then merge): 3 of those fixes were complete, and 8 problems were
+left, each fixed:
+- **The web app's settings, again.** A save the PC refused (a glossary that can't be used, sent with "offline") was
+  taken as done, so Translate started with the settings before it. Two saves could also overlap.
+  - Saves now go one after another.
+  - A refused save keeps its choices, to be sent again.
+  - Translate, Resume and Translate again start nothing until the settings are saved.
+  - Stop no longer waits for them.
+- **`pipeline.py`'s job folders:** an English `book-fr.cbz` and a French `book.cbz` shared `out/jobs/book-fr`. Other
+  languages now have folders of their own, `out/jobs-fr/book`, which no name can reach.
+- **The runner:**
+  - Settings that two archives share and that can't be read stopped it, when moving them. Now settings that can't be
+    moved stay where they are, and an archive that can't be moved is skipped until the runner starts again.
+  - A name whose numbered translation (100 and up) would pass 255 bytes stalled it. Every candidate name is checked
+    now, and one that doesn't fit gets a short one, `inbox file (N).CODE.cbz`.
+- **A long name in another language:** "Traditional Chinese" made a 244-byte name pass 255 bytes and broke both apps'
+  lists. Such a translation is refused, with the reason, when adding, following or applying settings, and by the
+  command.
+- **`--script` in another language than `--to`** was lettered and marked as the wrong language. It is refused now,
+  before any job is touched.
+- **`--private`:** a failure at publishing goes to the console, saying where each file is, and the last line names
+  no file. Edit text's message no longer points at a temp file it deletes: the fix is saved, and Letter again puts it
+  in.
+- **Tested:**
+  - the runner's long names, and archives sharing settings that can't be read, with `--once`;
+  - the long-name refusal, and the `--script` refusal;
+  - 95 checks in all.
+
 **FriBiDi stays a distro library** (the owner, 2026-12-15): the one exception to "nothing from the distro" besides
 the GPU driver and glibc.
 
