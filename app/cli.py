@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 from pipeline import IMAGE_EXT, sha256_of  # noqa: E402
 import languages  # noqa: E402
 import runtime_os  # noqa: E402
-from runner import GpuLock, Stopped, die_with_parent, last_refusal, system_log  # noqa: E402
+from runner import GpuLock, Stopped, die_with_parent, last_refusal, output_stamp, system_log  # noqa: E402
 
 PY = runtime_os.PYTHON
 # tests: a stand-in for pipeline.py that needs no GPU (tests/fake_pipeline.py, used by tests/gui_test.py)
@@ -364,14 +364,25 @@ def run_chapter(i, total, label, paths, out, args, say):
             say(f"  reusing the pages read and erased on {when}; translating again")
         elif resume:
             say("  resuming where it stopped")
+        # A Windows reader can deny replacement. An uncaught exception also returns 1 (like a partial
+        # translation), so don't report an old file as newly written or discard a recoverable cache.
+        try:
+            before = output_stamp(out)
+        except OSError:
+            say("  FAILED: cannot inspect the existing output. Close it in other programs and retry.")
+            return 2
         with system_log(jobs / f"{job.name}.sys"):
             # a finished chapter run again gets a new translation (--retranslate)
             code = run(cmd + (["--resume"] if resume else []) + (["--retranslate"] if finished else []))
             if code == 3:  # the job folder holds another eraser or private setting: this chapter starts over
                 say("  the job folder holds other settings: starting this chapter over")
                 code = run(cmd)
+        try:
+            published = output_stamp(out) if code in (0, 1) else None
+        except OSError:
+            published = None
     sm, fails = summary(job)
-    if code in (0, 1) and out.exists():
+    if published is not None and published != before:
         kept = sm["kept_untranslated"] if sm else 0
         where = shown if args.private else str(out)
         details = (f"  ({sm['pages']} page{'s' if sm['pages'] != 1 else ''}, {sm['total_s'] / 60:.1f} min"
@@ -392,7 +403,8 @@ def run_chapter(i, total, label, paths, out, args, say):
     if code == 2 and (why := last_refusal(log)):  # (a raw where the translation goes, a folder that can't take it)
         say(f"  REFUSED: {why}" + ("" if why.endswith(".") else "."))
         return 2
-    say(f"  FAILED (pipeline exit {code}); run the same command again to retry from where it stopped. Log: {log}")
+    reason = "no new archive published; close any open copy" if code in (0, 1) else f"pipeline exit {code}"
+    say(f"  FAILED ({reason}); run the same command again to retry from where it stopped. Log: {log}")
     if not args.private and log.exists():
         for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]:
             say(f"    | {line}")

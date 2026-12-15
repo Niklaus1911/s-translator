@@ -165,16 +165,34 @@ def main():
     name = gui.server_name(state)
     win.serve(name)
     assert win.server.isListening(), win.server.errorString()
-    assert gui.hand_over(name, [str(ch6)])
+    # A Windows pipe write may wait for the server to read it. Like a real second launch, the
+    # client must not block the very event loop that needs to accept the connection.
+    class Client(QtCore.QThread):
+        def __init__(self, invalid=False):
+            super().__init__()
+            self.invalid, self.ok = invalid, False
+
+        def run(self):
+            if not self.invalid:
+                self.ok = gui.hand_over(name, [str(ch6)])
+                return
+            sock = QtNetwork.QLocalSocket()  # a hand-over that isn't a list of paths is ignored
+            sock.connectToServer(name)
+            if sock.waitForConnected(2000) and sock.write(b"[1, 2]") == 6:
+                self.ok = not sock.bytesToWrite() or sock.waitForBytesWritten(2000)
+                sock.disconnectFromServer()
+
+    def send(invalid=False):
+        client = Client(invalid)
+        client.start()
+        wait(app, "the second launch", client.isFinished)
+        assert client.ok
+
+    send()
     wait(app, "the handed-over chapter", lambda: len(win.chapters) == 3)
     assert win.chapters[-1].label == "ch6"
     win.remove(win.chapters[-1])
-    sock = QtNetwork.QLocalSocket()  # a hand-over that isn't a list of paths is ignored
-    sock.connectToServer(name)
-    assert sock.waitForConnected(2000)
-    sock.write(b"[1, 2]")
-    sock.waitForBytesWritten(2000)
-    sock.disconnectFromServer()
+    send(invalid=True)
     for _ in range(20):
         app.processEvents()
         time.sleep(0.02)

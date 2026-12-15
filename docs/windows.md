@@ -57,7 +57,7 @@ From the checkout in PowerShell or Command Prompt:
 - The first command adds a Start Menu shortcut for your account. You can also double-click
   `s-translator-gui.cmd` to start the app directly.
 - The sample uses the included Pepper&Carrot pages and writes `samples\color\pages.en.cbz`. Quote paths
-  with spaces. Pass multiple files as separate arguments, rather than relying on a shell to expand `*.cbz`.
+  with spaces. Pass multiple files separately or use a pattern such as `".\Vol 1\*.cbz"`; the CLI expands it.
 - The web app listens on this PC by default. Only use `--lan` on a trusted network; if Windows asks,
   allow private networks only.
 - The runner processes the inbox under `%USERPROFILE%\s-translator-jobs` and exits when empty with

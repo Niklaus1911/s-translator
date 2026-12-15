@@ -30,6 +30,10 @@ dependencies = [
 
 [tool.uv]
 package = false
+# supervision requests the GUI cv2 wheel, but albumentations already installs the same module
+# headless. Keep the existing Linux stack; on Windows use a single cv2 that doesn't require
+# Media Foundation (absent on Windows N). The app uses Qt for the UI, never OpenCV's GUI.
+override-dependencies = ["opencv-python>=4.5.5.64; sys_platform == 'linux'"]
 environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sys_platform == 'win32' and platform_machine == 'AMD64'",

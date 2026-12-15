@@ -149,34 +149,25 @@ class Desktop(unittest.TestCase):
         win.close()
 
     def test_shortcut(self):
-        # WSH writes only to a private fixture folder. On Linux inspect the command without launching it.
+        # Write only to a private fixture folder. On Linux inspect the arguments without invoking COM.
         programs = self.root / "Programs"
         script = self.root / "gui.py"
         script.write_text("", encoding="utf-8")
         if runtime_os.WINDOWS:
             link = gui_windows.install_shortcut(script, gui.ICON, self.root, programs)
             self.assertTrue(link.is_file())
-            shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-            code = """
-                $ErrorActionPreference = 'Stop'
-                $ws = New-Object -ComObject WScript.Shell
-                $link = $ws.CreateShortcut($env:ST_LINK)
-                if ($link.TargetPath -ne $env:ST_TARGET -or $link.Arguments -ne $env:ST_ARGS) { exit 1 }
-            """
-            env = {**os.environ, "ST_LINK": str(link), "ST_TARGET": str(runtime_os.PYTHON.with_name("pythonw.exe")),
-                   "ST_ARGS": subprocess.list2cmdline([*runtime_os.PY_FLAGS, str(script)])}
-            subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", code], env=env, check=True,
-                           timeout=30)
+            info = gui.QtCore.QFileInfo(str(link))  # Qt independently resolves the native shortcut
+            self.assertTrue(info.isShortcut())
+            self.assertEqual(Path(info.symLinkTarget()).resolve(), runtime_os.PYTHON.with_name("pythonw.exe").resolve())
+            args = subprocess.list2cmdline([*runtime_os.PY_FLAGS, str(script)])
+            self.assertIn(args.encode("utf-16-le"), link.read_bytes())
         else:
             (self.root / "pythonw.exe").touch()
-            with (patch.dict(os.environ, {"SystemRoot": str(self.tmp.name)}),
-                  patch.object(runtime_os, "PYTHON", self.root / "python.exe"),
-                  patch.object(runtime_os, "PY_FLAGS", ["-X", "utf8", "-I"]), patch.object(subprocess, "run") as run):
+            with (patch.object(runtime_os, "PYTHON", self.root / "python.exe"),
+                  patch.object(runtime_os, "PY_FLAGS", ["-X", "utf8", "-I"]), patch.object(gui_windows, "_save_link") as save):
                 link = gui_windows.install_shortcut(script, gui.ICON, self.root, programs)
-            env = run.call_args.kwargs["env"]
-            self.assertNotIn(TEXT, run.call_args.args[0][-1])
-            self.assertEqual(env["ST_ARGS"], f'-X utf8 -I "{script}"')
-            self.assertEqual(env["ST_TARGET"], str(self.root / "pythonw.exe"))
+            save.assert_called_once_with(link, self.root / "pythonw.exe", f'-X utf8 -I "{script}"',
+                                         self.root, self.root / "s-translator.ico")
         self.assertEqual(link, programs / "s-translator.lnk")
         self.assertFalse(gui.QtGui.QImage(str(self.root / "s-translator.ico")).isNull())
 

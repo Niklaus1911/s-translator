@@ -1,0 +1,29 @@
+name: Windows x64 real Fast vision
+
+# One initial Windows branch validation, otherwise manual: setup fetches ~3.6 GB of base assets in addition to the CPU runtime.
+on:
+  workflow_dispatch:
+  push:
+    branches: [dot/windows-11]
+    paths: ['.github/workflows/windows-vision.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  vision:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install and verify base assets without a translation key
+        shell: powershell
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture
+          .\setup.cmd --models=base
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\setup.cmd --check --verify --models=base
+      - name: Run real detection, Hayai OCR, LaMa and lettering with a supplied word
+        run: .\app\.venv\Scripts\python.exe -I -X utf8 app\tests\windows_vision_smoke.py --expect-device cpu

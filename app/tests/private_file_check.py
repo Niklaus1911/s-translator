@@ -10,11 +10,13 @@ def private_to_owner(path):
     shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     script = """
         $ErrorActionPreference = 'Stop'
-        $acl = Get-Acl -LiteralPath $env:S_TRANSLATOR_TEST_PATH
+        # Read directly via .NET Framework. A pwsh runner's PSModulePath can shadow Windows
+        # PowerShell's Microsoft.PowerShell.Security module and prevent Get-Acl from loading.
+        $acl = [System.IO.File]::GetAccessControl($env:S_TRANSLATOR_TEST_PATH)
         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
         $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
         if (-not $acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or
-            $rules[0].IdentityReference -ne $sid -or $rules[0].AccessControlType -ne 'Allow' -or
+            $rules[0].IdentityReference.Value -ne $sid.Value -or $rules[0].AccessControlType -ne 'Allow' -or
             $rules[0].FileSystemRights -ne 'FullControl') { exit 1 }
     """
     result = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", script],

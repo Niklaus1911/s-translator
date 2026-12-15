@@ -1,5 +1,4 @@
 """Windows-only desktop integration. No shell is ever given a chapter path or user-supplied code."""
-import os
 import subprocess
 from pathlib import Path
 
@@ -24,26 +23,51 @@ def install_shortcut(script, icon, data_dir, programs=None):
     reader.setScaledSize(QtCore.QSize(128, 128))
     if not reader.read().save(str(ico), "ICO"):
         raise OSError(f"Could not write the Start menu icon to {ico}")
-    # Windows PowerShell + WSH are built in. Keep paths (including quotes in the argument string)
-    # out of PowerShell syntax. No cmd.exe wrapper, terminal, policy changes or scripts on disk.
-    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    code = """
-        $ErrorActionPreference = 'Stop'
-        $ws = New-Object -ComObject WScript.Shell
-        $link = $ws.CreateShortcut($env:ST_LINK)
-        $link.TargetPath = $env:ST_TARGET
-        $link.Arguments = $env:ST_ARGS
-        $link.WorkingDirectory = $env:ST_WORKING
-        $link.IconLocation = $env:ST_ICON + ',0'
-        $link.Description = 'Translate manga chapters'
-        $link.Save()
-        if (-not (Test-Path -LiteralPath $env:ST_LINK -PathType Leaf)) { throw 'Shortcut not written' }
-    """
     args = subprocess.list2cmdline([*runtime_os.PY_FLAGS, str(script)])
-    env = {**os.environ, "ST_LINK": str(link), "ST_TARGET": str(pythonw), "ST_ARGS": args,
-           "ST_WORKING": str(script.parent), "ST_ICON": str(ico)}
-    subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", code], env=env, check=True, timeout=30)
+    _save_link(link, pythonw, args, script.parent, ico)
     return link
+
+
+def _save_link(path, target, args, working, icon):
+    """Use IShellLinkW, not WScript.Shell: WSH replaces non-ANSI path characters with question marks."""
+    import ctypes as c
+    from ctypes import wintypes as w
+    from uuid import UUID
+
+    ole = c.WinDLL("ole32")
+
+    def guid(prefix):
+        raw = UUID(prefix + "-0000-0000-c000-000000000046").bytes_le
+        return (c.c_ubyte * 16).from_buffer_copy(raw)
+
+    def check(hr):
+        if hr < 0:
+            raise c.WinError(hr)
+
+    def call(obj, slot, types=(), *values):
+        # Vtable indices from ShObjIdl_core.h (IShellLinkW) and ObjIdl.h (IPersistFile).
+        table = c.cast(obj, c.POINTER(c.POINTER(w.LPVOID))).contents
+        method = c.WINFUNCTYPE(c.c_long, w.LPVOID, *types)(table[slot])
+        check(method(obj, *values))
+
+    link, persist = w.LPVOID(), w.LPVOID()
+    check(ole.CoInitialize(None))
+    try:
+        # CLSID_ShellLink, CLSCTX_INPROC_SERVER, IID_IShellLinkW
+        check(ole.CoCreateInstance(guid("00021401"), None, 1, guid("000214f9"), c.byref(link)))
+        call(link, 20, (w.LPCWSTR,), str(target))           # SetPath
+        call(link, 11, (w.LPCWSTR,), args)                  # SetArguments
+        call(link, 9, (w.LPCWSTR,), str(working))           # SetWorkingDirectory
+        call(link, 17, (w.LPCWSTR, c.c_int), str(icon), 0)  # SetIconLocation
+        call(link, 7, (w.LPCWSTR,), "Translate manga chapters")
+        call(link, 0, (w.LPVOID, w.LPVOID), guid("0000010b"), c.byref(persist))  # QueryInterface: IPersistFile
+        call(persist, 6, (w.LPCWSTR, w.BOOL), str(path), True)  # Save
+    finally:
+        if persist:
+            call(persist, 2)  # Release
+        if link:
+            call(link, 2)
+        ole.CoUninitialize()
 
 
 def reveal(path):

@@ -172,6 +172,31 @@ def queue(root):
     print("ok: real queue child, Unicode output/report and BOM sidecar paired on completion")
 
 
+def stale_cli(root):
+    # A reader holding a Windows CBZ open can prevent atomic replacement. A Python exception is also exit 1,
+    # just like success with kept pages; a pre-existing archive alone must not trigger --discard-job.
+    source, out, jobs = root / "rerun.cbz", root / "rerun.en.cbz", root / "reruns"
+    archive(source)
+    archive(out, ["old.png"])
+    previous = out.read_bytes()
+    args = cli.parse([str(source), "--jobs-dir", str(jobs), "--force", "--discard-job", "--offline"])
+    env = dict(HOME=str(root), USERPROFILE=str(root), FAKE_S="0", FAKE_CRASH="1")
+    messages = []
+    with patch.object(cli, "PY", Path(sys.executable)), patch.object(cli, "PIPELINE", FAKE), \
+            patch.object(cli, "system_log", return_value=contextlib.nullcontext()), \
+            patch.object(runner, "gpu_used_mb", return_value=0), patch.dict(os.environ, env), \
+            contextlib.redirect_stdout(io.StringIO()):
+        code = cli.run_chapter(1, 1, source.name, [source], out, args, messages.append)
+        assert code == 2 and not any("done:" in msg for msg in messages), (code, messages)
+        assert previous == out.read_bytes() and list(jobs.glob("*/job.json")), "lost previous CBZ or resume cache"
+        # A real exit 1 with a newly published archive is still a partial success.
+        os.environ.update(FAKE_CRASH="", FAKE_FAIL="1")
+        code = cli.run_chapter(1, 1, source.name, [source], out, args, messages.append)
+        assert code == 1 and any("done:" in msg for msg in messages), (code, messages)
+        assert previous != out.read_bytes() and not list(jobs.glob("*/job.json"))
+    print("ok: failed rerun keeps the previous CBZ and cache; a new partial archive still counts")
+
+
 def windows_stop(root):
     assert runtime_os.win_native.available_gb() >= 0 and pipeline._rss_gb() > 0
     # Hold a real parent-process handle so the check also works after its numeric PID becomes reusable.
@@ -236,6 +261,7 @@ if __name__ == "__main__":
         outputs(base)
         staging(base)
         queue(base)
+        stale_cli(base)
         if runtime_os.WINDOWS:
             windows_stop(base)
     print("all passed")

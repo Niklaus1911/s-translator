@@ -4,6 +4,7 @@ import hashlib
 import io
 import sys
 import tempfile
+import tomllib
 import unittest
 import zipfile
 from pathlib import Path
@@ -33,6 +34,14 @@ class WindowsSetup(unittest.TestCase):
                 archive.writestr(name, name)
         return ("https://example.invalid/example.zip", self.zip.stat().st_size,
                 hashlib.sha256(self.zip.read_bytes()).hexdigest())
+
+    def test_windows_lock_has_only_one_cv2_provider(self):
+        # The GUI and headless wheels write the same cv2.pyd. Only headless works on Windows N
+        # without the optional Media Feature Pack.
+        lock = tomllib.loads((setup.APP / "uv.lock").read_text(encoding="utf-8"))
+        providers = {p["name"] for p in lock["package"] if p["name"].startswith("opencv-python")
+                     if any(w["url"].endswith("win_amd64.whl") for w in p.get("wheels", []))}
+        self.assertEqual(providers, {"opencv-python-headless"})
 
     def test_select_groups(self):
         self.assertEqual(setup.parse([])[1], ["base", "quality", "offline", "fonts"])
