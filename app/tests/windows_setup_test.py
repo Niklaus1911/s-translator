@@ -73,6 +73,21 @@ class WindowsSetup(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             setup.parse(["--models=fonts", "--test-page"])
 
+    def test_no_overlay_of_unknown_ort_or_linked_environment(self):
+        app = setup.TOOLS
+        site = app / ".venv" / "Lib" / "site-packages"
+        site.mkdir(parents=True)
+        setup.prepare_environment(app)
+        with patch.object(Path, "is_junction", lambda p: p == app / ".venv"):
+            with self.assertRaisesRegex(setup.models.Fail, "linked environment"):
+                setup.prepare_environment(app)
+        old = site / "onnxruntime-1.31.1.dist-info"
+        old.mkdir()
+        (old / "METADATA").write_bytes(b"not the old wheel")
+        with self.assertRaisesRegex(setup.models.Fail, "unrecognized ONNX"):
+            setup.prepare_environment(app)
+        self.assertEqual((old / "METADATA").read_bytes(), b"not the old wheel")
+
     def test_select_groups(self):
         self.assertEqual(setup.parse([])[1], ["base", "quality", "offline", "fonts"])
         self.assertEqual(setup.parse(["--models=none"])[1], [])

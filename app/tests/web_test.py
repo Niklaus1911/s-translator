@@ -8,9 +8,9 @@ chapters not started yet; names glossaries; the PC's folders (and nothing outsid
 chapters translated one after the other with their progress, pages and pictures; Stop and Resume; Translate
 again; a page kept untranslated, a refused input, a crash; moving, Use the current settings, removing (an upload's
 files go, a PC chapter's stay); the list kept between starts (a chapter that was running comes back stopped) and
-closing while a chapter runs; pages that are awkward pictures; the QR code. With a finished job of
-samples/color/pages (as tests/edit_test.py needs: a job folder as the argument, or one under app/out/): Edit text's
-balloons, a fix lettered and taken back. About a minute and a half.
+closing while a chapter runs; pages that are awkward pictures; the QR code; Edit text's balloons, a fix lettered
+and taken back. Use a finished job of samples/color/pages (as tests/edit_test.py needs: a job folder as the
+argument, or one under app/out/) or a synthetic two-page CBZ when unavailable. About a minute and a half.
 
 Run from app/ with the venv:   .venv/bin/python -I tests/web_test.py [FINISHED_JOB]
 It takes the GPU lock (~/s-translator-jobs/gpu.lock) as a real job does: don't run it beside one."""
@@ -137,6 +137,35 @@ def directory_link(link, target):
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target)
+
+
+def synthetic_edit(b, pc, jobs):
+    """Without an inference cache, still exercise actual Edit Text over HTTP on a Unicode archive."""
+    import windows_smoke
+    work = TMP / "synthetic"
+    work.mkdir()
+    original, source, translated = windows_smoke.check(work)
+    raw = Path(shutil.copy(original, pc))
+    out = Path(shutil.copy(translated, pc))
+    job = cli.job_dir(jobs, "", [raw], "fast", private=True)
+    shutil.copytree(source, job)
+    ch = b.post("/api/add", {"root": 0, "paths": [raw.name]})["state"]["chapters"][-1]
+    endpoint = f"/api/chapter/{ch['id']}"
+    wait("editable CBZ", lambda: b.get(endpoint + "/pages")["can_edit"])
+    got = b.get(endpoint + "/balloons/2")
+    block = got["balloons"][0]["blocks"][0]
+    assert got["fixes"] == 1 and block["fix"] is None  # only the first page was fixed
+    before = windows_smoke.unpacked(out)
+    change = {"set": {block["key"]: {"src": block["src"], "text": "Voilà!"}}, "job": got["job"]}
+    assert b.ask("POST", endpoint + "/letter/2", {**change, "job": got["job"] + "-fr"})[0] == 409
+    fixed = b.post(endpoint + "/letter/2", change)
+    assert fixed["fixes"] == 2 and fixed["balloons"][0]["blocks"][0]["fix"] == "Voilà!"
+    after = windows_smoke.unpacked(out)
+    assert before[0] == after[0] and before[1] != after[1] == (job / "final/p002.png").read_bytes()
+    undo = b.post(endpoint + "/letter/2", {"drop": [block["key"]], "job": got["job"]})
+    assert undo["fixes"] == 1 and windows_smoke.unpacked(out) == before
+    b.post(endpoint + "/remove")
+    print("ok: Edit text over HTTP with a synthetic Unicode CBZ, save and undo")
 
 
 def main(argv):
@@ -472,8 +501,7 @@ def main(argv):
     # --- Edit text, on a copy of a finished job of samples/color/pages (the stand-in letters nothing)
     src = Path(argv[0]).resolve() if argv else find_job()
     if src is None or json.loads((src / "job.json").read_bytes()).get("revs") != pipeline.STEP_REVS:
-        print("web_test: Edit text NOT checked: no private fast job of samples/color/pages without fixes under app/out/, "
-              "made by the reader and eraser as they are now (see tests/edit_test.py)")
+        synthetic_edit(b, pc, jobs)
     else:
         shutil.copytree(DEMO, pc / "full")
         job = jobs / f"job-{cli.sha256_of([pc / 'full'])[:12]}-fast"

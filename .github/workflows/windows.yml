@@ -104,28 +104,3 @@ jobs:
 
       - name: Exercise web settings
         run: node --test app/tests/web_settings_queue_test.js
-
-      - name: Validate the pinned glyph export on the Windows DirectML package (CPU execution only)
-        working-directory: 'Test 漫画/app'
-        if: ${{ !cancelled() }}
-        env:
-          NO_ALBUMENTATIONS_UPDATE: '1'
-          MKL_NUM_THREADS: '2'
-          OMP_NUM_THREADS: '2'
-        run: |
-          @'
-          from pathlib import Path
-          import sys
-          sys.path.insert(0, str(Path.cwd()))
-          import fetch_models as m
-          import onnxruntime as ort
-          ort.disable_telemetry_events()
-          assert "DmlExecutionProvider" in ort.get_available_providers()
-          target = "a-b-c-x-y-z__Manga-Text-Segmentation-2025"
-          item, = (i for i in m.load(["base"]) if i["dir"] == target)
-          name = "model.pth"
-          spec = item["files"][name]
-          m.download(m.source_url(item, name), Path("models") / target / name, spec["size"], spec["sha256"], name)
-          '@ | .\.venv\Scripts\python.exe -I -X utf8 -
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\.venv\Scripts\python.exe -I -X utf8 tests\glyph_export_test.py --full

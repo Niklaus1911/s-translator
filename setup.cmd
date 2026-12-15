@@ -37,6 +37,10 @@ set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
   "$exe=Join-Path $dir 'uv.exe'; if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $sha) { throw 'uv.exe checksum mismatch' };" ^
   "[IO.File]::Copy($exe,$uv,$true) } finally { Remove-Item -Recurse -Force -LiteralPath $dir }"
 if errorlevel 1 exit /b 1
+if exist "%UV_PROJECT_ENVIRONMENT%" (
+  "%ST_UV%" run --isolated --managed-python --python 3.12 --no-project --no-config -- python -I -S -X utf8 -B "%ST_APP%\setup_windows.py" --prepare-environment
+  if errorlevel 1 exit /b 1
+)
 "%ST_UV%" sync --directory "%ST_APP%" --python 3.12 --managed-python --frozen --inexact
 if errorlevel 1 exit /b 1
 

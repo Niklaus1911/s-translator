@@ -34,6 +34,22 @@ class DirectML(unittest.TestCase):
         self.enterContext(patch.object(dml, "CONFIG", self.config))
         dml.clear_report()
 
+    def test_mode_labels_do_not_depend_on_the_browser_platform(self):
+        for state, expected in ((True, "DirectML glyphs"), (False, "Faster on CPU")):
+            with patch.object(dml, "requested", return_value=state):
+                self.assertEqual(dml.mode_labels()[0], expected)
+        with patch.object(dml, "requested", side_effect=dml.DirectMLError()):
+            self.assertEqual(dml.mode_labels(), ("Check DirectML", "Check DirectML"))
+
+    def test_preflight_has_no_side_effects_and_is_not_a_placement_claim(self):
+        with patch.object(dml, "adapters", return_value=[INTEL, AMD]), contextlib.redirect_stdout(io.StringIO()) as out:
+            dml.preflight(None)
+            self.assertIn("DXGI 2: Radeon (execution not yet verified)", out.getvalue())
+            with self.assertRaises(dml.DirectMLError):
+                dml.preflight(1)
+        self.assertFalse(self.config.exists())
+        self.assertFalse(dml.report())
+
     def test_select_real_index_and_refuse_changed_identity(self):
         cards = [INTEL, AMD]
         self.assertEqual(dml._select(cards), AMD)

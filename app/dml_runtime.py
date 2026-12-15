@@ -88,6 +88,12 @@ def _select(cards, index=None):
     raise DirectMLError(f"Requested GPU not found. Local DXGI hardware adapters: {choices or 'none'}")
 
 
+def preflight(index):
+    """Fail before downloading GB of model weights. Setup rechecks the adapter during real inference."""
+    card = _select(adapters(), index)
+    print(f"  detected DXGI {card['index']}: {card['name']} (execution not yet verified)")
+
+
 def _saved():
     try:
         value = json.loads(CONFIG.read_bytes())
@@ -102,6 +108,16 @@ def _saved():
 
 def requested():
     return os.name == "nt" and _saved() is not None
+
+
+def mode_labels():
+    """Don't display Linux GPU timings on a Windows desktop or on a browser connected to one."""
+    try:
+        if requested():
+            return "DirectML glyphs", "CPU art + DML glyphs"
+    except DirectMLError:
+        return "Check DirectML", "Check DirectML"
+    return "Faster on CPU", "Much slower on CPU"
 
 
 def _current(saved):

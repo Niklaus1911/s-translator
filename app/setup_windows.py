@@ -85,6 +85,46 @@ def fribidi(check):
         raise models.Fail("incomplete FriBiDi archive")
 
 
+def prepare_environment(app):
+    """Before --inexact sync: never overlay the old CPU wheel with the DirectML wheel.
+
+    The first Windows preview shipped one other ORT wheel. Preserve its two directories without
+    following its RECORD or deleting any files. Both wheels install the same console entry point.
+    This runs in an isolated managed Python, not the environment being inspected.
+    """
+    env = app / ".venv"
+    site = env / "Lib" / "site-packages"
+    package = site / "onnxruntime"
+    old = site / "onnxruntime-1.31.1.dist-info"
+    for path in (env, env / "Scripts", env / "Lib", site, package, package / "capi", old):
+        if path.is_symlink() or path.is_junction():
+            raise models.Fail(f"refusing to update a linked environment ({path}); use a local checkout")
+    wheels = set(site.glob("onnxruntime*.dist-info"))
+    if not wheels and not package.exists():
+        return
+    if len(wheels) == 1 and next(iter(wheels)).name.startswith("onnxruntime_directml-"):
+        return
+    # METADATA and native module of the pinned cp312-win_amd64 CPU wheel, not arbitrary package names.
+    meta = old / "METADATA"
+    dll = package / "capi" / "onnxruntime_pybind11_state.pyd"
+    installer = old / "INSTALLER"
+    config = env / "pyvenv.cfg"
+    if (wheels != {old} or not meta.is_file() or not dll.is_file()
+            or not installer.is_file() or installer.read_bytes().strip() != b"uv"
+            or not config.is_file() or b"uv = 0.13.7" not in config.read_bytes().splitlines()
+            or models.sha256(meta) != "2f3c9b07cbbb008caa43327723e11875e3a595eadfb30c9c1abd92163afe878e"
+            or models.sha256(dll) != "64ee794ec6b432c5b81c0bd1a2a1112f96d70c5aa1fdbb71e71a3f95b2a0ce87"):
+        raise models.Fail(r"unrecognized ONNX install; close the app, move app\.venv aside and rerun setup.cmd")
+    backup = Path(tempfile.mkdtemp(prefix="previous-ort-", dir=app / ".tools"))
+    package.rename(backup / package.name)
+    try:
+        old.rename(backup / old.name)
+    except OSError:
+        (backup / package.name).rename(package)
+        raise
+    print(f"Previous ONNX CPU wheel preserved in {backup}")
+
+
 def check_onnx():
     """Prove the Windows wheel works on a CPU-only host. Listing providers isn't execution."""
     from importlib.metadata import packages_distributions
@@ -167,6 +207,9 @@ def main(argv=None):
     print(f"  ok       Python {sys.version.split()[0]}, torch {torch.__version__}, "
           f"torchvision {torchvision.__version__}, OpenCV, ONNX Runtime (CPU inference), Qt and FriBiDi")
 
+    import dml_runtime
+    if args.backend == "directml" and not args.check:
+        dml_runtime.preflight(args.adapter)
     if groups and not args.check:
         models.fetch(APP / "models", groups, args.verify)
         if "base" in groups:
@@ -179,7 +222,6 @@ def main(argv=None):
         # A newly installed editable package isn't in this process's sys.path yet.
         subprocess.run([sys.executable, "-I", "-X", "utf8", "-B", "-c",
                         "from manga_ocr_cpt import MangaOcrCPT"], cwd=APP, check=True)
-    import dml_runtime
     dml_runtime.setup_backend(args.backend, check=args.check, base="base" in groups, adapter=args.adapter)
     if args.test_page:
         test_page(dml_runtime.requested())
@@ -189,7 +231,10 @@ def main(argv=None):
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.flags.no_site and sys.argv[1:] == ["--prepare-environment"]:
+            prepare_environment(APP)
+        else:
+            main()
     except (models.Fail, RuntimeError, ImportError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, tarfile.TarError) as e:
         print(f"Setup failed: {e}", file=sys.stderr)
         print("For DLL load errors, check the x64 Visual C++ Redistributable. See docs/windows.md.",

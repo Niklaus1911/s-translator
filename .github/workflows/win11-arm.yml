@@ -33,18 +33,7 @@ jobs:
         run: |
           python -m venv .venv
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          @'
-          import tomllib
-          from pathlib import Path
-          needed = {'pillow', 'pyphen', 'fonttools', 'numpy', 'opencv-python-headless',
-                    'pyqt6', 'pyqt6-sip', 'pyqt6-qt6'}
-          with Path('uv.lock').open('rb') as lock:
-              for p in tomllib.load(lock)['package']:
-                  if p['name'] in needed:
-                      print(p['name'] + '==' + p['version'], *('--hash=' + w['hash'] for w in p['wheels']))
-                      needed.remove(p['name'])
-          assert not needed, needed
-          '@ | python -I - > test-versions.txt
+          python -I tests/qt_wheels.py > test-versions.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           .\.venv\Scripts\python.exe -m pip install --only-binary=:all: --no-deps --require-hashes -r test-versions.txt
       - name: Read and letter with UTF-8 mode off

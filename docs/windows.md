@@ -58,19 +58,26 @@ adapter and GPU execution**, then tests one public page. No key, API calls or pe
 .\setup.cmd --models=base --backend=directml --test-page
 ```
 
-- Setup builds a local ONNX graph from the pinned weights, checks actual execution, then saves the choice
-  for this checkout. Add `--adapter=N` with the **DXGI** index to select a specific adapter.
+- Setup builds a local ONNX graph from the pinned weights (about **205 MiB** in `app\.tools\onnx`).
+  It selects a hardware adapter, preferring AMD and more dedicated memory, checks execution against the
+  CPU on two image sizes, then saves the choice for this checkout. Add `--adapter=N` with the **DXGI**
+  index to select a specific adapter.
 - The page check uses the real detectors, glyph model, OCR and LaMa on a public Pepper&Carrot sample. It
   supplies the word **WANTED** locally for lettering, then verifies the CBZ. This tests neither a paid
-  provider nor the local translator. To repeat on the configured backend without downloading anything:
-  `.\setup.cmd --check --models=base --test-page`.
+  provider nor the local translator. To repeat the DirectML check without downloading anything:
+  `.\setup.cmd --check --models=base --backend=directml --test-page`.
+- **Verify the card:** look for `VISION_SMOKE_OK` with `backend` set to `directml`, your Radeon model under
+  `adapter`, `provider` set to `DmlExecutionProvider` and `cpu_conv_nodes` equal to zero. A nonzero
+  `fused_nodes` count can represent many GPU convolutions. Some CPU nodes are normal for shape handling;
+  `pytorch_device` remains `cpu` for the other stages. These are execution events, not GPU utilisation figures.
 - To return to CPU without downloading models: `.\setup.cmd --backend=cpu --models=none`.
   Without `--backend`, setup keeps your prior selection. A fresh checkout defaults to CPU.
 
 Windows uses one [ONNX Runtime DirectML wheel](https://pypi.org/project/onnxruntime-directml/1.24.4/),
 including its CPU provider. Don't also install `onnxruntime` or `onnxruntime-gpu` into this environment:
-they write the same Python module. If you have an older development install with different wheels, start
-with a fresh checkout.
+they write the same Python module. Setup moves the earlier preview's known CPU wheel into a backup
+under `app\.tools` before updating. For an unknown or mixed install, close the app and move the local
+`app\.venv` aside, then rerun setup. Leave `app\models` in place.
 
 ## Run
 

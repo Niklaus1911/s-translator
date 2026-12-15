@@ -84,12 +84,20 @@ def server_name(state):
     return f"s-translator-gui-{os.getuid()}-{hashlib.sha1(os.fsencode(state.resolve())).hexdigest()[:10]}"
 
 
-def hand_over(name, inputs):
+def hand_over(name, inputs, *, starting=False):
     """Give these chapters to the window already open for this list; False if none answers."""
-    sock = QtNetwork.QLocalSocket()
-    sock.connectToServer(name)
-    if not sock.waitForConnected(2000):
-        return False
+    # When Explorer starts several copies together, the first can hold the state lock but still be
+    # building its window. Windows then reports a missing pipe immediately. Retry only the connection:
+    # after submitting any bytes another attempt could deliver the chapter twice.
+    deadline = time.monotonic() + 2
+    while True:
+        sock = QtNetwork.QLocalSocket()
+        sock.connectToServer(name)
+        if sock.waitForConnected(max(1, int(1000 * (deadline - time.monotonic())))):
+            break
+        if not starting or time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
     data = json.dumps([str(Path(p).expanduser().resolve()) for p in inputs]).encode()
     if sock.write(data) != len(data):
         return False
@@ -147,7 +155,7 @@ def main(argv):
         runtime_os.lock(lock, blocking=False)
     except BlockingIOError:
         lock.close()
-        if hand_over(name, a.inputs):
+        if hand_over(name, a.inputs, starting=runtime_os.WINDOWS):
             if sys.stdout is not None:
                 print("s-translator is already open: " + ("the chapters were added to its list" if a.inputs
                                                            else "switch to its window"))

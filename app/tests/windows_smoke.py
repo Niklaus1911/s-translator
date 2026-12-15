@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 APP = Path(__file__).resolve().parents[1]
@@ -120,6 +121,63 @@ def check(root):
     revised = unpacked(output)
     assert first[0] != revised[0] and first[1] == revised[1]
     assert revised[0] == (job / "final/p001.png").read_bytes()
+    return inputs, job, output
+
+
+def check_viewer(inputs, job, output):
+    """Edit the same page through the actual Qt viewer and its QProcess helper, not another CLI invocation."""
+    root = inputs.parent
+    os.environ.update(HOME=str(root), USERPROFILE=str(root), DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
+                      QT_QPA_PLATFORM="windows" if os.name == "nt" else "offscreen")
+    sys.path.insert(0, str(APP))
+    import cli
+    import edits
+    import gui
+
+    gui.deepseek_key = lambda: False
+    gui.provider = lambda: {"host": "api.deepseek.com"}
+    app = gui.QtWidgets.QApplication(["s-translator"])
+    assert app.platformName() == os.environ["QT_QPA_PLATFORM"], app.platformName()
+    # Put the job where the GUI normally discovers it, using the checksum of the original archive.
+    jobs = root / "jobs"
+    jobs.mkdir()
+    job = job.rename(cli.job_dir(jobs, inputs.name, [inputs], "fast", True))
+    window = gui.Main(root / "state.json", jobs)
+    window.tell = lambda message: sys.exit(message)  # don't hang CI on a modal dialog
+    window.show()
+    window.options.set({"private": True, "offline": True})
+    window.add_inputs([str(inputs)])
+    chapter, = window.chapters
+    assert chapter.state == gui.EXISTS and chapter.out == output
+    window.select(chapter)
+    window.open_viewer(0)
+    viewer = window.viewer
+
+    def wait(what, ready):
+        deadline = time.monotonic() + 45
+        while not ready():
+            app.processEvents()
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"{what}: {viewer.edit.toolTip()} / {viewer.editor.status.text()}")
+            time.sleep(0.02)
+
+    before = unpacked(output)
+    wait("Edit text", viewer.edit.isEnabled)
+    viewer.edit.click()
+    wait("load balloons", lambda: viewer.helper is None and len(viewer.balloons) == 1)
+    viewer.step_balloon(1)
+    (block, field), = viewer.editor.fields
+    assert field.toPlainText() == block["fix"] == "Caffè!"
+    field.setPlainText("Olá!")
+    viewer.editor.go.click()
+    wait("letter again", lambda: viewer.helper is None and "updated" in viewer.editor.status.text())
+    assert edits.load(job)["p001"][block["key"]] == {"text": "Olá!", "src": SRC}
+    after = unpacked(output)
+    assert after[0] != before[0] and after[1] == before[1]
+    assert after[0] == (job / "final/p001.png").read_bytes()
+    viewer.close()
+    window.close()
+    print(f"ok: Qt Edit Text ({app.platformName()}), UTF-8 reletter and one-page archive update")
 
 
 if __name__ == "__main__":
@@ -131,5 +189,5 @@ if __name__ == "__main__":
     os.environ.pop("PIPELINE_KILL_AT", None)
     os.environ.update(HF_HUB_OFFLINE="1", OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
     with tempfile.TemporaryDirectory(prefix="s-translator 漫画 ") as tmp:
-        check(Path(tmp))
+        check_viewer(*check(Path(tmp).resolve()))
     print("ok: Unicode CBZ, flat erase, two spawned workers, resume, UTF-8 edits and metadata")

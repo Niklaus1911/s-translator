@@ -52,6 +52,7 @@ import languages  # noqa: E402
 import edits  # noqa: E402
 import qr  # noqa: E402
 import runtime_os  # noqa: E402
+import dml_runtime  # noqa: E402
 from private_storage import write_private  # noqa: E402
 from chapters import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, RUNNING, STAGES, STATE_TEXT,  # noqa: E402
                       STOPPED, STOPPING, ZIP_ERRORS, Chapter, carry, chips, deepseek_key, fix_names, glossary_problem,
@@ -1131,6 +1132,7 @@ class Library:
         o["names"] = self.glossary_id(o["names"])
         _, wrong = self.chapter_opts()
         return {"chapters": rows, "options": o, "wrong": wrong, "key": self.has_key(), "provider": self.key[2],
+                "mode_labels": dml_runtime.mode_labels() if runtime_os.WINDOWS else None,
                 "glossaries": self.glossaries(), "browse": bool(self.roots), "active": self.active,
                 "languages": [[c, x.native if x.native == x.name else f"{x.native} · {x.name}",
                                c == "en" or x.problem() is None] for c, x in languages.LANGS.items()],

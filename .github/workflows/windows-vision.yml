@@ -20,15 +20,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Install and verify base assets without a translation key
+      - name: Install base assets without a translation key
         shell: powershell
         run: |
           Get-CimInstance Win32_OperatingSystem | Format-List Caption,Version,OSArchitecture
           .\setup.cmd --models=base
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\setup.cmd --check --verify --models=base
-      - name: Run real detection, Hayai OCR, LaMa and lettering with a supplied word
-        run: .\app\.venv\Scripts\python.exe -I -X utf8 app\tests\windows_vision_smoke.py --expect-device cpu
+      - name: Verify the installation and run real Hayai OCR, LaMa and lettering with a supplied word
+        run: .\setup.cmd --check --verify --models=base --backend=cpu --test-page
       - name: Compare ONNX export with PyTorch on public tiles (CPU only)
         if: inputs.check_onnx
         env:

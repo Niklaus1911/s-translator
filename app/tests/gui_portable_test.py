@@ -90,6 +90,35 @@ class Desktop(unittest.TestCase):
             self.assertEqual(attach.call_count, 2)
             close.assert_called_once_with(123)
 
+    def test_pipe_retry_only_before_writing(self):
+        missing, ready = Mock(), Mock()
+        missing.waitForConnected.return_value = False
+        ready.waitForConnected.return_value = True
+        ready.write.side_effect = len
+        ready.bytesToWrite.return_value = 0
+        with (patch.object(gui.QtNetwork, "QLocalSocket", side_effect=[missing, ready, ready]),
+              patch.object(gui.time, "sleep") as pause):
+            self.assertTrue(gui.hand_over("test", [str(self.state)], starting=True))
+            pause.assert_called_once()
+            missing.write.assert_not_called()
+            self.assertEqual(json.loads(ready.write.call_args.args[0]), [str(self.state.resolve())])
+            ready.write.side_effect = None
+            ready.write.return_value = 1  # partial delivery must not cause another attempt
+            self.assertFalse(gui.hand_over("test", [str(self.state)], starting=True))
+            self.assertEqual(ready.write.call_count, 2)
+
+    def test_backend_labels_follow_setup(self):
+        import dml_runtime
+        for configured, pair in ((False, ("Faster on CPU", "Much slower on CPU")),
+                                 (True, ("DirectML glyphs", "CPU art + DML glyphs")),
+                                 (dml_runtime.DirectMLError(), ("Check DirectML", "Check DirectML"))):
+            with (patch.object(runtime_os, "WINDOWS", True),
+                  patch.object(dml_runtime, "requested", side_effect=[configured])):
+                options = gui.Options()
+                for tile, text in zip(options.tiles, pair, strict=True):
+                    self.assertIn(text, [lab.text() for lab in tile.findChildren(gui.QtWidgets.QLabel)])
+                options.close()
+
     @unittest.skipUnless(runtime_os.WINDOWS, "Windows named pipes only")
     def test_windows_second_process_hands_over_unicode_path(self):
         # Exercise the actual launcher while another process holds this list's lock. The parent's
