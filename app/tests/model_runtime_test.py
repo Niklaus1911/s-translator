@@ -16,6 +16,15 @@ import model_runtime as models
 import pipeline
 import runtime_os
 
+# Like the packaged llama-server.exe and sd-server.exe, this is a real interpreter, not a venv
+# redirector. Exercise the redirector as a separate case and check the actual serving process too.
+DIRECT_PYTHON = str(Path(sys.base_prefix) / "python.exe") if runtime_os.WINDOWS else sys.executable
+
+
+def serving_pid(url):
+    with models.open_model_url(url + "/pid", timeout=5) as response:
+        return int(response.read())
+
 
 def stand_in():
     """Act like the tiny part of each executable needed to test real spawn, polling and shutdown."""
@@ -26,6 +35,11 @@ def stand_in():
 
     class Model(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/pid":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(str(os.getpid()).encode())
+                return
             assert self.path == ("/sdcpp/v1/models/status" if is_sd else "/health")
             self.send_response(200)
             self.end_headers()
@@ -103,9 +117,16 @@ class ModelRuntime(unittest.TestCase):
             self.assertEqual((lane.total, lane.vram), (0, {}))
 
     def test_llama_local_request_and_shutdown(self):
+        self.check_llama(DIRECT_PYTHON)
+
+    @unittest.skipUnless(runtime_os.WINDOWS, "Windows venv launcher only")
+    def test_windows_venv_server_child_is_reaped(self):
+        self.check_llama(sys.executable)
+
+    def check_llama(self, exe):
         import translate
         with tempfile.TemporaryDirectory(prefix="models 漫画 ") as tmp, \
-                patch.object(pipeline, "LLAMA_SERVER", sys.executable), \
+                patch.object(pipeline, "LLAMA_SERVER", exe), \
                 patch.object(models.urllib.request, "urlopen", side_effect=AssertionError("system proxy opener")):
             log = Path(tmp) / "server.log"
             server = pipeline.LlamaServer([*runtime_os.PY_FLAGS, str(Path(__file__).resolve()), "--model"], log)
@@ -113,17 +134,28 @@ class ModelRuntime(unittest.TestCase):
                 port = server.start(timeout=20)
                 proc = server.proc
                 self.assertEqual(server.url, f"http://127.0.0.1:{port}")
+                pid = serving_pid(server.url)
+                if exe == DIRECT_PYTHON:
+                    self.assertEqual(pid, proc.pid)
+                if runtime_os.WINDOWS:
+                    # A venv launcher may exit just before its child closes the log. Pin the
+                    # specific process before shutdown: polling the possibly reused PID is unsafe.
+                    import _winapi
+                    serving = _winapi.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
+                    self.addCleanup(_winapi.CloseHandle, serving)
                 with patch.object(translate, "URL", server.url):
                     self.assertEqual(translate.chat("中文 → English", tries=1), "中文 → English")
             finally:
                 server.close()
             self.assertIsNotNone(proc.poll())
+            if runtime_os.WINDOWS:
+                self.assertEqual(_winapi.WaitForSingleObject(serving, 5000), 0, "server child still running")
             self.assertIsNone(server.url)
             server.close()
             log.unlink()  # a live log handle would prevent this on Windows
 
     def test_startup_error_closes_log_and_reaps_process(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(pipeline, "LLAMA_SERVER", sys.executable):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pipeline, "LLAMA_SERVER", DIRECT_PYTHON):
             log = Path(tmp) / "server.log"
             server = pipeline.LlamaServer(["-I", "-c", "import time; time.sleep(120)"], log)
             with self.assertRaisesRegex(RuntimeError, "did not become ready"):
@@ -145,7 +177,7 @@ class ModelRuntime(unittest.TestCase):
 
         def spawn(cmd, **kwargs):
             self.assertEqual(cmd[0], erase.SD_SERVER)
-            return popen([sys.executable, *runtime_os.PY_FLAGS, str(Path(__file__).resolve()), "--model", *cmd[1:]],
+            return popen([DIRECT_PYTHON, *runtime_os.PY_FLAGS, str(Path(__file__).resolve()), "--model", *cmd[1:]],
                          **kwargs)
 
         with tempfile.TemporaryDirectory(prefix="FLUX 中文 ") as tmp, patch.object(erase, "OUT", Path(tmp)), \
@@ -155,6 +187,7 @@ class ModelRuntime(unittest.TestCase):
             try:
                 server._ensure()
                 proc = server.proc
+                self.assertEqual(serving_pid(server.url), proc.pid)
                 os.environ["SDCPP_URL"] = server.url
                 external = erase.FluxSdcpp()
                 external._ensure()
