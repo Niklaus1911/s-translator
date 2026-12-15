@@ -913,8 +913,8 @@ def figures(line, code=None):
     # Also keep literal numerals (Ⅳ, ½, ²), currency and maths symbols in any script.
     # In Japanese and Chinese, 100万円 is not 100円. In Korean, only protect these
     # suffixes before 원 (currency), since standalone 만 also means "only".
-    scale = (r"(?<=\d)[^\S\r\n]*[万萬亿億兆]+|" if code in ("ja", "zh", "zh-Hant", "yue") else
-             r"(?<=\d)[^\S\r\n]*[만억조]+(?=[^\S\r\n]*원)|" if code == "ko" else "")
+    scale = (r"(?<=\d)[^\S\r\n]*[十百千万萬亿億兆]+|" if code in ("ja", "zh", "zh-Hant", "yue") else
+             r"(?<=\d)[^\S\r\n]*[십백천만억조]+(?=[^\S\r\n]*원)|" if code == "ko" else "")
     parts = re.finditer(r"\d+|[.,٫](?=\d)|(?<=\d)[:/٬⁄](?=\d)|[%‰٪]|" + scale + r"(\S)", line)
     return [m[0].strip().replace("萬", "万").replace("億", "亿") for m in parts
             if not m[1] or unicodedata.category(m[1]) in ("Nl", "No", "Sc", "Sm")
