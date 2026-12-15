@@ -43,6 +43,38 @@ def stand_in():
 
 
 class ModelRuntime(unittest.TestCase):
+    def test_glyph_tiles_keep_reflection_overlap_and_strict_threshold(self):
+        import detect
+        import numpy as np
+        from PIL import Image
+        calls = []
+
+        def predict(tile):
+            self.assertEqual(tile.shape, (1, 3, 64, 1024))
+            self.assertTrue(tile.flags.c_contiguous and tile.dtype == np.float32)
+            self.assertTrue(np.array_equal(tile[0, :, -1], tile[0, :, -3]))  # reflect, not blank padding
+            calls.append(tile)
+            return np.full((1, 1, 64, 1024), 0.25 if len(calls) == 1 else 0.75, np.float32)
+
+        pixels = np.arange(63 * 1111 * 3, dtype=np.uint8).reshape(63, 1111, 3)
+        mask = detect.glyph_reader(predict)(Image.fromarray(pixels))
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(np.array_equal(calls[0][:, :, :, 87:], calls[1][:, :, :, :-87]))
+        self.assertEqual(mask.shape, (63, 1111))
+        self.assertFalse(mask[:, :1024].any())  # 0.5 in the overlap is background
+        self.assertTrue((mask[:, 1024:] == 255).all())
+
+    def test_requested_directml_does_not_silently_run_torch(self):
+        import detect
+        import export_glyph
+        fake = SimpleNamespace(requested=lambda: True, open_model=Mock(), DirectMLError=RuntimeError)
+        with patch.object(detect, "os", SimpleNamespace(name="nt")), patch.dict(sys.modules, dml_runtime=fake), \
+                patch.object(detect, "glyph_pytorch", side_effect=AssertionError("unexpected CPU fallback")), \
+                patch.object(export_glyph, "ensure_model", side_effect=ValueError("broken export")):
+            with self.assertRaisesRegex(RuntimeError, "broken export"):
+                detect.load_glyphseg()
+            fake.open_model.assert_not_called()
+
     def test_windows_executable_and_cpu_flags(self):
         with patch.object(models, "WINDOWS", True), patch.dict(os.environ, LLAMA_ARG_N_GPU_LAYERS="", LLAMA_SERVER=""):
             self.assertEqual(Path(models.executable(ROOT, "llama-server", "LLAMA_SERVER")),

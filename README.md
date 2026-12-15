@@ -12,7 +12,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/platform-Linux_x86--64-2b6a3b" alt="platform: Linux x86-64">
-  <img src="https://img.shields.io/badge/platform-Windows_11_x64_%C2%B7_CPU-1d5fd1" alt="platform: Windows 11 x64, CPU">
+  <img src="https://img.shields.io/badge/platform-Windows_11_x64-1d5fd1" alt="platform: Windows 11 x64">
   <img src="https://img.shields.io/badge/GPU-AMD_%C2%B7_ROCm_7.2-a8261d" alt="GPU: AMD, ROCm 7.2">
   <img src="https://img.shields.io/badge/Python-3.12-1d5fd1" alt="Python 3.12">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-6f5a00" alt="licence: MIT"></a>
@@ -52,7 +52,8 @@
 
 ## Will it run on my machine?
 
-**Windows 11 x64:** [native CPU setup](docs/windows.md), including the desktop app. No WSL or GPU required.
+**Windows 11 x64:** [native setup](docs/windows.md), including the desktop app. No WSL or GPU required.
+CPU by default; [optional Radeon DirectML](docs/windows.md#amd-radeon-directml) for glyph segmentation.
 Allow about 20 GB for the full model set plus room for the environment and jobs. Try Fast first: CPU inference,
 especially Quality or offline translation, can be much slower than the Linux GPU figures below.
 
@@ -72,9 +73,8 @@ From the distribution it needs only the amdgpu driver and the usual tools: `curl
 prebuilt release, made by `app/build_servers.sh` in AMD's ROCm container.
 
 > [!NOTE]
-> The Windows installer uses the CPU. GPU acceleration is for AMD on Linux; only the RX 6800 XT has been
-> tested. The Linux servers are built for the other listed cards, but nobody has run them there yet. macOS
-> isn't supported.
+> Only the RX 6800 XT has been tested with the Linux GPU servers. They are built for the other listed
+> cards, but nobody has run them there yet. Windows uses CPU servers, even with DirectML. macOS isn't supported.
 
 ## Install
 
@@ -89,6 +89,8 @@ cd s-translator
 .\s-translator-gui.cmd
 ```
 
+For optional AMD glyph acceleration and a public test page with no API calls, run
+`.\setup.cmd --models=base --backend=directml --test-page` instead of the full setup.
 See [Windows setup](docs/windows.md) for smaller downloads, the Start Menu shortcut, all four launchers,
 verification and repair.
 

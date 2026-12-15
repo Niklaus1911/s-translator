@@ -42,7 +42,7 @@ Usage: .venv/bin/python -I pipeline.py IN [IN ...] [-o OUT.cbz] [--mode fast|qua
 Writes OUT.cbz (default <job>/<input name>.en.cbz) and <job>/timing.json. Exit status: 0 every page translated,
 1 the CBZ was written but some pages are kept untranslated, 3 the job folder belongs to another input, eraser,
 --flux-steps or --private setting, 4 the job folder isn't one, 5 the input was refused (over pipeline.LIMITS: a
-ZIP bomb, a giant page, too many pages; retrying won't help); anything else: the job stopped (it can be resumed).
+ZIP bomb, a giant page, too many pages; retrying won't help); 6: DirectML unavailable; anything else: the job stopped (it can be resumed).
 """
 import argparse
 import hashlib
@@ -71,6 +71,7 @@ os.environ.setdefault("GPU_MAX_HW_QUEUES", "2")
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))  # -I drops the script's own folder; also needed in spawned workers
 import runtime_os  # noqa: E402
+import dml_runtime  # noqa: E402
 from model_runtime import executable, llama_options, open_model_url, stop_server  # noqa: E402
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
@@ -331,9 +332,9 @@ class Status:
         self.phase = phase
         self.write()
 
-    def close(self):
+    def close(self, phase="done"):
         self.stop.set()
-        self.set("done")
+        self.set(phase)
 
 
 # Limits on input from anyone else, checked before anything is unpacked: a "ZIP bomb" (a small archive that
@@ -938,6 +939,7 @@ class Inline:
 
 # ---------------------------------------------------------------- the job
 def main(argv):
+    dml_runtime.clear_report()
     with ExitStack() as stack:
         return _main(argv, stack)
 
@@ -1160,7 +1162,8 @@ def _main(argv, stack):
             + (f"; {len(failed)} pages left out (they stopped the job twice)" if failed else ""))
     # Each pass runs at most one task per page. Don't spawn and warm idle processes on a short chapter.
     a.workers = min(a.workers, max(1, sum(s not in failed for s in stems)))
-    say(f"{n} pages, over-art eraser {art}, translator {a.translator}{' (thinking)' if think else ''}, "
+    source = "supplied script" if a.script else a.translator + (" (thinking)" if think else "")
+    say(f"{n} pages, over-art eraser {art}, translator {source}, "
         + ("sequential" if a.sequential else f"overlapped, {a.workers} lettering processes"))
     status = Status(job, prog, n, failed)
 
@@ -1180,7 +1183,14 @@ def _main(argv, stack):
     gpu = None
     if need_gpu:
         t = time.time()
-        gpu = GpuLane(art, job, a.vram, a.flux_steps)
+        try:
+            gpu = GpuLane(art, job, a.vram, a.flux_steps)
+        except dml_runtime.DirectMLError:
+            traceback.print_exc()
+            say(dml_runtime.RECOVERY)
+            status.close("DirectML unavailable")
+            pool.shutdown(wait=True, cancel_futures=True)
+            return dml_runtime.FAILED
         clock.add("gpu", "load models", "-", t, time.time())
     if not a.sequential:
         for w in warm:
@@ -1223,6 +1233,8 @@ def _main(argv, stack):
         done, names = [], chapter_names
         for _ in stems:
             stem = ready.get()
+            if stem is None:  # stop the lane if the selected device failed
+                return
             if stem in failed:
                 continue
             if prog.done(stem, "translate") and stem in script:
@@ -1307,6 +1319,8 @@ def _main(argv, stack):
         try:
             try:
                 run()
+            except dml_runtime.DirectMLError:
+                raise
             except Exception as e:
                 how = safer(p, step, e)
                 if how is None:
@@ -1314,6 +1328,10 @@ def _main(argv, stack):
                 print(f"{stem}: {step} failed ({type(e).__name__}); trying once more {how}", flush=True)
                 retried[stem] = f"{step}: {how}"
                 run(safe=True)
+        except dml_runtime.DirectMLError:
+            # Device problems affect every page. Never mark the page failed or publish an untranslated CBZ.
+            prog.leave("gpu")
+            raise
         except Exception as e:
             failed[stem] = failure(stem, step, e)
             print(f"{stem}: {step} FAILED ({failed[stem]}); the page stays untranslated", flush=True)
@@ -1404,6 +1422,15 @@ def _main(argv, stack):
             translation_lane()
         if overlap:
             lane.join()
+    except dml_runtime.DirectMLError:
+        traceback.print_exc()
+        say(dml_runtime.RECOVERY)
+        if overlap:
+            ready.put(None)
+            lane.join()
+        status.close("DirectML unavailable")
+        pool.shutdown(wait=True, cancel_futures=True)
+        return dml_runtime.FAILED
     finally:
         if gpu is not None:
             gpu.close()
@@ -1547,6 +1574,10 @@ def _main(argv, stack):
                "busy_s": {ln: {k: round(v, 1) for k, v in st.items()} for ln, st in busy.items()},
                "usage": dict(translate.USAGE), "output": str(out_cbz),
                "names_added": len(added)}  # (this run's, a count: the names are page text)
+    if proof := dml_runtime.report():
+        summary["directml"] = proof
+        for model, device in proof.items():
+            say(f"  DirectML: {model} on {device['adapter']}, {device['calls']} calls")
     durable_write(job / "timing.json", json.dumps({"summary": summary, "spans": clock.spans}, indent=1))
     durable_write(job / "progress" / "_complete", str(out_cbz).encode("utf-8", "surrogateescape"))
     status.close()

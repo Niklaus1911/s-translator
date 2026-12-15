@@ -85,16 +85,56 @@ def fribidi(check):
         raise models.Fail("incomplete FriBiDi archive")
 
 
+def check_onnx():
+    """Prove the Windows wheel works on a CPU-only host. Listing providers isn't execution."""
+    from importlib.metadata import packages_distributions
+    runtimes = set(packages_distributions().get("onnxruntime", ()))
+    if runtimes != {"onnxruntime-directml"}:
+        raise models.Fail("conflicting ONNX Runtime packages; use a fresh checkout and run setup.cmd")
+    import numpy as np
+    import onnxruntime as ort
+    from onnx import TensorProto, helper
+    ort.disable_telemetry_events()
+    x = helper.make_tensor_value_info("x", TensorProto.FLOAT, [1])
+    y = helper.make_tensor_value_info("y", TensorProto.FLOAT, [1])
+    graph = helper.make_graph([helper.make_node("Add", ["x", "x"], ["y"])], "cpu", [x], [y])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], ir_version=10)
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    try:
+        session = ort.InferenceSession(model.SerializeToString(), options, providers=["CPUExecutionProvider"])
+        result = session.run(["y"], {"x": np.array([3], dtype=np.float32)})
+    except Exception as e:
+        raise models.Fail(f"ONNX Runtime CPU probe failed: {e}") from e
+    if session.get_providers() != ["CPUExecutionProvider"] or result[0].tolist() != [6.0]:
+        raise models.Fail("ONNX Runtime CPU probe returned the wrong provider or result")
+
+
 def parse(argv):
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--check", action="store_true", help="check the installation without downloading anything")
     ap.add_argument("--verify", action="store_true", help="also hash existing model files")
     ap.add_argument("--models", metavar="GROUPS", help="comma-separated base,quality,offline,fonts, or none")
+    ap.add_argument("--backend", choices=["cpu", "directml"], help="Windows GPU opt-in; default: keep current or CPU")
+    ap.add_argument("--adapter", type=int, help="DXGI adapter index for --backend=directml")
+    ap.add_argument("--test-page", action="store_true", help="run a public sample through vision and lettering, no API")
     args = ap.parse_args(argv)
+    if args.adapter is not None and (args.adapter < 0 or args.backend != "directml"):
+        ap.error("--adapter needs a nonnegative DXGI index and --backend=directml")
     groups = GROUPS if args.models is None else () if args.models == "none" else tuple(args.models.split(","))
     if set(groups) - set(GROUPS):
         ap.error("expected a comma-separated subset of base,quality,offline,fonts, or none")
+    if args.backend == "directml" and "base" not in groups:
+        ap.error("--backend=directml needs the base models; include base in --models")
+    if args.test_page and "base" not in groups:
+        ap.error("--test-page needs the base models; include base in --models")
     return args, list(dict.fromkeys(groups))
+
+
+def test_page(directml):
+    """Check the selected path with one public fixture, never a user's pages or provider."""
+    subprocess.run([sys.executable, "-I", "-X", "utf8", APP / "tests" / "windows_vision_smoke.py",
+                    "--expect-device", "directml" if directml else "cpu"], cwd=APP, check=True)
 
 
 def main(argv=None):
@@ -122,10 +162,10 @@ def main(argv=None):
     import torch
     import torchvision
     import cv2  # noqa: F401
-    import onnxruntime  # noqa: F401
+    check_onnx()
     from PyQt6 import QtWidgets  # noqa: F401
     print(f"  ok       Python {sys.version.split()[0]}, torch {torch.__version__}, "
-          f"torchvision {torchvision.__version__}, OpenCV, ONNX Runtime, Qt and FriBiDi")
+          f"torchvision {torchvision.__version__}, OpenCV, ONNX Runtime (CPU inference), Qt and FriBiDi")
 
     if groups and not args.check:
         models.fetch(APP / "models", groups, args.verify)
@@ -139,6 +179,10 @@ def main(argv=None):
         # A newly installed editable package isn't in this process's sys.path yet.
         subprocess.run([sys.executable, "-I", "-X", "utf8", "-B", "-c",
                         "from manga_ocr_cpt import MangaOcrCPT"], cwd=APP, check=True)
+    import dml_runtime
+    dml_runtime.setup_backend(args.backend, check=args.check, base="base" in groups, adapter=args.adapter)
+    if args.test_page:
+        test_page(dml_runtime.requested())
     print("Windows runtime checks passed." if "base" in groups else
           "Runtime checks passed; base models not checked. Install base before translating.")
 
@@ -146,7 +190,7 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         main()
-    except (models.Fail, ImportError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, tarfile.TarError) as e:
+    except (models.Fail, RuntimeError, ImportError, OSError, subprocess.SubprocessError, zipfile.BadZipFile, tarfile.TarError) as e:
         print(f"Setup failed: {e}", file=sys.stderr)
         print("For DLL load errors, check the x64 Visual C++ Redistributable. See docs/windows.md.",
               file=sys.stderr)

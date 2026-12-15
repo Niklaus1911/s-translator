@@ -42,7 +42,7 @@ EXAMPLES = """examples:
   s-translator -q --force --think ch5.cbz     again with DeepSeek thinking: reading and erasing are reused
 
 The first time, DeepSeek needs its key in the repository's .env (DEEPSEEK_API_KEY=...).
-Time per 50 black-and-white pages: about 7 min in fast mode, 15-25 min in quality mode."""
+Linux ROCm time per 50 black-and-white pages: about 7 min in fast mode, 15-25 min in quality mode."""
 # for the time-left estimate: an erased page costs this many read pages (measured, 2026-11-07), and the
 # lettering after the GPU's last page takes about this long per page
 ERASE_PER_READ = {"fast": 0.4, "quality": 4.0}
@@ -395,6 +395,10 @@ def run_chapter(i, total, label, paths, out, args, say):
         if args.discard_job and not discard(job):
             say("  the job folder is busy or could not be removed; it was kept")
         return 1 if kept or code == 1 else 0
+    if code == 6:
+        from dml_runtime import RECOVERY
+        say(f"  FAILED: {RECOVERY}")
+        return 2
     if code == 5:  # over pipeline.LIMITS (a ZIP bomb, a giant page...): retrying won't help
         reason = next((ln for ln in reversed(log.read_text(encoding="utf-8", errors="replace").splitlines())
                        if ln.startswith("INPUT REFUSED")), "INPUT REFUSED") if log.exists() else "INPUT REFUSED"

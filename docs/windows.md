@@ -2,6 +2,7 @@
 
 Run the desktop app, web app, command line or inbox runner directly on Windows. The installer uses **CPU**
 builds of PyTorch, llama.cpp and stable-diffusion.cpp. It doesn't need WSL, ROCm, a compiler or a GPU.
+You can [opt in to Radeon acceleration](#amd-radeon-directml) for glyph segmentation.
 Start with **Fast**. Offline translation and especially Quality can take a long time and use a lot of RAM;
 the [Linux GPU timings](../README.md#fast-or-quality) don't predict Windows performance.
 
@@ -11,7 +12,8 @@ the [Linux GPU timings](../README.md#fast-or-quality) don't predict Windows perf
    [x64 Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
    if you don't already have them. Open a new PowerShell window.
 2. Keep the checkout in a short, writable local folder, for example `C:\src\s-translator`.
-   Avoid sharing the same checkout with WSL or Linux: the Python environments and servers are different.
+   Use NTFS for the checkout and your profile: credentials and web access need Windows file permissions.
+   Don't share a checkout with WSL or Linux: the Python environments and servers are different.
 3. In the folder containing `setup.cmd`, run:
 
 ```powershell
@@ -41,6 +43,34 @@ Choose one command **instead of** the full install. Rerunning setup to add group
 The default online translator needs a [provider key](../README.md#install) and provider usage may cost money.
 To stay local, install at least `base,offline` and select **Offline** in the app or use `--offline`.
 See [model licences and restrictions](../README.md#models-and-licences), including CPT-flex's non-commercial terms.
+
+## AMD Radeon DirectML
+
+For a Radeon such as the RX 6800 XT, the optional [DirectML backend](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)
+uses DirectX 12 to run **glyph segmentation** (finding the letter shapes). This is not a GPU port of the
+whole pipeline: the other detectors, OCR, erasing and local translator still use the CPU. It doesn't use
+Vulkan, install GPU drivers or require Windows PyTorch ROCm support. No speedup is assumed.
+
+Close the app and use a current AMD display driver. This command **enables DirectML after checking the
+adapter and GPU execution**, then tests one public page. No key, API calls or personal chapters are needed.
+
+```powershell
+.\setup.cmd --models=base --backend=directml --test-page
+```
+
+- Setup builds a local ONNX graph from the pinned weights, checks actual execution, then saves the choice
+  for this checkout. Add `--adapter=N` with the **DXGI** index to select a specific adapter.
+- The page check uses the real detectors, glyph model, OCR and LaMa on a public Pepper&Carrot sample. It
+  supplies the word **WANTED** locally for lettering, then verifies the CBZ. This tests neither a paid
+  provider nor the local translator. To repeat on the configured backend without downloading anything:
+  `.\setup.cmd --check --models=base --test-page`.
+- To return to CPU without downloading models: `.\setup.cmd --backend=cpu --models=none`.
+  Without `--backend`, setup keeps your prior selection. A fresh checkout defaults to CPU.
+
+Windows uses one [ONNX Runtime DirectML wheel](https://pypi.org/project/onnxruntime-directml/1.24.4/),
+including its CPU provider. Don't also install `onnxruntime` or `onnxruntime-gpu` into this environment:
+they write the same Python module. If you have an older development install with different wheels, start
+with a fresh checkout.
 
 ## Run
 

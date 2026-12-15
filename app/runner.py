@@ -409,6 +409,11 @@ def run_job(root, cbz):
     if STOP["now"]:
         log(root, f"{jid}: stopped (exit {code}); it resumes on the next start")
         return
+    if code == 6:  # adapter failure is global, not an issue with this input or a retryable crash
+        from dml_runtime import RECOVERY
+        write_whole(att_f, str(attempts - 1))
+        log(root, f"{jid}: {RECOVERY}")
+        raise Stopped()
     published = output_stamp(out) if code in (0, 1) else None
     if published is not None and published != before:
         rep = report(root, cbz, work / "job", out, code, s, attempts)

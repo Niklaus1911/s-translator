@@ -22,6 +22,8 @@ shift
 goto scan
 
 :install
+rem pwsh 7 can pass a module path that hides Windows PowerShell's built-in cmdlets.
+set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command ^
   "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';" ^
   "$uv=$env:ST_UV; $sha=$env:ST_UV_SHA256;" ^
@@ -48,6 +50,9 @@ exit /b %errorlevel%
 
 :usage
 echo Usage: setup.cmd [--check] [--verify] [--models=base,quality,offline,fonts]
+echo                  [--backend=cpu^|directml] [--adapter=N] [--test-page]
 echo Default: install all four groups. Use --models=none for the runtime only.
+echo CPU by default. Enable AMD glyph acceleration and test it on a public page, with no API:
+echo   setup.cmd --models=base --backend=directml --test-page
 echo --check makes no downloads. --verify also re-hashes existing model files.
 exit /b 0

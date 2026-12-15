@@ -1,11 +1,13 @@
 name: Windows x64 real Fast vision
 
-# One initial Windows branch validation, otherwise manual: setup fetches ~3.6 GB of base assets in addition to the CPU runtime.
+# Manual only: setup fetches ~3.6 GB of base assets in addition to the CPU runtime.
 on:
   workflow_dispatch:
-  push:
-    branches: [dot/windows-11]
-    paths: ['.github/workflows/windows-vision.yml']
+    inputs:
+      check_onnx:
+        description: Compare the exported glyph model against PyTorch on CPU (not DirectML)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -27,3 +29,10 @@ jobs:
           .\setup.cmd --check --verify --models=base
       - name: Run real detection, Hayai OCR, LaMa and lettering with a supplied word
         run: .\app\.venv\Scripts\python.exe -I -X utf8 app\tests\windows_vision_smoke.py --expect-device cpu
+      - name: Compare ONNX export with PyTorch on public tiles (CPU only)
+        if: inputs.check_onnx
+        env:
+          HF_HUB_OFFLINE: '1'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: .\app\.venv\Scripts\python.exe -I -X utf8 app\tests\glyph_export_test.py

@@ -68,6 +68,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Validate DXGI enumeration and rejection of silent CPU fallback
+        working-directory: app
+        run: .\.venv\Scripts\python.exe -I -X utf8 tests/dml_runtime_test.py
+
       - name: Exercise Windows locks, queue, cancellation and output publication
         working-directory: app
         run: .\.venv\Scripts\python.exe -I -X utf8 tests/runtime_os_test.py

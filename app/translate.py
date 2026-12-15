@@ -79,7 +79,8 @@ def missing_han(code):
     import languages
     try:
         from fontTools.ttLib import TTFont
-        have = TTFont(languages.lang(code).font, fontNumber=0, lazy=True).getBestCmap()
+        with TTFont(languages.lang(code).font, fontNumber=0, lazy=True) as font:
+            have = font.getBestCmap()
     except Exception:
         return ""
     out, start = [], None

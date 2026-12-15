@@ -43,6 +43,36 @@ class WindowsSetup(unittest.TestCase):
                      if any(w["url"].endswith("win_amd64.whl") for w in p.get("wheels", []))}
         self.assertEqual(providers, {"opencv-python-headless"})
 
+    def test_windows_onnx_runtime_wheels_do_not_overlap(self):
+        lock = tomllib.loads((setup.APP / "uv.lock").read_text(encoding="utf-8"))
+        runtimes = [p for p in lock["package"] if p["name"].startswith("onnxruntime")]
+        for suffix, name in (("win_amd64.whl", "onnxruntime-directml"), ("x86_64.whl", "onnxruntime")):
+            selected = {p["name"] for p in runtimes if any(w["url"].endswith(suffix) for w in p["wheels"])}
+            self.assertEqual(selected, {name})
+
+    def test_directml_needs_an_explicit_opt_in(self):
+        self.assertIsNone(setup.parse([])[0].backend)  # keep the current backend
+        args, _ = setup.parse(["--backend=directml", "--adapter=0", "--models=base"])
+        self.assertEqual((args.backend, args.adapter), ("directml", 0))
+        for flags in (["--adapter=0"], ["--backend=cpu", "--adapter=1"],
+                      ["--backend=directml", "--models=none"], ["--backend=directml", "--adapter=-1"]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                setup.parse(flags)
+
+    def test_test_page_checks_selected_backend_and_requires_base(self):
+        for enabled, backend in ((False, "cpu"), (True, "directml")):
+            args, groups = setup.parse(["--models=base", "--backend=" + backend, "--test-page"])
+            self.assertTrue(args.test_page)
+            self.assertEqual(groups, ["base"])
+            with patch.object(setup.subprocess, "run") as run:
+                setup.test_page(enabled)
+                run.assert_called_once_with([sys.executable, "-I", "-X", "utf8",
+                                             setup.APP / "tests" / "windows_vision_smoke.py",
+                                             "--expect-device", backend], cwd=setup.APP, check=True)
+        self.assertTrue(setup.parse(["--check", "--test-page"])[0].test_page)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            setup.parse(["--models=fonts", "--test-page"])
+
     def test_select_groups(self):
         self.assertEqual(setup.parse([])[1], ["base", "quality", "offline", "fonts"])
         self.assertEqual(setup.parse(["--models=none"])[1], [])
