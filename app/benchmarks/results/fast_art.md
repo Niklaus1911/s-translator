@@ -6,7 +6,7 @@ They account for most of the drop in error; typical improvements are much smalle
 
 ![Four CPU erasing comparisons: v10 preserves the thumb outline; Korean sky text remains](../../../docs/images/fast-art-proof.png)
 
-The image was generated from PR #11's output ([Fast v10 at e5694ae](https://github.com/Niklaus1911/s-translator/commit/e5694ae313d61e34382c33254593924d09f45f00)). All 32 cases were rerun with the original input artwork, glyph cores, LaMa weights and scoring regions. The benchmark supplies the known isolated punctuation labels to both arms; it does not run OCR.
+The image was generated from PR #11's output ([Fast v10 at e5694ae](https://github.com/Niklaus1911/s-translator/commit/e5694ae313d61e34382c33254593924d09f45f00)). All 32 cases were rerun with the original input artwork, glyph cores, LaMa weights and scoring regions. The benchmark supplies the known isolated punctuation labels to both arms; it does not run OCR. The comparison below is the historical v10 result.
 
 The later mask safeguards were verified on the same 32 cases: all routes, printed
 scores, and visible tiles in the proof reproduced. Relative to the v10 run, 18 full
@@ -31,6 +31,12 @@ weight and the scoring region is independent of what the eraser chooses to paint
 - **Two ties, both misses:** `06p04-1` still treats the exclamation mark as a sign.
   In `37p03-on-37p01-0`, the smooth-sky gradient hides the letters from the ink selector.
   Neither version removes the Korean text.
+
+**Follow-up on the connected-gradient miss (2026-12-15):** the Fast eraser now recovers a residual
+only around the known glyph core when a fitted gradient joins the text to the local box. On the same
+16-case CJK transfer set, area MAE fell from 11.837 to 9.219. The previously missed Korean overlay is
+removed, the other 15 outputs are unchanged, and the new guard keeps a nearby high-contrast structure
+out of the erase mask.
 
 ## Reproduce
 
