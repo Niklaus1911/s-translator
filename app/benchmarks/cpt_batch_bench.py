@@ -48,6 +48,9 @@ def sync():
 def run(ocr, page_list, batch_size=None):
     readings = []
     if torch.cuda.is_available():
+        # Release reservations from the previous row so the VRAM figures are
+        # per-run measurements rather than allocator history.
+        torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
     sync()
     t0 = time.perf_counter()
@@ -74,9 +77,13 @@ def main(argv):
     ocr = eng_cpt_flex()
     ocr(page_list[0][2][0])  # warm-up model and kernels
     baseline, single_s, single_peak = run(ocr, page_list)
+    if len(baseline) != n:
+        raise RuntimeError(f"single-crop baseline returned {len(baseline)} readings for {n} crops")
     rows = [{"mode": "single", "seconds": single_s, "peak_vram_gb": single_peak, "different": 0}]
     for size in (2, 4, 8, 16, 32):
         readings, elapsed, peak = run(ocr, page_list, size)
+        if len(readings) != n:
+            raise RuntimeError(f"batch size {size} returned {len(readings)} readings for {n} crops")
         different = sum(a != b for a, b in zip(baseline, readings))
         rows.append({"mode": size, "seconds": elapsed, "peak_vram_gb": peak, "different": different})
     print(f"{'mode':>8} {'seconds':>9} {'ms/crop':>9} {'speed-up':>9} {'peak VRAM':>10} {'different':>10}")
