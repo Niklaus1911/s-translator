@@ -242,6 +242,30 @@ def no_ink():
     assert log[0]["method"] == "keep-no-ink" and not mask.any() and np.array_equal(out, art)
     print("  ok   no ghost lettering or empty inpainting calls; Otsu still recovers actual letters")
 
+    # Only the padding sees the next label. Even a small dot there can look like punctuation.
+    label = [110, 40, 156, 70]
+    reading = {"box_i": [30, 40, 108, 70], "ocr": "回来"}
+    for width in (1, 3):
+        glyph = np.zeros_like(TEXT)
+        glyph[45:65, 112:112 + width] = glyph[45:65, 123:126] = True
+        for kind in ("latin", "sfx", "skipped", "protected"):
+            boxes = [reading]
+            kwargs = {}
+            if kind in ("latin", "sfx"):
+                boxes.append({"box_i": label, kind: True})
+            else:
+                kwargs[kind] = [label]
+            for order in (boxes, boxes[::-1]):
+                src = np.full((*TEXT.shape, 3), 255, np.uint8)
+                src[glyph] = 0
+                out, mask, log = erase.ours(src, order, glyph, [], None, **kwargs)
+                assert log[order.index(reading)]["method"] == "keep-no-ink", (kind, log)
+                assert not mask.any() and np.array_equal(out, src)
+                src[45:65, 50:55] = 0  # a real letter missed by the segmenter
+                out, mask, log = erase.ours(src, order, glyph, [], None, **kwargs)
+                assert log[order.index(reading)]["method"] == "flat" and mask[45:65, 50:55].all()
+                assert (out[45:65, 50:55] == 255).all() and (out[glyph] == 0).all()
+
 
 def gradient_sound():
     page = np.broadcast_to(np.arange(240, dtype=np.uint8)[None, :, None], (*TEXT.shape, 3)).copy()

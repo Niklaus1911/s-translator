@@ -120,6 +120,7 @@ if __name__ == "__main__":
     check({**now, "read": 3}, ())
     check({**now, "erase": 5}, ("read",))
     check({"read": 4, "erase": 6}, ("read",))
+    check({"read": 4, "erase": 7}, ("read",))
     check(dict(now), pipeline.Progress.STEPS)
     for step in ("read", "erase"):
         check_interrupted(step, completed=True)

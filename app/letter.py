@@ -645,19 +645,25 @@ def load_blocks(stem, script, *, masks=None):
                 hold.setdefault(f2b[f], {}).setdefault(gi, 0)
                 hold[f2b[f]][gi] += 1
     home = {k: max(c, key=lambda gi: (c[gi], -gi)) for k, c in hold.items()}
+    # Edit text can open an old script without resuming the job. If grouping now splits a line,
+    # move all its crops with its text, including the ones we must restore when no translation fits.
+    if any(len(c) > 1 for c in hold.values()):
+        assigned = [[] for _ in groups]
+        for gi, g in enumerate(groups):
+            for f in g["files"]:
+                assigned[home.get(f2b.get(f), gi)].append(f)
+        groups = [{"files": files} for files in assigned]
     # crops the script says the eraser kept (a sound effect in a group with a name tag): still on the page as
     # drawn, so the group's English goes where its other crops were, not across both
     kept = {f for blk in script.get("skipped", []) if "kept by the eraser" in blk.get("skip", "") for f in blk["files"]}
     blocks = []
-    for gi, g in enumerate(groups):
+    for g in groups:
         ks = []
         for f in g["files"]:
             k = f2b.get(f)
-            if k is not None and k not in ks and home[k] == gi:
+            if k is not None and k not in ks:
                 ks.append(k)
         if not ks:
-            if any(f in f2b for f in g["files"]):
-                print(f"  ! {stem}: group {g['files']} has no text of its own (its script block went to another group)")
             continue  # no text for this block (not in the script: e.g. the other half of a spread)
         # a script block with no English (translate.py's no_english) beside ones with English: a block of its own,
         # so its original text is put back instead of vanishing under the others' English

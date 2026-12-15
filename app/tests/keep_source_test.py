@@ -127,6 +127,25 @@ def main():
                isinstance(answer, dict) and any(b.get("why") == "no English" and [x["machine"] for x in b["blocks"]]
                                                 == [""] for b in answer["balloons"]))
 
+        # A saved line from before the lobe split. Edit text can run without a pipeline resume.
+        rows = [[25, y, 172, y + 22] for y in (30, 58, 86)]
+        orig, _ = page(tmp, "p1", rows)
+        det = json.loads((tmp / "detect/p1.json").read_text())
+        det["koharu"].append({"cls": "bubble", "mask_id": "b", "box": [0, 0, W, H]})
+        det["ogkalu"] = [{"cls": "bubble", "box": b} for b in rows[::2]]
+        (tmp / "detect/p1.json").write_text(json.dumps(det))
+        np.savez(tmp / "detect/p1.masks.npz", b=np.ones((H, W), np.uint8))
+        assert len(group.group_blocks("p1")) == 2
+        saved = {"files": ["00.png", "01.png", "02.png"], "src": "台詞", "text": "", "no_english": True}
+        (tmp / "translation.json").write_text(json.dumps({"p1": {"blocks": [saved]}}))
+        for command in (["balloons", str(tmp), "p1"], ["page", str(tmp), "p1", str(tmp / "ch.en.cbz")]):
+            r = subprocess.run([sys.executable, "-I", str(ROOT / "reletter.py"), *command], input=b"{}",
+                               capture_output=True, check=True, cwd=ROOT, timeout=30)
+            expect(f"{command[0]} keeps the saved line together across lobes",
+                   [b["box"] for b in json.loads(r.stdout)["balloons"]] == [[25, 30, 172, 108]])
+        with zipfile.ZipFile(tmp / "ch.en.cbz") as z, z.open("p1.png") as f:
+            expect("all three rows restored in the edited archive", np.array_equal(np.asarray(Image.open(f)), orig))
+
         # The lines are closer than the 6 px restoration margin. Each has a stroke that extends a pixel past
         # its detector box into the gap. The upper one is erased for English; the lower one must come back.
         near = [[0, 0, 300, 40], [0, 44, 300, 84]]
