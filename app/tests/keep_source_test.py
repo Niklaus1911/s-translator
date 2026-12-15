@@ -10,6 +10,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -30,13 +31,15 @@ def expect(name, ok):
         fails.append(name)
 
 
-def page(tmp, stem):
+def page(tmp, stem, boxes=BOXES, tips=()):
     """The page in the job folder: its glyphs drawn in black (the original), the erased page white."""
     img = np.full((H, W, 3), 255, np.uint8)
     glyph = np.zeros((H, W), bool)
-    for x0, y0, x1, y1 in BOXES:
+    for x0, y0, x1, y1 in boxes:
         for k in range((x1 - x0) // 26):
             glyph[y0 + 4:y1 - 4, x0 + 3 + 26 * k:x0 + 21 + 26 * k] = True
+    for x0, y0, x1, y1 in tips:
+        glyph[y0:y1, x0:x1] = True
     orig = img.copy()
     orig[glyph] = 0
     for d in ("detect", "erase", f"crops/{stem}", "pages", "letter"):
@@ -46,11 +49,11 @@ def page(tmp, stem):
     Image.fromarray((glyph * 255).astype(np.uint8)).save(tmp / f"detect/{stem}.glyphs.png")
     np.savez(tmp / f"detect/{stem}.masks.npz")
     (tmp / f"detect/{stem}.json").write_text(json.dumps({"page": f"{stem}.png", "size": [W, H], "koharu": [
-        {"cls": "text", "box": b, "score": 0.9} for b in BOXES], "ogkalu": []}))
+        {"cls": "text", "box": b, "score": 0.9} for b in boxes], "ogkalu": []}))
     (tmp / f"crops/{stem}/boxes.json").write_text(json.dumps([{"file": f"{i:02d}.png", "box": b}
-                                                              for i, b in enumerate(BOXES)]))
+                                                              for i, b in enumerate(boxes)]))
     (tmp / f"crops/{stem}/ocr_routed.json").write_text(json.dumps(
-        {f"{i:02d}.png": {"lang": "ja", "text": "字" * 10} for i in range(len(BOXES))}))
+        {f"{i:02d}.png": {"lang": "ja", "text": "字" * 10} for i in range(len(boxes))}))
     return orig, img
 
 
@@ -120,6 +123,31 @@ def main():
         expect("...and lists the balloon without English, its reason and its empty English, for Edit text",
                isinstance(answer, dict) and any(b.get("why") == "no English" and [x["machine"] for x in b["blocks"]]
                                                 == [""] for b in answer["balloons"]))
+
+        # The lines are closer than the 6 px restoration margin. Each has a stroke that extends a pixel past
+        # its detector box into the gap. The upper one is erased for English; the lower one must come back.
+        near = [[0, 0, 300, 40], [0, 44, 300, 84]]
+        orig, erased = page(tmp, "near", near, [(3, 35, 21, 41), (3, 43, 21, 49)])
+        script["blocks"][0]["text"] = "Yes."
+        with patch.object(group, "group_blocks", return_value=script["blocks"]):
+            canvas, layout = letter.letter_page("near", script)
+        out = np.asarray(canvas)
+        expect("no fragment of the translated line in the kept line's margin",
+               layout[0].get("text_box") and np.array_equal(out[35:41, 3:21], erased[35:41, 3:21]))
+        expect("the kept line still has its own stroke tip outside the box",
+               layout[1]["kind"] == "source-kept" and np.array_equal(out[43:84], orig[43:84]))
+        with patch.object(group, "group_blocks", return_value=script["blocks"][::-1]):
+            reverse, other = letter.letter_page("near", script)
+        expect("the same English layout and pixels when the kept line comes first",
+               other == layout[::-1] and np.array_equal(np.asarray(reverse), out))
+
+        # A tiny overlapping crop at the page edge: both kept, including ink beyond their boxes.
+        script["blocks"][0]["text"] = ""
+        orig, _ = page(tmp, "corner", [[0, 0, 300, 40], [295, 32, 304, 43]], [(295, 38, 309, 48)])
+        with patch.object(group, "group_blocks", return_value=script["blocks"]):
+            canvas, layout = letter.letter_page("corner", script)
+        expect("overlapping kept blocks with clipped margins restore the complete original",
+               len(layout) == 2 and np.array_equal(np.asarray(canvas), orig))
     print("keep source test:", "FAILED: " + "; ".join(fails) if fails else "all passed")
     return 1 if fails else 0
 

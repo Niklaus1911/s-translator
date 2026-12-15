@@ -57,6 +57,34 @@ def outlines():
             assert log[0]["method"] == "card" and np.array_equal(out, expected), (tag, text, log)
     print("  ok   actual rectangular and rounded tags stay intact, even around a single exclamation mark")
 
+    # A soft transition into a thick outline can take several pixels. A blurred
+    # round tag around a one-stroke glyph can have almost the same radial profile:
+    # only a genuine notch in the silhouette distinguishes the two reliably.
+    for text, size, radius, tag in (("M", 60, 16, False), ("!", 58, 8, True)):
+        _, g, boxes, _ = text_case(text, size, radius, "white", "round" if tag else False)
+        layer = Image.new("L", (232, 182))
+        draw = ImageDraw.Draw(layer)
+        font = ImageFont.truetype(str(ROOT / "fonts/DejaVuSans-Bold.ttf"), size)
+        if tag:
+            x0, y0, x1, y1 = boxes[0]["box_i"]
+            draw.rounded_rectangle((x0 - radius, y0 - radius, x1 + radius - 1, y1 + radius - 1),
+                                   radius=radius, fill=255)
+        else:
+            draw.text((116, 91), text, font=font, anchor="mm", fill=255, stroke_width=radius, stroke_fill=255)
+        a = cv2.GaussianBlur(np.asarray(layer), (0, 0), 0.7)[..., None].astype(np.float32) / 255
+        plate = np.rint(ART * (1 - a) + 255 * a).astype(np.uint8)
+        page = Image.fromarray(plate)
+        ImageDraw.Draw(page).text((116, 91), text, font=font, anchor="mm", fill=0)
+        src = np.asarray(page)
+        out, mask, log = erase.ours(src, boxes, g, [], solid)
+        if tag:
+            assert log[0]["method"] == "card" and np.abs(out.astype(int) - plate).max() <= 1
+        else:
+            ink = np.any(src != ART, axis=2)
+            strong = np.abs(src.astype(int) - ART).max(2) > 40
+            assert log[0]["method"] == "lama" and mask[ink].all() and (out[strong] == 250).all()
+    print("  ok   soft, thick outline removed; rounded label around punctuation preserved")
+
 
 def compositing():
     g = np.zeros(ART.shape[:2], bool)
@@ -95,7 +123,57 @@ def compositing():
     print("  ok   overlapping masks and clipping to a balloon never soften the type itself")
 
 
+def panels():
+    # A straight black rule seven pixels past the type. The inference mask still
+    # spans the rule, but the result must not alter it or anything on its far side.
+    g = np.zeros(ART.shape[:2], bool)
+    g[56:92, 85:92] = True
+    src = ART.copy()
+    src[g] = 0
+    src[:, 99:102] = 0
+    stop = np.zeros_like(g)
+    stop[:, 99:] = True
+    for i in range(4):
+        pic, glyph, far = (np.rot90(a, i).copy() for a in (src, g, stop))
+        x, y, w, h = cv2.boundingRect(glyph.astype(np.uint8))
+        boxes = [{"box_i": [x, y, x + w, y + h]}]
+        calls = []
+
+        def spy(rgb, mask):
+            calls.append(mask.copy())
+            return solid(rgb, mask)
+
+        out, mask, log = erase.ours(pic, boxes, glyph, [], spy)
+        assert len(calls) == 1 and log[0]["method"] == "lama"
+        assert np.array_equal(calls[0], erase.dilate(glyph, 16)) and calls[0][far].any()
+        assert np.array_equal(mask, calls[0] & ~far) and np.array_equal(out[far], pic[far])
+        assert (out[glyph] == 250).all() and np.array_equal(out[~mask], pic[~mask])
+    print("  ok   panel rule protected on all four sides; inference mask still includes its full margin")
+
+    # A thin mark that ends within the window, a wide shaded band, or a rule
+    # passing through type is not a separator we can rely on.
+    for kind in ("short", "wide", "inside", "touch", "overhang"):
+        pic = src.copy()
+        glyph = g.copy()
+        box = [85, 56, 92, 92]
+        if kind == "short":
+            pic[:32, 99:102] = ART[:32, 99:102]
+        elif kind == "wide":
+            pic[:, 99:116] = 0
+        elif kind == "inside":
+            box[2] = 104
+        elif kind == "touch":
+            pic[:, 94:99] = 0
+        else:
+            glyph[86:90, 99:100] = True
+        out, mask, _ = erase.ours(pic, [{"box_i": box}], glyph, [], solid)
+        assert np.array_equal(mask, erase.dilate(glyph, 16)), kind
+        assert (out[glyph] == 250).all()
+    print("  ok   no cropping for partial, broad, overlapping or close marks")
+
+
 if __name__ == "__main__":
     outlines()
     compositing()
+    panels()
     print("all passed")

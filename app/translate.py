@@ -304,6 +304,13 @@ CLOSED_EARLY = re.compile(r'"\s*\]\s*(,\s*"?names"?\s*:)')
 NAMES_AFTER = re.compile(r'\s*,?\s*(?:\{\s*)?"?names"?\s*:\s*')
 
 
+def unambiguous(pairs):
+    """Model JSON with the same key twice has no safe answer (json.loads would silently keep the last).
+    A bad nested names object is ignored without losing the balloons."""
+    obj = dict(pairs)
+    return obj if len(obj) == len(pairs) else None
+
+
 def reply_object(content):
     """A reply's JSON. JSON mode still sends some that don't parse, nearly always one slip: the balloons' object
     closed before "names" ('"12": "Splash"}, "names": {...}}', with "]" for "}", or "names" unquoted or in a
@@ -311,9 +318,9 @@ def reply_object(content):
     balloon it lacks is asked again by ds_translate. Anything else raises json.JSONDecodeError (retried by
     ds_chat)."""
     try:
-        return json.loads(content)
+        return json.loads(content, object_pairs_hook=unambiguous)
     except json.JSONDecodeError:
-        dec = json.JSONDecoder()
+        dec = json.JSONDecoder(object_pairs_hook=unambiguous)
         fixed = CLOSED_EARLY.sub(r'"}\1', content, count=1)
         obj, end = dec.raw_decode(fixed)
         m = NAMES_AFTER.match(fixed, end)
@@ -687,10 +694,10 @@ def parse_json_reply(reply, keys):
     if not m:
         return None
     try:
-        d = json.loads(m.group(0))
+        d = json.loads(m.group(0), object_pairs_hook=unambiguous)
     except json.JSONDecodeError:
         return None
-    if set(d) != set(keys):
+    if not isinstance(d, dict) or set(d) != set(keys):
         return None
     return {k: d[k].strip() for k in keys if isinstance(d[k], str) and d[k].strip()}
 
@@ -756,14 +763,22 @@ def translate_page(stem, glossary, about, previous, names=None):
     boxes = {b["file"]: b["box"] for b in json.loads((CROPS / stem / "boxes.json").read_text())}
     routed = json.loads((CROPS / stem / "ocr_routed.json").read_text())
     # the eraser decides what disappears from the page; whatever it erased must get text back. Text it kept
-    # (sound effects over art, English) is not translated; English it erased is lettered again as it is.
+    # (sound effects over art, English, or a box with no ink to remove) is not translated;
+    # English it erased is lettered again as it is.
     regf = ERASE / f"{stem}.regions.json"
     regs = json.loads(regf.read_text()) if regf.exists() else []
     kept = [r["box"] for r in regs if r["method"] in ("keep-sfx", "skip-english")]
-    erased = [r["box"] for r in regs if r["method"] not in ("keep-sfx", "skip-english")]
+    empty = [r["box"] for r in regs if r["method"] == "keep-no-ink"]
+    erased = [r["box"] for r in regs if r["method"] not in ("keep-sfx", "skip-english", "keep-no-ink")]
     blocks, todo, found = [], {}, {}
+
+    def covered(f, regions):
+        return any(inter(boxes[f], k) > 0.5 * area(boxes[f]) for k in regions)
+
     def is_kept(f):
-        return any(inter(boxes[f], k) > 0.5 * area(boxes[f]) for k in kept)
+        # A crop with no ink must not be overprinted, unless another region actually erased it.
+        return covered(f, kept) or (covered(f, empty) and not covered(f, erased))
+
     for g in group_blocks(stem):
         src, lang, used = block_text(g["files"], boxes, routed)
         stay = [f for f in used if is_kept(f)]
@@ -773,7 +788,7 @@ def translate_page(stem, glossary, about, previous, names=None):
             # (the whole block used to be skipped, and the tag stayed empty)
             s_src, s_lang, _ = block_text([f for f in g["files"] if is_kept(f)], boxes, routed)
             blocks.append({"files": [f for f in g["files"] if is_kept(f)], "src": s_src, "lang": s_lang,
-                           "skip": "kept by the eraser (sound effect or English)"})
+                           "skip": "kept by the eraser"})
             g = {**g, "files": [f for f in g["files"] if not is_kept(f)]}
             src, lang, used = block_text(g["files"], boxes, routed)
         b = {"files": g["files"], "src": src, "lang": lang}
@@ -784,11 +799,11 @@ def translate_page(stem, glossary, about, previous, names=None):
             readings = (t if t.strip() else routed[f]["text"] for f, t in zip(used, alt))
             b["alt"] = ("" if lang in ("ja", "zh") else " ").join(t for t in readings if t)
         if any(is_kept(f) for f in used):
-            b["skip"] = "kept by the eraser (sound effect or English)"
+            b["skip"] = "kept by the eraser"
         elif not src.strip():
             b["skip"] = "no text"
         elif lang == "en":
-            if any(inter(boxes[f], k) > 0.5 * area(boxes[f]) for f in used for k in erased):
+            if any(covered(f, erased) for f in used):
                 b["text"], b["passthrough"] = src, True  # erased English: put it back unchanged
             else:
                 b["skip"] = "already English"
@@ -869,10 +884,12 @@ def shorten(script_path, layout_dir):
 def figures(line):
     """Digits, separators within numbers and signs to keep when rewording a line in the same language.
     Match full-width forms and a typographical minus too, without changing the text we actually letter."""
-    line = unicodedata.normalize("NFKC", line).replace("−", "-")
-    # Of the remaining characters (last alternative), keep currency and maths symbols in any script.
-    parts = re.finditer(r"\d+|(?<=\d)[.,:/٫٬⁄](?=\d)|[-–](?=\s*\d)|[%‰٪]|(\S)", line)
-    return [m[0] for m in parts if not m[1] or unicodedata.category(m[1]) in ("Sc", "Sm")]
+    # Normalize width only. Whole-line NFKC turns 2² into 22, and 1½ into 11⁄2.
+    line = re.sub(r"[\uff01-\uffef]+", lambda m: unicodedata.normalize("NFKC", m[0]), line).replace("−", "-")
+    # Also keep literal numerals (Ⅳ, ½, ²), currency and maths symbols in any script.
+    parts = re.finditer(r"\d+|(?<=\d)[.,:/٫٬⁄](?=\d)|[%‰٪]|(\S)", line)
+    return [m[0] for m in parts if not m[1] or unicodedata.category(m[1]) in ("Nl", "No", "Sc", "Sm")
+            or (m[1] in "-–" and line[m.end():].lstrip()[:1].isnumeric())]
 
 
 def shorten_page(stem, entry, layout, keep=()):
@@ -936,7 +953,8 @@ def shorten_page(stem, entry, layout, keep=()):
         if not all(says(new, v, lg.code) for v in named):
             print(f"{stem}: the shorter line lost a name: {old!r} stays, not {new!r}")
             continue
-        if re.search(r"\d", old) and figures(old) != figures(new):
+        numbers = figures(old)
+        if any(part.isnumeric() for part in numbers) and numbers != figures(new):
             print(f"{stem}: the shorter line changed a number: {old!r} stays, not {new!r}")
             continue
         if leak_re(lg.code).search(new) and not leak_re(lg.code).search(old):  # (a source word copied in: the font

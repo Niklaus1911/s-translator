@@ -29,6 +29,9 @@ def page(tmp, kind="card", ink=INK):
     elif kind == "oval":
         d.ellipse((145, 150, 254, 189), FRAME)
         d.ellipse((150, 155, 249, 184), PAPER)
+    elif kind == "thin":
+        d.rectangle((145, 150, 254, 189), FRAME)
+        d.rectangle((150, 158, 249, 179), PAPER)
     else:
         d.rectangle((145, 150, 254, 189), FRAME)
         d.rectangle((150, 155, 249, 184), PAPER)
@@ -45,11 +48,12 @@ def page(tmp, kind="card", ink=INK):
     Image.fromarray(erased).save(tmp / "erase/p.ours.png")
     Image.fromarray(glyph).save(tmp / "detect/p.glyphs.png")
     np.savez(tmp / "detect/p.masks.npz", bubble=face)
-    det = [{"cls": "text", "box": BOX, "score": 0.9}]
+    box = [145, 169, 255, 179] if kind == "thin" else BOX
+    det = [{"cls": "text", "box": box, "score": 0.9}]
     if kind == "bubble":
         det.append({"cls": "bubble", "box": BOX, "score": 0.9, "mask_id": "bubble"})
     (tmp / "detect/p.json").write_text(json.dumps({"page": "p.png", "size": [W, H], "koharu": det, "ogkalu": []}))
-    (tmp / "crops/p/boxes.json").write_text(json.dumps([{"file": "00.png", "box": BOX}]))
+    (tmp / "crops/p/boxes.json").write_text(json.dumps([{"file": "00.png", "box": box}]))
     (tmp / "crops/p/ocr_routed.json").write_text(json.dumps({"00.png": {"lang": "ja", "text": "山口"}}))
     return orig, erased, face
 
@@ -94,6 +98,15 @@ def main():
         _, erased, face = page(tmp, ink=(247, 185, 157))
         out, e = render("*Léon*")  # the accent fits, but at the first fitting size its outline crosses the frame
         assert e["kind"] == "card" and e["outline"] and np.array_equal(out[~face], erased[~face])
+        # A detached accent can clear the cropped test window entirely. Keep the whole name,
+        # but don't reduce the size of an unaccented name that fits at the original size.
+        _, erased, face = page(tmp, "thin")
+        for name in ("Tuấn", "Loan"):
+            out, e = render(name)
+            spill = int((out != erased).any(2)[~face].sum())
+            print(f"  {name}: {e['size']} px; {spill} pixels outside")
+            assert e["kind"] == "card" and "".join(e["lines"]) == name.upper()
+            assert not spill and (e["size"] >= 12 if name == "Tuấn" else e["size"] == 18)
         for kind in ("open", "oval", "bubble"):
             page(tmp, kind)
             reg.unlink()

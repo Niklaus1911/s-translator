@@ -14,6 +14,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import group
+import make_crops
 import ocr_route
 import translate
 
@@ -84,6 +85,33 @@ class ReadingQuality(unittest.TestCase):
         # Same geometry in two lobes: the two speakers must not become one utterance.
         self.assertEqual(self.groups(mask, boxes, lobes=boxes), [(["0"], True), (["1"], True)])
 
+    def test_partial_line_splits(self):
+        # Three rows, but the detector gave only two boxes. Square letters can be spaced
+        # equally in both axes; narrower ones need distinct gaps between the lines.
+        for width, gap in ((18, 2), (10, 7)):
+            pitch = 18 + gap
+            mask = np.zeros((2 * pitch + 18, 6 * (width + 2) - 2), bool)
+            for y in range(0, len(mask), pitch):
+                for x in range(0, mask.shape[1], width + 2):
+                    mask[y:y + 18, x:x + width] = True
+            for cut in (pitch, 2 * pitch):
+                boxes = [(0, 0, mask.shape[1], cut - gap), (0, cut, mask.shape[1], len(mask))]
+                self.assertEqual(self.groups(mask, boxes), [(["0", "1"], False)])
+                columns = [(y, x, b, r) for x, y, r, b in boxes[::-1]]
+                self.assertEqual(self.groups(mask.T, columns), [(["0", "1"], True)])
+                self.assertEqual(self.groups(mask, boxes, lobes=boxes), [(["0"], False), (["1"], False)])
+
+    def test_stacked_lobes_share_one_balloon(self):
+        # The lower utterance extends farther right. Moving the balloon over a page-row
+        # boundary must not swap the speakers, even for a stack of three lobes.
+        mask = np.ones((200, 120), bool)
+        for top in (5, 50, 90):
+            boxes = [(20, top, 57, top + 15), (10, top + 22, 75, top + 37), (25, top + 44, 87, top + 59)]
+            self.assertEqual(self.groups(mask, boxes, lobes=boxes), [([k], False) for k in ("0", "1", "2")])
+        # Side-by-side lobes still read right to left, even if staggered.
+        boxes = [(8, 4, 50, 20), (40, 32, 82, 48)]
+        self.assertEqual(self.groups(mask, boxes, lobes=boxes), [(["1"], False), (["0"], False)])
+
     def test_long_narrow_runs_are_not_letters(self):
         # The block is wide, but each of its runs is a whole column. Also check the reverse.
         mask = np.zeros((42, 155), bool)
@@ -91,6 +119,20 @@ class ReadingQuality(unittest.TestCase):
             mask[2:40, x:x + 15] = True
         self.assertTrue(group.orientation(mask))
         self.assertFalse(group.orientation(mask.T))
+
+    def test_dense_lines_straddling_page_edge(self):
+        # The detector's centre is just inside the page, but rounded endpoints put it at
+        # width (or height). Subpixel shifts must not lose the entire page or reorder the lines.
+        mask = np.zeros((140, 180), bool)
+        for y in range(10, 130, 20):
+            mask[y:y + 15, 156:] = True
+        order = [str(i) for i in range(6)]
+        for shift in (-0.2, 0.0, 0.1):
+            boxes = [(155.57 + shift, y, 203.95 + shift, y + 15) for y in range(10, 130, 20)]
+            self.assertEqual(self.groups(mask, boxes), [(order, False)])
+            columns = [(y, x, b, r) for x, y, r, b in boxes[::-1]]
+            self.assertEqual(self.groups(mask.T, columns), [(order, True)])
+        self.assertEqual(self.groups(mask, [(180, 0, 185, 10), (0, 140, 10, 145)]), [])
 
     def test_middle_line_cannot_bridge_two_speakers(self):
         boxes = [(10, y, 140, y + 20) for y in (10, 36, 62)]
@@ -102,6 +144,25 @@ class ReadingQuality(unittest.TestCase):
         groups = self.groups(mask, boxes, lobes=[boxes[0], boxes[2]])
         self.assertEqual(len(groups), 2)
         self.assertFalse(any("0" in files and "2" in files for files, _ in groups))
+
+    def test_kept_sound_at_page_corner(self):
+        # The clipped fraction of the raw box is less than half: checking overlap against
+        # the raw box would send this already-kept sound to the translator a second time.
+        boxes = [[154, 20, 164, 60], [115.57, 55.57, 163.95, 103.95], [-32, -20, -8, 24]]
+        det = {"page": "page.png", "koharu": [{"cls": "text", "box": b} for b in boxes], "ogkalu": []}
+        (self.tmp / "page.json").write_text(json.dumps(det))
+        Image.new("RGB", (140, 80)).save(self.tmp / "page.png")
+        Image.new("1", (140, 80)).save(self.tmp / "page.glyphs.png")
+        np.savez(self.tmp / "page.masks.npz")
+        with patch.multiple(make_crops, DET=self.tmp, PAGES=self.tmp, OUT=self.tmp):
+            saved = make_crops.crop_page("page", sheet=False)
+        self.assertEqual([(b["file"], b["box"]) for b in saved], [("01.png", [115.57, 55.57, 140, 80])])
+        ocr_route.route_page("page", ocr_route.reader(lambda name: lambda im: "ドドドド"))
+        (self.tmp / "page.regions.json").write_text(json.dumps([{"box": [116, 56, 140, 80], "method": "keep-sfx"}]))
+        with patch.dict(translate.BACKEND, name="hymt"), patch.object(translate, "hy_translate") as fake:
+            page = translate.translate_page("page", {}, "", [])
+        fake.assert_not_called()
+        self.assertEqual([b["files"] for b in page["skipped"]], [["01.png"]])
 
     def route(self, hayai, cpt=None, paddle=None):
         readings = {"hayai": hayai, "cpt-flex": cpt, "paddle-vl-1.6": paddle}

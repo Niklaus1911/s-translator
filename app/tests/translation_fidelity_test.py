@@ -53,6 +53,23 @@ class TranslationFidelity(unittest.TestCase):
         self.assertEqual(json.loads(ds.call_args.args[0][1]["content"])["balloons"]["1"],
                          {"text": "型番はX100", "alt": "型番がX100"})
 
+    def test_no_ink_does_not_get_overprinted(self):
+        boxes = {f: [i * 100, 0, (i + 1) * 100, 40] for i, f in enumerate("abcd")}
+        (tr.CROPS / "p/boxes.json").write_text(json.dumps([{"file": f, "box": box} for f, box in boxes.items()]))
+        routed = {"a": {"lang": "ja", "text": "空白"}, "b": {"lang": "ja", "text": "待て"},
+                  "c": {"lang": "en", "text": "Logo"}, "d": {"lang": "en", "text": "Sign"}}
+        (tr.CROPS / "p/ocr_routed.json").write_text(json.dumps(routed))
+        regs = [{"box": boxes[f], "method": "keep-no-ink"} for f in "acd"]
+        regs.extend({"box": boxes[f], "method": "flat"} for f in "bd")
+        (tr.ERASE / "p.regions.json").write_text(json.dumps(regs))
+        groups = [{"files": ["a", "b"]}, {"files": ["c"]}, {"files": ["d"]}]
+        with patch("group.group_blocks", return_value=groups), patch.dict(tr.BACKEND, name="hymt"), \
+                patch.object(tr, "chat", return_value='{"1":"Wait!"}') as chat:
+            page = tr.translate_page("p", {}, "", [])
+        self.assertEqual(chat.call_count, 1)
+        self.assertNotIn("空白", chat.call_args.args[0])
+        self.assertEqual([(b["files"], b["text"]) for b in page["blocks"]], [(["b"], "Wait!"), (["d"], "Sign")])
+
     def test_partial_offline_reply(self):
         blocks = [{"src": s} for s in ("一", "二", "三")]
         todo = {"1": 0, "2": 1, "3": 2}
@@ -76,6 +93,19 @@ class TranslationFidelity(unittest.TestCase):
         self.assertEqual(chat.call_count, 3)
         self.assertEqual(out, {"1": "A", "2": "B", "3": "C"})
         self.assertNotIn("一", chat.call_args.args[0])
+
+    def test_duplicate_keys_cannot_silently_replace_a_balloon(self):
+        reply = '{"1":"One.", "2":null, "1":"Wrong."}'
+        self.assertIsNone(tr.parse_json_reply(reply, ["1", "2"]))
+        self.assertIsNone(tr.reply_object(reply))
+        blocks = [{"src": "一"}, {"src": "二"}]
+        with patch.object(tr, "chat", side_effect=[reply, "One.", "Two."]) as chat:
+            out, _ = tr.hy_translate("p", blocks, {"1": 0, "2": 1}, {}, "", [])
+        self.assertEqual(chat.call_count, 3)
+        self.assertEqual(out, {"1": "One.", "2": "Two."})
+        # A bad name list needn't lose a usable answer or introduce an arbitrary spelling.
+        obj = tr.reply_object('{"1":"Hi.", "names":{"星":"Star", "星":"Hoshi"}}')
+        self.assertEqual(obj, {"1": "Hi.", "names": None})
 
     def test_bad_offline_envelope_cannot_abort_shortening(self):
         broken = json.dumps({"choices": [{"message": {"content": None}}]}).encode()
@@ -109,11 +139,21 @@ class TranslationFidelity(unittest.TestCase):
                     ("en", "Please pay me $25 by tomorrow.", "Pay me €25!", False),
                     ("en", "Please keep it at −12 degrees.", "Keep at 12!", False),
                     ("en", "Please keep it at −12 degrees.", "Keep at -12!", True),
+                    ("en", "You can take ⅓ of it.", "Take it.", False),
+                    ("en", "You can take ⅓ of it.", "Take ⅓.", True),
+                    ("en", "The answer is 2².", "Answer: 22.", False),
+                    ("en", "You get 1½ hours.", "Get 11⁄2 hours.", False),
+                    ("en", "Read chapter Ⅳ.", "Chapter Ⅴ.", False),
+                    ("en", "Set it to −½.", "Set to ½.", False),
+                    ("en", "Set it to −½.", "Set to -½.", True),
+                    ("en", "I want three.", "I want 3.", True),
                     ("it", "Lo sconto è del 12,5%.", "Sconto: 125%.", False),
                     ("it", "Lo sconto è del 12,5%.", "Sconto: 12,5.", False),
                     ("it", "Lo sconto è del 12,5%.", "Sconto: 12,5%!", True),
                     ("fr", "Tu sais que 2≠3.", "Mais 2=3.", False),
                     ("ar", "بقي لدينا ٣ دقائق فقط", "بقيت ٤ دقائق", False),
+                    ("ar", "خصم اليوم هو ١٢٫٥٪", "خصم ١٢٫٥٪", True),
+                    ("ar", "خصم اليوم هو ١٢٫٥٪", "خصم ١٢٥٪", False),
                     ("ja", "到着は１２時３０分です", "12時30分着", True),
                     ("ja", "到着は１２時３０分です", "12時着", False)):
                 with self.subTest(model=model, lang=lang, reply=reply):

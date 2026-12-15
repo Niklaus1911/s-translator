@@ -16,6 +16,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from statistics import median
 
 import numpy as np
 from PIL import Image
@@ -53,44 +54,67 @@ def char_size(glyph_box):
 
 
 def orientation(glyph_box):
-    """True = vertical text. Vertical text has several column runs side by side (x projection) and one long run
-    down (y projection); horizontal text the other way round. A *single* horizontal line can look just like
-    columns, though: the gaps are between letters. Look at their proportions before counting the runs."""
-    def single_line(along, across):
-        # A strip one character thick, nearly two or more long (count ink, not padding). At least
-        # one run must be half as broad as the strip is thick; a row of tall columns stays vertical.
-        if len(along) < 2 or len(across) != 1:
+    """True for vertical text. The axis with more ink runs normally crosses lines of text,
+    but a detector can split a balloon into one line and a few more, with *letters* farther
+    apart than the segmentation can bridge. Don't mistake those letters for entire lines."""
+    def letters(along, across):
+        if len(along) < 2 or not across:
             return False
-        thick = across[0][1] - across[0][0]
-        return along[-1][1] - along[0][0] >= 1.8 * thick and max(b - a for a, b in along) >= 0.5 * thick
+        length = along[-1][1] - along[0][0]
+        thick = across[-1][1] - across[0][0]
+        widths = [b - a for a, b in along]
+        if len(across) == 1:
+            # One long strip. A row of tall, narrow columns must still count as vertical.
+            return length >= 1.8 * thick and max(widths) >= 0.5 * thick
+        if length < 1.15 * thick:
+            return False
+        # Several rows. CJK letters are roughly square, even with tight, regular spacing.
+        heights = [b - a for a, b in across]
+        if length >= 1.8 * thick and median(widths) >= 0.75 * median(heights):
+            return True
+        # For a shorter or irregular block, require clear whitespace between *all* rows,
+        # at least twice the typical gap between neighbouring letters.
+        char_gap = median(c - b for (_, b), (c, _) in zip(along, along[1:]))
+        line_gap = min(c - b for (_, b), (c, _) in zip(across, across[1:]))
+        return line_gap >= max(2 * char_gap, 0.1 * max(heights))
 
     h, w = glyph_box.shape
     if glyph_box.sum() >= 20:
         rx, ry = ink_runs(glyph_box.any(0)), ink_runs(glyph_box.any(1))
-        if single_line(rx, ry):
-            return False
-        if single_line(ry, rx):
-            return True
-        if len(rx) != len(ry):
-            return len(rx) > len(ry)
+        if len(rx) > len(ry):
+            return not letters(rx, ry)
+        if len(ry) > len(rx):
+            return letters(ry, rx)
     return h > w * 1.15
 
 
-def group_blocks(stem):
+def read_masks(directory, stem, det):
+    """Page glyphs and Koharu bubbles in detection order, shared by grouping and lettering."""
+    glyph = np.asarray(Image.open(directory / f"{stem}.glyphs.png")) > 0
+    with np.load(directory / f"{stem}.masks.npz") as npz:
+        bubbles = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
+    return glyph, bubbles
+
+
+def group_blocks(stem, *, masks=None):
+    """The letterer already has this page's (glyph, balloon masks). Reuse them within that call only."""
     det = json.loads((DET / f"{stem}.json").read_text())
     boxes = json.loads((CROPS / stem / "boxes.json").read_text())
     from ocr_route import not_text_crops
     skip = not_text_crops(CROPS / stem)
     boxes = [b for b in boxes if b["file"] not in skip]
-    glyph = np.asarray(Image.open(DET / f"{stem}.glyphs.png")) > 0
-    npz = np.load(DET / f"{stem}.masks.npz")
-    kbub = [npz[x["mask_id"]].astype(bool) for x in det["koharu"] if x["cls"] == "bubble" and "mask_id" in x]
+    glyph, kbub = read_masks(DET, stem, det) if masks is None else masks
     obub = [x["box"] for x in det["ogkalu"] if x["cls"] == "bubble"]
 
+    height, width = glyph.shape
     info = []
     for b in boxes:
         x0, y0, x1, y1 = [int(round(v)) for v in b["box"]]
-        x0, y0 = max(0, x0), max(0, y0)  # a box past the top/left edge: negative indices would wrap around
+        # A straddling detection can round its centre to width or height. Use the actual, visible
+        # crop for mask lookups and alignment. A box entirely off the page has no readable pixels.
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(width, x1), min(height, y1)
+        if x1 <= x0 or y1 <= y0:
+            continue
         cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
         zone = None
         for k, m in enumerate(kbub):
@@ -237,6 +261,20 @@ def group_blocks(stem):
                     "zone": members[0]["zone"], "vertical": vert})
     # page reading order (manga: rows top to bottom, right to left inside a row)
     out.sort(key=lambda g: (round(g["box"][1] / 150), -g["box"][2]))
+    # Two lobes of one connected balloon can land in the same page row at a smaller
+    # resolution. A wider lower line mustn't jump ahead of the line directly above it.
+    # Only cross adjacent blocks of that mask; keep the page order for other balloons.
+    for i, g in enumerate(out):
+        if g["zone"] is None or g["zone"][0] != "k":
+            continue
+        left, _, right, bottom = g["box"]
+        j = i
+        while j and out[j - 1]["zone"] == g["zone"]:
+            x, y, r, _ = out[j - 1]["box"]
+            if bottom > y or min(r, right) - max(x, left) < 0.5 * min(r - x, right - left):
+                break
+            out[j - 1], out[j] = g, out[j - 1]
+            j -= 1
     return out
 
 

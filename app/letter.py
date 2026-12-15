@@ -49,17 +49,24 @@ def dilate(m, r):
     return cv2.dilate(m.astype(np.uint8), disk(r)) > 0 if r > 0 else m.copy()
 
 
-def dilate_local(m, r):
-    """dilate(m, r), computed only in the window around m's pixels (r + 1 px margin): the same mask, without
-    running over a whole large page for one block."""
-    out = np.zeros(m.shape, bool)
-    bb = mask_box(m)
+def background_pixels(page, region):
+    """Same pixels, in row order, as page[region], without walking the whole RGB page per balloon."""
+    bb = mask_box(region)
     if bb is None:
-        return out
-    y0, y1 = max(0, bb[0] - r - 1), min(m.shape[0], bb[1] + r + 1)
-    x0, x1 = max(0, bb[2] - r - 1), min(m.shape[1], bb[3] + r + 1)
-    out[y0:y1, x0:x1] = dilate(m[y0:y1, x0:x1], r)
-    return out
+        return page[:0, 0]
+    y0, y1, x0, x1 = bb
+    return page[y0:y1, x0:x1][region[y0:y1, x0:x1]]
+
+
+def under_ink(page, foot, bbox, r):
+    """Sample under the dilated lettering, including its halo but not the rest of the page.
+    The footprint's getbbox() already locates every nonzero pixel, even after rotation."""
+    if bbox is None:
+        return page[:0, 0]
+    left, top, right, bottom = bbox
+    y0, y1, x0, x1 = window(page.shape, [(top, bottom, left, right)], r + 1)
+    ink = np.asarray(foot.crop((x0, y0, x1, y1))) > 0
+    return page[y0:y1, x0:x1][dilate(ink, r)]
 
 
 def mask_box(m):
@@ -283,27 +290,33 @@ def break_lines(widths, tokens, space, hyph_w):
     if m < n:
         return None
     INF = float("inf")
-    tw = [t[1] for t in tokens]
     sp = [t[2] for t in tokens]
-
-    def length(i, j):
-        L = sum(tw[i:j]) + space * sum(1 for k in range(i + 1, j) if sp[k] is True)
-        if j < m and sp[j] is False:
-            L += hyph_w
-        return L
+    # Advances from Pillow are multiples of 1/64 px. Subtracting these prefix sums is exact and
+    # drops just the first token's leading space. A line break can save at most one such space.
+    start, end = [], [0.0]
+    for i, token in enumerate(tokens):
+        start.append(end[-1] + (space if i and sp[i] is True else 0))
+        end.append(start[-1] + token[1])
+    if n and end[-1] > sum(widths) + (n - 1) * space:
+        return None
 
     best = [[INF] * (m + 1) for _ in range(n + 1)]
     back = [[-1] * (m + 1) for _ in range(n + 1)]
     best[0][0] = 0.0
     for k in range(1, n + 1):
         W = widths[k - 1]
-        for j in range(k, m - (n - k) + 1):
-            for i in range(k - 1, j):
-                if best[k - 1][i] == INF:
-                    continue
-                L = length(i, j)
+        last = m - (n - k)
+        for i in range(k - 1, last):  # visit predecessors in the same order on cost ties
+            if best[k - 1][i] == INF:
+                continue
+            for j in range(m if k == n else i + 1, last + 1):
+                L = end[j] - start[i]
                 if L > W:
-                    continue
+                    break  # advances are nonnegative; only a discretionary hyphen can disappear
+                if j < m and sp[j] is False:
+                    L += hyph_w
+                    if L > W:
+                        continue
                 if j < m and sp[j] == "":
                     continue  # a symbol glued to its word ("SIR♪") never starts a line
                 c = (1 - L / W) ** 2
@@ -527,7 +540,7 @@ def tokenize(words, font, hyphenate, font_e=None):
     return toks
 
 
-def fit(R, words, size, cx, cy, hyphenate=False):
+def fit(R, words, size, cx, cy, hyphenate=False, *, compact=False):
     """Best layout of words inside region R, or None."""
     font = ImageFont.truetype(FONT, size) if LANG.code == "en" else lang_font(size)
     fonts = {"n": font, "e": font}
@@ -539,7 +552,7 @@ def fit(R, words, size, cx, cy, hyphenate=False):
     hyph_w = glen(font, "-")
     toks = tokenize(words, font, hyphenate, fonts["e"])
     cap = -font.getbbox("H" if LANG.code == "en" else LANG.cap, anchor="ls", **kw())[1]
-    lh = size * (LEADING if LANG.code == "en" else LANG.leading)
+    lh = size * (0.96 if compact else LEADING if LANG.code == "en" else LANG.leading)
     ys = np.flatnonzero(R.any(1))
     if len(ys) == 0:
         return None
@@ -1005,7 +1018,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         if cb is not None and (cb & (owner == i)).sum() > R.sum():
             return cb & (owner == i)
         # on plain paper, keep clear of drawings (ink that survived erasing); over art the outline handles it
-        sub = erased[R]
+        sub = background_pixels(erased, R)
         if len(sub) and lum(np.median(sub, 0)) > 215 and float(lum(sub).std()) < 40:
             ink = (gray < 150) & R
             R2 = R & ~dilate(ink, 7)
@@ -1125,9 +1138,14 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             left, top, face = b["label"]
             ink = Image.new("L", (face.shape[1], face.shape[0]))
             pen = ImageDraw.Draw(ink)
-            sw = stroke_width(b, size, b["ring"])
+            style = dict(anchor="ls", stroke_width=stroke_width(b, size, b["ring"]), **kw())
             for text, x, y, fnt in positions(lay, b["cx"]):
-                pen.text((x - left, y - top), text, font=fnt, fill=255, anchor="ls", stroke_width=sw, **kw())
+                # A detached tone mark can land entirely outside this window and disappear from the test.
+                xy = x - left, y - top
+                x0, y0, x1, y1 = pen.textbbox(xy, text, font=fnt, **style)
+                if x0 < 0 or y0 < 0 or x1 > ink.width or y1 > ink.height:
+                    return None
+                pen.text(xy, text, font=fnt, fill=255, **style)
             if np.asarray(ink)[~face].any():
                 return None
         return lay
@@ -1195,6 +1213,38 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             b["R_page"], b["rot"] = b["R"], None  # background and outline are judged on the region actually used
             b["max"] = max_size(b, 0, hi_b(b))
 
+    def compact_dialogue(b, size, bg):
+        # Before asking for a shorter line, try up to three slightly larger sizes with less leading. Never
+        # squeeze an accent into the line above, hang ink over the inset, or move type onto art needing a halo.
+        R, paper = b["R"], lum(bg)
+        for sz in range(min(round(page_size), size + 4), size + 1, -1):
+            alt = fit(R, b["words"], sz, b["cx"], b["cy"], compact=True)
+            if not alt or len(alt["lines"]) < 2:
+                continue
+            if alt["lines"][-1][2] < 0.35 * max(line[2] for line in alt["lines"]):
+                continue  # no tiny last word
+            pos = positions(alt, b["cx"])
+            if "".join(t.replace(" ", "") for t, *_ in pos) != "".join(w for w, _ in b["words"]):
+                continue
+            rows = {}
+            pad = max(2, sz // 6)  # same neighbourhood as the halo check
+            for t, x, y, f in pos:
+                a, u, c, v = f.getbbox(t, anchor="ls", stroke_width=stroke_width(b, sz, None))
+                x0, x1 = math.floor(x) + a, math.ceil(x) + c
+                y0, y1 = math.floor(y) + u, math.ceil(y) + v
+                if x0 < 0 or y0 < 0 or x1 > W or y1 > H or not R[y0:y1, x0:x1].all():
+                    break
+                near = gray[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad]
+                if near.min() < paper - 59 or near.max() > paper + 59:  # 60, allowing for rounding
+                    break
+                top, bottom = rows.get(y, (y0, y1))
+                rows[y] = min(top, y0), max(bottom, y1)
+            else:
+                spans = list(rows.values())
+                if all(top - prev >= max(2, round(0.12 * sz)) for (_, prev), (top, _) in zip(spans, spans[1:])):
+                    return alt
+        return None
+
     def final_layout(b, size):
         for lv in sorted({b["hyph"], 2}):
             lay = do_fit(b, size, lv)
@@ -1207,15 +1257,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
     draw = ImageDraw.Draw(canvas)
 
     def keep_source(b, why="no fit"):
-        """No English fits this block, or there is none ("no English"): put its original text back (the pixels the
-        eraser changed around it) rather than leave an erased, empty balloon."""
-        x0, y0, x1, y1 = b["box"]
-        X0, Y0, X1, Y1 = max(0, x0 - 6), max(0, y0 - 6), min(W, x1 + 6), min(H, y1 + 6)
-        o, e = orig[Y0:Y1, X0:X1], erased[Y0:Y1, X0:X1]
-        changed = np.abs(o.astype(np.int16) - e.astype(np.int16)).max(-1) > 0
-        patch = np.asarray(canvas)[Y0:Y1, X0:X1].copy()
-        patch[changed] = o[changed]
-        canvas.paste(Image.fromarray(patch), (X0, Y0))
+        """Mark this block for restoration once we know which neighbours were actually lettered."""
         layout.append({"box": b["box"], "kind": "source-kept", "size": 0, "max": None, "base": round(base, 1),
                        "page_size": round(page_size, 1), "lines": [], "outline": None,
                        "crossing": 0, "shout": False, "spikes": 0, "tilt": 0, "tight": False, "color": [],
@@ -1257,7 +1299,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             continue
         # colours: keep the original text colour; outline if the original had one or the text is over art
         tc = tuple(int(v) for v in b["color"])
-        bgpx = erased[b["R_page"]]
+        bgpx = background_pixels(erased, b["R_page"])
         bg = np.median(bgpx, 0)
         busy = float(lum(bgpx).std())
         outline = None
@@ -1267,6 +1309,13 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
             outline = tuple(int(v) for v in b["ring"])
         elif b["kind"] == "free" and (busy > 22 or abs(lum(bg) - lum(tc)) < 90):
             outline = (255, 255, 255) if lum(tc) < 128 else (0, 0, 0)
+        # Only crowded English dialogue already in a balloon, not labels, shouts, titles or a no-fit fallback.
+        if (LANG.code == "en" and size < 0.75 * page_size and b["kind"] in ("bubble", "traced")
+                and not (b["shout"] or b["big"] or outline) and 4 <= len(b["words"]) <= 40):
+            alt = compact_dialogue(b, size, bg)
+            if alt:
+                lay, size = alt, alt["size"]
+                b["max"] = size
         # where will the letters land? if drawn lines (panel art, speed lines, screentone) pass behind them,
         # give the text a white (or black) halo so it stays readable, the way scanlators do
         pos = positions(lay, b["cx"])
@@ -1279,8 +1328,7 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
         text_box = foot.getbbox()  # where the letters are on the page (the desktop app outlines it in Edit text)
         crossing = 0  # a label's ink is already checked against the paper; padding it would pick up the frame
         if b["kind"] != "card":
-            foot = dilate_local(np.asarray(foot) > 0, max(2, size // 6))
-            under = erased[foot]
+            under = under_ink(erased, foot, text_box, max(2, size // 6))
             crossing = int((np.abs(lum(under) - lum(bg)) > 60).sum()) if len(under) else 0  # line-art pixels
             if outline is None and crossing > max(12, 0.002 * len(under)):
                 outline = (255, 255, 255) if lum(tc) < 128 else (0, 0, 0)
@@ -1308,6 +1356,20 @@ def letter_page(stem, script, page_size_override=None, measured=None, measure_on
                        # the English as set, with its outline: "box" is the source text's
                        "text_box": [max(0, text_box[0] - sw), max(0, text_box[1] - sw), min(W, text_box[2] + sw),
                                     min(H, text_box[3] + sw)] if text_box else None})
+
+    # One layout entry per block, in owner order. Keep the original box, plus a 6 px margin for stroke
+    # tips, but not the erased ends of a neighbouring translation. Preserve pixels changed by lettering.
+    kept = np.array([e["kind"] == "source-kept" for e in layout], bool)
+    for i in np.flatnonzero(kept):
+        x0, y0, x1, y1 = layout[i]["box"]
+        X0, Y0, X1, Y1 = max(0, x0 - 6), max(0, y0 - 6), min(W, x1 + 6), min(H, y1 + 6)
+        o, e = orig[Y0:Y1, X0:X1], erased[Y0:Y1, X0:X1]
+        restore = kept[owner[Y0:Y1, X0:X1]]
+        restore[y0 - Y0:y1 - Y0, x0 - X0:x1 - X0] = True
+        patch = np.asarray(canvas.crop((X0, Y0, X1, Y1))).copy()
+        restore &= (o != e).any(-1) & (patch == e).all(-1)
+        patch[restore] = o[restore]
+        canvas.paste(Image.fromarray(patch), (X0, Y0))
     return canvas, layout
 
 
