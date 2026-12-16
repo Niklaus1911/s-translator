@@ -161,3 +161,26 @@ def peak_rss_gb():
     _check(_api("K32GetProcessMemoryInfo", w.BOOL, w.HANDLE, w.LPVOID, w.DWORD)(
         proc, c.byref(counters), counters.size))
     return round(counters.peak / 2**30, 2)
+
+
+def replace_file(out, stage, previous):
+    """Replace in one call, retaining the displaced archive for ownership verification."""
+    replace = _api("ReplaceFileW", w.BOOL, w.LPCWSTR, w.LPCWSTR, w.LPCWSTR, w.DWORD, w.LPVOID, w.LPVOID)
+    _check(replace(os.fspath(out), os.fspath(stage), os.fspath(previous), 0, None, None))
+
+
+@contextlib.contextmanager
+def publish_lock(key):
+    """Serialize publication and recovery without leaving a lock file in a user's library."""
+    create = _api("CreateMutexW", w.HANDLE, w.LPVOID, w.BOOL, w.LPCWSTR)
+    release = _api("ReleaseMutex", w.BOOL, w.HANDLE)
+    mutex = _check(create(None, False, "Local\\s-translator-publish-" + key))
+    try:
+        if _wait(mutex, 0xFFFFFFFF) not in (0, 0x80):  # WAIT_OBJECT_0 or WAIT_ABANDONED after process death
+            raise c.WinError(c.get_last_error())
+        try:
+            yield
+        finally:
+            _check(release(mutex))
+    finally:
+        _close(mutex)
