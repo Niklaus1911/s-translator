@@ -1032,6 +1032,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                             if contact >= 2 and contact >= 0.03 * max(1, area):
                                 recovery |= component
                         if recovery.any():
+                            residual_art |= protect_adjacent_art(recovery, g, img)
                             # Recover the connected gradient residual so thick text outlines
                             # and antialiased multi-glyph text are fully erased. Protection is
                             # decided before the write-mask dilation.
