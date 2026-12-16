@@ -111,8 +111,12 @@ def compositing():
     # The balloon's allowed area starts on the first column of the text: not an edge to fade.
     bubble = np.zeros_like(g)
     bubble[12:-12, 81:202] = True
+    bubble_outline = np.zeros_like(g)
+    bubble_outline[12:-12, 81:84] = True
+    src[bubble_outline] = 25
     out, mask, log = erase.ours(src, [box], g, [bubble], solid)
-    assert log[0]["in_bubble"] and not mask[~bubble].any() and (out[g] == 250).all()
+    assert log[0]["in_bubble"] and not mask[~bubble].any() and not mask[bubble_outline].any()
+    assert np.array_equal(out[bubble_outline], src[bubble_outline]) and (out[g] == 250).all()
     # Each letter lies in the other's safety margin. The stronger coverage wins in both orders.
     g[56:92, 106:113] = True
     src[g] = 0
@@ -186,6 +190,40 @@ def connected_gradient():
     assert log[0]["method"] == "gradient" and mask[glyph].all()
     assert not mask[artwork].any() and np.array_equal(out[artwork], candidate[artwork])
     print("  ok   production gradient path preserves a saturated adjacent artwork bar")
+
+    # Long, muted artwork may be close to the fitted surface and continue well beyond the
+    # detector box. Its full component must survive, including the far end.
+    candidate = gradient.copy()
+    candidate[glyph] = (240, 240, 240)
+    candidate[83:87, 102:145] = (150, 156, 162)
+    artwork = np.any(candidate != gradient, 2) & ~glyph
+    out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 120, 111]}], glyph, [], None)
+    assert log[0]["method"] == "gradient" and not mask[artwork].any()
+    assert np.array_equal(out[artwork], candidate[artwork])
+    print("  ok   gradient path preserves the far end of a muted adjacent bar")
+
+    # A soft drop shadow and a sky-coloured fringe are separate structures, even though
+    # neither is dark or strongly saturated.
+    candidate = gradient.copy()
+    candidate[glyph] = (240, 240, 240)
+    candidate[70:105, 103:106] = (198, 202, 208)
+    candidate[68:71, 102:118] = (184, 196, 214)
+    artwork = np.any(candidate != gradient, 2) & ~glyph
+    out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 120, 111]}], glyph, [], None)
+    assert log[0]["method"] == "gradient" and not mask[artwork].any()
+    assert np.array_equal(out[artwork], candidate[artwork])
+    print("  ok   gradient path preserves muted shadow and sky fringe artwork")
+
+    # The same touching-art safeguard applies when the surrounding page is classified as
+    # flat paper. The bar stays byte-for-byte intact while the light glyph is removed.
+    paper = np.full((H, W, 3), 245, np.uint8)
+    paper[glyph] = (35, 35, 35)
+    paper[70:105, 102:106] = (44, 112, 180)
+    artwork = np.any(paper != 245, 2) & ~glyph
+    out, mask, log = erase.ours(paper, [{"box_i": [90, 64, 115, 111]}], glyph, [], None)
+    assert log[0]["method"] == "flat" and not mask[artwork].any()
+    assert np.array_equal(out[artwork], paper[artwork])
+    print("  ok   flat-paper path preserves touching coloured artwork")
 
     # A dark outline around a light em-dash is text ink. Its enclosing contour must not
     # trigger the adjacent-artwork guard.

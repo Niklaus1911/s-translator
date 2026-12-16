@@ -34,7 +34,7 @@ weight and the scoring region is independent of what the eraser chooses to paint
 
 **Follow-up on the connected-gradient miss (2026-12-15):** the Fast eraser now recovers a residual
 only around the known glyph core when a fitted gradient joins the text to the local box. On the same
-16-case CJK transfer set, area MAE fell from 11.837 to 9.219. The previously missed Korean overlay is
+16-case CJK transfer set, area MAE fell from 11.837 to 10.409. The previously missed Korean overlay is
 removed, the other 15 outputs are unchanged, and the new guard keeps a nearby high-contrast structure
 out of the erase mask.
 
