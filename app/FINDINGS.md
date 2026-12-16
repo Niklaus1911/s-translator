@@ -3817,9 +3817,10 @@ The app still uses the same OCR engines, translation models and normal request c
   not end-to-end OCR or a subjective art score. See the [artwork report and reproduction commands](benchmarks/results/fast_art.md).
   A remaining Korean overlay on a smooth sky was missed when the fitted gradient's residual joined the
   whole local box to the glyph component. Fast mode now recovers that connected residual while a small,
-  pre-dilation guard protects only directional components with an image-edge signal outside the union of
-  the glyph cores. Flat, card and balloon paths bypass this guard and keep the established 30% component-share
-  rule, so recognized text remains the priority when structures cannot be separated safely. On the fixed
+  pre-dilation guard protects only directional residuals with an image-edge signal between non-glyph pixels.
+  Multi-sided contours stay recoverable as text, including thick outlined em-dashes. Flat, card and balloon
+  paths bypass this guard and keep the established 30% component-share rule, so recognized text remains the
+  priority when structures cannot be separated safely. On the fixed
   16-case CJK transfer set, area MAE is 9.218, with 15 outputs matching and one improving by a fraction of a
   point. The exact Korean fixture `37p03-on-37p01-0` scored area MAE 1.523 with no strong overlay pixels stuck.
   CPU regressions cover the connected residual, touching black and coloured one-pixel bars in recovery,
