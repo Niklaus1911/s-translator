@@ -32,11 +32,13 @@ weight and the scoring region is independent of what the eraser chooses to paint
   In `37p03-on-37p01-0`, the smooth-sky gradient hides the letters from the ink selector.
   Neither version removes the Korean text.
 
-**Follow-up on the connected-gradient miss (2026-12-15):** the Fast eraser now recovers a residual
-only around the known glyph core when a fitted gradient joins the text to the local box. On the same
-16-case CJK transfer set, area MAE fell from 11.837 to 10.409. The previously missed Korean overlay is
-removed, the other 15 outputs are unchanged, and the new guard keeps a nearby high-contrast structure
-out of the erase mask.
+**Follow-up on the connected-gradient miss (2026-12-15):** the Fast eraser recovers a fitted residual
+around each known glyph core when it joins the local box, then protects directional artwork by its
+per-glyph geometry. Compact contours, anti-aliased fringes and shared contours around separated glyphs
+remain erasable. On the same 16-case CJK transfer set, area MAE fell from 11.837 to 9.220. The exact
+Korean fixture `37p03-on-37p01-0` scored area MAE 1.547 with 7 strong overlay pixels stuck. The previously missed Korean
+overlay is removed, the other 15 outputs are unchanged, and one-pixel lines, two-sided bars, vertical
+bars, muted or coloured artwork and soft shadows remain outside the erase mask.
 
 ## Reproduce
 
