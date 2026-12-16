@@ -158,6 +158,23 @@ def connected_gradient():
     assert np.array_equal(out[~mask], page[~mask])
     print("  ok   a gradient residual that joins the box still keeps the glyph and its local margin")
 
+    # Artwork can touch the recovered glyph, leave a one-pixel gap, or meet it on a diagonal.
+    # None of those shapes is a text outline.  The glyph must still be changed while every
+    # artwork pixel stays byte-identical.
+    for name, draw_art in (
+            ("touching", lambda p: p.__setitem__((slice(70, 105), slice(102, 104)), (3, 3, 3))),
+            ("one-pixel-gap", lambda p: p.__setitem__((slice(70, 105), slice(103, 105)), (3, 3, 3))),
+            ("diagonal", lambda p: [p.__setitem__((70 + i, 102 + i // 12), (3, 3, 3)) for i in range(24)])):
+        candidate = page.copy()
+        draw_art(candidate)
+        artwork = np.any(candidate != page, 2) & ~glyph
+        with patch.object(erase, "fit_gradient", drifting_fit):
+            out, mask, log = erase.ours(candidate, [box], glyph, [], None)
+        assert log[0]["method"] == "gradient" and np.any(out[glyph] != candidate[glyph])
+        assert not mask[artwork].any() and np.array_equal(out[artwork], candidate[artwork]), name
+        assert np.array_equal(out[~mask], candidate[~mask]), name
+    print("  ok   touching, one-pixel-gap and diagonal artwork survive connected-gradient recovery")
+
 
 def merged_regions():
     # The first two overlap by exactly 80%. The third overlaps 9/12 of their union:
