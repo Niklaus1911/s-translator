@@ -653,6 +653,89 @@ def queue_region(pending, shape, win, mask, index):
     pending.append((region, [index], area))
 
 
+def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None):
+    """Remove nearby artwork from a fast fill mask.
+
+    A residual component can contain both a known glyph and a drawing that touches it.
+    Classifying individual colours is unreliable for muted shadows and sky edges, while
+    keeping every component would leave outlines around multi-glyph words.  Components are
+    therefore protected only when their extent runs well beyond the glyph envelope, or when
+    a bubble-boundary component is clearly separate from the glyph.
+    """
+    if not glyph.any() or not mask.any():
+        return mask
+    # Include low-contrast residuals. The component geometry below rejects the broad fitted
+    # surface itself, while this threshold catches coloured and muted artwork.
+    boundary = np.zeros_like(glyph)
+    if bubble_mask is not None:
+        boundary = bubble_mask & ~cv2.erode(bubble_mask.astype(np.uint8), disk(2)).astype(bool)
+    # A fitted surface may make every pixel in a local box look like residual ink. A
+    # small local blur supplies an independent edge signal, keeping that fallback from
+    # treating the whole smooth gradient as artwork.
+    smooth = cv2.GaussianBlur(image, (0, 0), 2)
+    local_deviation = np.abs(image.astype(np.float32) - smooth.astype(np.float32)).max(2)
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    chroma = image.max(2).astype(np.int16) - image.min(2).astype(np.int16)
+    smooth_chroma = smooth.max(2).astype(np.int16) - smooth.min(2).astype(np.int16)
+    strong_ink = ((gray < 60) | (np.abs(chroma - smooth_chroma) > 12)) & (local_deviation > 5)
+    structures = [((local_deviation > 5) & ~dilate(glyph, 1) & allowed & dilate(box_area, 12))]
+    # Keep a separate strong-ink pass. Combining it with a smooth residual can make the
+    # entire local gradient one component and hide a short bar's one-sided geometry.
+    structures.append(strong_ink & allowed & dilate(box_area, 12))
+    if boundary.any():
+        structures.append(boundary)
+    gx, gy, gw, gh = cv2.boundingRect(glyph.astype(np.uint8))
+    near_glyph = dilate(glyph, 12)
+    protected = np.zeros_like(mask)
+    for structure in structures:
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(structure.astype(np.uint8), 8)
+        for label in range(1, n):
+            component = labels == label
+            area = int(stats[label, cv2.CC_STAT_AREA])
+            if area < 10 or not (component & mask).any():
+                continue
+            x = int(stats[label, cv2.CC_STAT_LEFT])
+            y = int(stats[label, cv2.CC_STAT_TOP])
+            w = int(stats[label, cv2.CC_STAT_WIDTH])
+            h = int(stats[label, cv2.CC_STAT_HEIGHT])
+            touches_glyph = bool((component & near_glyph).any())
+            outside = component & ~dilate(glyph, 2)
+            # A text outline hugs the glyph envelope. Artwork bars, shadows and fringes have a
+            # substantial one-sided extension. Use the component's full extent, so a long bar
+            # remains protected even when only its first pixels touch the crop.
+            extension = max(gx - x, gy - y, x + w - (gx + gw), y + h - (gy + gh))
+            elongated = max(w / max(1, h), h / max(1, w)) >= 2.8
+            wide_extension = extension >= max(10, int(round(0.38 * min(gw, gh))))
+            outside_share = outside.sum() / max(1, area)
+            thin = area / max(1, w * h) < 0.72
+            arm = False
+            if component.any():
+                ox, oy, ow, oh = cv2.boundingRect(component.astype(np.uint8))
+                arm_elongated = max(ow / max(1, oh), oh / max(1, ow)) >= 2.5
+                extents = (max(0, gx - ox), max(0, ox + ow - (gx + gw)),
+                           max(0, gy - oy), max(0, oy + oh - (gy + gh)))
+                largest, second = sorted(extents, reverse=True)[:2]
+                # An arm extending from one side is artwork. A roughly symmetric ring is
+                # the outline of the text and remains eligible for erasure.
+                arm = arm_elongated and max(ow, oh) >= 12 and largest >= second + 2
+            if touches_glyph and (wide_extension and (elongated or (thin and outside_share >= 0.45))
+                                  or arm and outside_share >= 0.06):
+                protected |= component
+                continue
+            if bubble_mask is not None and not touches_glyph:
+                # Bubble outlines often sit at the edge of the usable interior. They are not
+                # text outlines when they are sizeable and have no glyph contact.
+                edge = component & boundary
+                if edge.any() and area >= 18 and (component & box_area).any():
+                    protected |= component
+    if protected.any():
+        # One pixel of the transition belongs to the artwork. The mask itself is retained
+        # around the glyph so LaMa still receives its full safety context on art pages.
+        mask = mask & ~dilate(protected, 1)
+        mask |= glyph
+    return mask
+
+
 def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None, *,
          skipped=(), protected=()):
     glyph_full, fallbacks, failed = glyph, [], []
@@ -883,6 +966,11 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                         contour = card_outline(delta, holes)
                         if contour is not None:
                             break  # erase the outline too, with LaMa instead of a card-coloured patch
+                    if bub is not None:
+                        # The card route can otherwise mistake a bubble's dark edge for a
+                        # text hole when the edge lies inside the fitted object.
+                        bubble_edge = bub & ~cv2.erode(bub.astype(np.uint8), disk(2)).astype(bool)
+                        m_card &= ~dilate(bubble_edge, 1)
                     o[m_card] = trial[m_card]
                     full_mask[win] |= m_card
                     log.append({"box": r["box_i"], "method": "card", "grow_px": tpad, "ring_std": round(share, 2),
@@ -919,31 +1007,16 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 keep = np.nonzero(((hit >= 0.3 * cnt) | small) & (np.arange(n) > 0))[0]
                 ink = np.isin(lab, keep)
                 # A broad, slowly varying gradient can connect the whole box to the text in the
-                # residual image. In that case the component share test would throw away the
-                # glyph core along with the background. Keep only the residual close to known
-                # glyph pixels, where it can be an outline or anti-aliased fringe. The later
-                # safety margin still gives LaMa enough context without painting the whole box.
+                # residual image. Recover the residual components that touch known glyph pixels
+                # in a small neighbourhood. Artwork that shares that contact is filtered by
+                # protect_adjacent_art below, so this recovery does not need a guessed fringe
+                # colour or an outlier from the fitted surface.
                 if g.any() and (ink & g).sum() < g.sum():
-                    edge = diff & dilate(g, 4) & ~g
-                    outline = np.zeros_like(g)
-                    if edge.any():
-                        ep = img[edge].astype(np.int32)
-                        bins = (ep // 16) @ np.array([256, 16, 1])
-                        colours = np.unique(bins)
-                        medians = np.array([np.median(ep[bins == b], 0) for b in colours])
-                        # The outline is a contrasting colour beside the glyph. A residual
-                        # from the fitted background is usually close to the sampled background,
-                        # even when its absolute error is large.
-                        distance = np.abs(medians - np.median(px, 0)).max(1)
-                        edge_colour = medians[np.argmax(distance)]
-                        if distance.max() > 40:
-                            outline = np.abs(img.astype(np.float32) - edge_colour).max(2) <= 40
-                    if outline.any():
-                        outline &= diff & dilate(g, 12)
-                        _, outline_labels = cv2.connectedComponents(outline.astype(np.uint8))
-                        touching = np.unique(outline_labels[dilate(g, 1)])
-                        outline = np.isin(outline_labels, touching[touching > 0])
-                    ink |= outline
+                    local = diff & dilate(g, 4) & ~g
+                    if local.any():
+                        _, local_labels = cv2.connectedComponents(local.astype(np.uint8), 8)
+                        touching = np.unique(local_labels[dilate(g, 1)])
+                        ink |= np.isin(local_labels, touching[touching > 0])
                     ink |= g
             # punctuation the detector's box missed (a leading "…", a trailing "!"): inside a balloon that the
             # second detector found, small marks of the text's colour within about one character of the box
@@ -969,38 +1042,10 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
             m |= dilate(extra, 6) & (cv2.erode(hz.astype(np.uint8), disk(3)) > 0) if extra.any() else False
             # Protect sharp structure even in the margin added around recovered punctuation.
             m &= ~(dilate(dev_img > 40, 1) & ~dilate(ink, 1))
-            # An adjacent bar beside very light lettering is independent artwork even when
-            # the residual component already joined it to the glyph.  Use the bar's geometry
-            # as evidence too.  A dark outline around a glyph encloses its bounding box, while
-            # an artwork bar sits to one side of it.  The latter distinction keeps em-dashes
-            # and underlines erasable.
-            if g.any() and np.median(img[g], 0).min() > 180:
-                # Keep this independent of `ink`. A bar can be connected to the fitted
-                # gradient residual and therefore already belong to the component that the
-                # mask is about to erase. Saturated artwork is accepted as a second class of
-                # evidence, since it need not be dark enough for the old black-bar test.
-                chroma = img.max(2).astype(np.int16) - img.min(2).astype(np.int16)
-                dark = (img.mean(2) < 50) & (chroma < 20) & diff
-                coloured = (chroma >= 35) & diff
-                adjacent = (dark | coloured) & ~g & dilate(g, 2)
-                if adjacent.any():
-                    _, al, ast, _ = cv2.connectedComponentsWithStats(adjacent.astype(np.uint8), 8)
-                    gx, gy, gw, gh = cv2.boundingRect(g.astype(np.uint8))
-                    protect = np.zeros_like(adjacent)
-                    for label in range(1, len(ast)):
-                        x, y, w, h, area = ast[label]
-                        if area < 8 or not (w >= 4 * h or h >= 4 * w):
-                            continue
-                        # A component that surrounds the glyph is an outline. An artwork
-                        # bar has a clear outside axis, even when it touches the glyph on
-                        # the other axis. Allow a one-pixel antialiasing overlap at the edge.
-                        surrounds = (x <= gx + 1 and y <= gy + 1
-                                     and x + w >= gx + gw - 1 and y + h >= gy + gh - 1)
-                        if not surrounds:
-                            protect |= al == label
-                    if protect.any():
-                        m &= ~dilate(protect, 8)
-                        m |= g
+            # A connected residual can contain a glyph and adjacent artwork. Protect the
+            # artwork by its full geometry, including muted bars and shadows, while compact
+            # outlines around several glyphs remain part of the text mask.
+            m = protect_adjacent_art(m, g, img, box_area, allowed, bub)
             if method in ("flat", "card"):
                 # grain-preserving fill: copy random real background pixels instead of one flat colour
                 rng = np.random.default_rng(0)

@@ -119,6 +119,7 @@ if __name__ == "__main__":
     check({"read": 3, "erase": 5}, ())
     check({**now, "read": 3}, ())
     check({**now, "erase": 5}, ("read",))
+    check({"read": 4, "erase": 9}, ("read",))
     check({"read": 4, "erase": 8}, ("read",))
     check({"read": 4, "erase": 6}, ("read",))
     check({"read": 4, "erase": 7}, ("read",))
