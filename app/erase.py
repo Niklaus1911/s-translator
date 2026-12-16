@@ -972,13 +972,16 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
             # A black adjacent bar beside very light lettering is independent artwork even
             # when the outline colour detector joins it to the glyph.
             if g.any() and np.median(img[g], 0).min() > 180:
-                dark = (img.mean(2) < 50) & ((img.max(2) - img.min(2)) < 20) & ~ink & dilate(g, 2)
+                # Keep this independent of `ink`. A dark bar can be connected to the
+                # fitted-gradient residual and therefore already belong to the ink
+                # component that the mask is about to erase.
+                dark = (img.mean(2) < 50) & ((img.max(2) - img.min(2)) < 20) & ~g & dilate(g, 2)
                 if dark.any():
                     _, dl, ds, _ = cv2.connectedComponentsWithStats(dark.astype(np.uint8), 8)
                     protect = np.zeros_like(dark)
                     for label in range(1, len(ds)):
                         x, y, w, h, area = ds[label]
-                        if area >= 8 and (w >= 4 * h or h >= 4 * w or area / max(1, w * h) < 0.3):
+                        if area >= 8 and (w >= 4 * h or h >= 4 * w):
                             protect |= dl == label
                     if protect.any():
                         m &= ~dilate(protect, 8)
