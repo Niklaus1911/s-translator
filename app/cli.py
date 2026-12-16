@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from pipeline import IMAGE_EXT, sha256_of  # noqa: E402
+import dml_runtime  # noqa: E402
 import languages  # noqa: E402
 import runtime_os  # noqa: E402
 from runner import GpuLock, Stopped, die_with_parent, last_refusal, output_stamp, system_log  # noqa: E402
@@ -395,10 +396,9 @@ def run_chapter(i, total, label, paths, out, args, say):
         if args.discard_job and not discard(job):
             say("  the job folder is busy or could not be removed; it was kept")
         return 1 if kept or code == 1 else 0
-    if code == 6:
-        from dml_runtime import RECOVERY
-        say(f"  FAILED: {RECOVERY}")
-        return 2
+    if code == dml_runtime.FAILED:
+        say(f"  FAILED: {dml_runtime.RECOVERY}")
+        return code
     if code == 5:  # over pipeline.LIMITS (a ZIP bomb, a giant page...): retrying won't help
         reason = next((ln for ln in reversed(log.read_text(encoding="utf-8", errors="replace").splitlines())
                        if ln.startswith("INPUT REFUSED")), "INPUT REFUSED") if log.exists() else "INPUT REFUSED"
@@ -558,7 +558,10 @@ def _main(argv, cancelled):
         if cancelled():
             raise Stop()
         out.parent.mkdir(parents=True, exist_ok=True)
-        worst = max(worst, run_chapter(i, len(plan), label, paths, out, args, say))
+        code = run_chapter(i, len(plan), label, paths, out, args, say)
+        if code == dml_runtime.FAILED:  # Later chapters need the same device.
+            return code
+        worst = max(worst, code)
     if len(plan) > 1:
         say(f"{len(plan)} chapters: " + ("all translated" if worst == 0 else
                                          "some pages kept untranslated" if worst == 1 else "some chapters failed"))

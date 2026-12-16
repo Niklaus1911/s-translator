@@ -5,6 +5,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -54,6 +55,43 @@ class WebWindows(unittest.TestCase):
                               "C:files", "name.cbz:stream", "../files", "folder. /files", "a/NUL.cbz", "a\x00b"):
                     with self.subTest(alias=alias), self.assertRaises(web.Refused):
                         lib.inside(0, alias)
+
+    def test_read_only_browse_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            lib = web.Library.__new__(web.Library)
+            lib.roots, lib.home = [base], base / "home"
+            with patch.object(runtime_os, "WINDOWS", True), patch.object(os, "access", return_value=True):
+                self.assertEqual(lib.out_dir_for(base, [base / "input.cbz"]), "")
+                self.assertEqual(lib.out_dir_for(base.parent, [base]), str(base))
+                self.assertEqual(list(base.iterdir()), [])
+                with patch.object(os, "open", side_effect=PermissionError) as denied:
+                    self.assertEqual(lib.out_dir_for(base, [base / "input.cbz"]), str(lib.home / "translated"))
+                    self.assertEqual(lib.out_dir_for(base.parent, [base]), str(lib.home / "translated"))
+                    self.assertEqual(denied.call_count, 2)  # one try per folder even with os.access True
+
+    @unittest.skipUnless(os.name == "nt", "native Windows ACL")
+    def test_browse_readable_windows_folder_without_create_permission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            base = home / "library"
+            base.mkdir()
+            with zipfile.ZipFile(base / "input.cbz", "w") as z:
+                z.writestr("page.png", b"page")
+            lib = web.Library.__new__(web.Library)
+            lib.roots, lib.home = [base], home
+            lib.chapter_opts = lambda: ({}, None)
+            lib.save = lib.next = lambda: None
+            lib.chapters = []
+            # Deny Add File on this one throwaway directory, not the files below it.
+            subprocess.run(["icacls", str(base), "/deny", "*S-1-1-0:(WD)"], capture_output=True, check=True)
+            try:
+                with self.assertRaises(PermissionError):
+                    (base / "blocked").touch()
+                self.assertEqual(lib.add_browsed(0, ["input.cbz"]), (1, []))
+                self.assertEqual(lib.chapters[0].out, home / "translated" / "input.en.cbz")
+            finally:
+                subprocess.run(["icacls", str(base), "/remove:d", "*S-1-1-0"], capture_output=True, check=True)
 
     def test_public_static_files_are_an_allowlist(self):
         handler = SimpleNamespace(headers={}, CSP=web.Handler.CSP, send=Mock())

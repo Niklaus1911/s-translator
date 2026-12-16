@@ -297,8 +297,11 @@ def publish(tmp, out, code, shown=None, kept="the translation is kept in its .pa
     import os
     import secrets
     out, shown = Path(out), shown or Path(out).name
-    stage = out.with_name(f".s-translator-{secrets.token_hex(4)}.incoming")
     kept = f"; {kept}" if kept else ""
+    if runtime_os.WINDOWS:
+        import win_publish
+        return win_publish.publish(tmp, out, code, shown, kept)
+    stage = out.with_name(f".s-translator-{secrets.token_hex(4)}.incoming")
     os.rename(tmp, stage)
     try:
         _noreplace(stage, out)

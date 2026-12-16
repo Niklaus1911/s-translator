@@ -3,12 +3,16 @@ import contextlib
 import io
 import json
 import os
+import queue
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+import zipfile
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -180,6 +184,102 @@ class DirectML(unittest.TestCase):
             options = json.loads(record.read_bytes())["options"]
             self.assertEqual(options.get("glyph"), "directml" if directml else None)
             self.assertEqual(edits.load(job), fixes)
+
+    def test_device_loss_stops_queued_pages_and_retries_but_keeps_completed_reply(self):
+        import translate
+
+        # Hold the first response until pages two and three are already queued and page four
+        # has lost the device. No actual inference, provider settings or network access.
+        pages = [self.home / f"{i}.png" for i in range(4)]
+        for page in pages:
+            Image.new("RGB", (100, 100), "white").save(page)
+        old = self.home / "previous.en.cbz"
+        old.write_bytes(b"previous")
+        for response in ("ok", "timeout", "incomplete"):
+            with self.subTest(response=response):
+                job = self.home / response
+                started, lost = threading.Event(), threading.Event()
+
+                class Ready(queue.Queue):
+                    def put(self, item):
+                        if item is None:
+                            lost.set()
+                        super().put(item)
+
+                def read(clock, stem, path, **kwargs):
+                    if path.name == pages[-1].name:
+                        started.wait(5)
+                        raise dml.DirectMLError("adapter disappeared")
+
+                def request(*args, **kwargs):
+                    started.set()
+                    if not lost.wait(10):
+                        raise AssertionError("pipeline did not stop")
+                    if response == "timeout":
+                        raise TimeoutError
+                    content = '{"1":"Hello"}' if response == "ok" else '{}'
+                    return io.StringIO(json.dumps({"choices": [{"message": {"content": content}}]}))
+
+                def page_reply(stem, *args):
+                    reply, _ = translate.ds_translate(stem, [{"src": "你好"}], {"1": 0}, {}, "", [])
+                    return {"blocks": [{"src": "你好", "text": reply["1"]}]}
+
+                gpu = SimpleNamespace(flux=None, read=read, erase_one=Mock(), close=Mock())
+                provider = {"endpoint": "https://example.invalid", "model": "fixture", "key": "fixture"}
+                with (patch.dict(os.environ), contextlib.redirect_stderr(io.StringIO()),
+                      contextlib.redirect_stdout(io.StringIO()), patch.object(pipeline, "GpuLane", return_value=gpu),
+                      patch.object(pipeline, "ProcessPoolExecutor", return_value=pipeline.Inline()),
+                      patch.object(pipeline, "queue", SimpleNamespace(Queue=Ready)),
+                      patch.object(pipeline, "letter_measure") as measure,
+                      patch.object(translate, "ds_provider", return_value=provider),
+                      patch.object(translate, "time", SimpleNamespace(time=time.time, sleep=Mock())),
+                      patch.object(translate, "translate_page", side_effect=page_reply) as translate_page,
+                      patch.object(translate.urllib.request, "urlopen", side_effect=request) as calls):
+                    code = pipeline.main([*map(str, pages), "--job", str(job), "-o", str(old), "--workers", "1"])
+                self.assertEqual(code, dml.FAILED)
+                self.assertTrue(started.is_set() and lost.is_set())
+                self.assertEqual(calls.call_count, 1)
+                self.assertEqual(translate_page.call_count, 1)
+                measure.assert_not_called()
+                self.assertFalse((job / "progress/_current.net").exists())
+                script = job / "translation.json"
+                self.assertEqual(old.read_bytes(), b"previous")
+                if response == "ok":
+                    saved = json.loads(script.read_bytes())
+                    self.assertEqual(list(saved.values()), [{"blocks": [{"src": "你好", "text": "Hello"}]}])
+                    self.assertTrue(pipeline.Progress(job).done(next(iter(saved)), "translate"))
+                else:
+                    self.assertFalse(script.exists())
+
+    def test_cli_stops_batch_only_for_device_failure(self):
+        import cli
+        inputs = [self.home / name for name in ("first.cbz", "second.cbz")]
+        for chapter in inputs:
+            with zipfile.ZipFile(chapter, "w") as archive:
+                archive.writestr("page.png", b"fixture")
+        for code, count in ((dml.FAILED, 1), (2, 2)):
+            proc = SimpleNamespace(returncode=code, poll=lambda: code)
+            with (patch.object(cli, "GpuLock"), patch.object(cli, "system_log"),
+                  patch.object(cli.signal, "signal"), patch.object(cli.runtime_os, "popen", return_value=proc) as run,
+                  contextlib.redirect_stdout(io.StringIO()) as log):
+                result = cli.main(["--jobs-dir", str(self.home / "jobs"), *map(str, inputs)])
+            self.assertEqual(result, code)
+            self.assertEqual(run.call_count, count)
+            if code == dml.FAILED:
+                self.assertIn(dml.RECOVERY, log.getvalue())
+
+    def test_web_pauses_only_for_device_failure(self):
+        import web
+        for code, active in ((dml.FAILED, False), (2, True)):
+            lib = web.Library.__new__(web.Library)
+            lib.active, lib.save = True, Mock()
+            ch = web.Chapter("chapter", [], "01", self.home, {})
+            ch.begin()
+            lib.current = ch
+            lib.next = Mock()
+            lib.finished(ch, code, crashed=False)
+            self.assertEqual(lib.active, active)
+            self.assertEqual(ch.state, web.FAILED)
 
     def test_failed_adapter_does_not_publish_or_poison_resume(self):
         class Lost:

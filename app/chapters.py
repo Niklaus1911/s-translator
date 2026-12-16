@@ -10,8 +10,9 @@ import time
 import urllib.parse
 import zipfile
 import zlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
+import archive_io
 import cli  # (standard library only at import time, as pipeline.py and runner.py are)
 import languages
 import runtime_os
@@ -378,25 +379,26 @@ def input_pages(paths, out, target=None):
             try:
                 with zipfile.ZipFile(inp) as z:
                     found += [(n, (str(inp), n)) for n in z.namelist() if not n.endswith("/")
-                              and "__MACOSX" not in n and Path(n).suffix.lower() in cli.IMAGE_EXT]
+                              and "__MACOSX" not in n and PurePosixPath(n).suffix.lower() in cli.IMAGE_EXT]
             except ZIP_ERRORS:
                 pass
         elif inp.is_file():
             found.append((inp.name, (str(inp), None)))
-    done, done_st = {}, stamp(out)
+    found.sort(key=lambda x: natural(x[0]))
+    done, done_st = [None] * len(found), stamp(out)
     if done_st:
         try:
             with zipfile.ZipFile(out) as z:
                 if target not in languages.READ_FROM or languages.marked_for(z.comment, target):
-                    done = {Path(n).with_suffix("").as_posix(): n for n in z.namelist()
-                            if Path(n).suffix.lower() in cli.IMAGE_EXT}
+                    members = [n for n in z.namelist() if PurePosixPath(n).suffix.lower() in cli.IMAGE_EXT]
+                    done = archive_io.page_members([n for n, _ in found], members, fmt=None)
         except ZIP_ERRORS:
             pass
     pages = []
-    for i, (name, (path, member)) in enumerate(sorted(found, key=lambda x: natural(x[0])), 1):
+    for i, (name, (path, member)) in enumerate(found, 1):
         v = {"original": (path, member, stamp(path))}
-        if (k := Path(name).with_suffix("").as_posix()) in done:
-            v["translated"] = (str(out), done[k], done_st)
+        if done[i - 1] is not None:
+            v["translated"] = (str(out), done[i - 1], done_st)
         pages.append(Page(i, name, v))
     return pages
 

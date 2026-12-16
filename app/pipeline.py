@@ -71,6 +71,7 @@ os.environ.setdefault("GPU_MAX_HW_QUEUES", "2")
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))  # -I drops the script's own folder; also needed in spawned workers
+import archive_io  # noqa: E402
 import runtime_os  # noqa: E402
 import dml_runtime  # noqa: E402
 from model_runtime import executable, llama_options, open_model_url, stop_server  # noqa: E402
@@ -1183,7 +1184,7 @@ def _main(argv, stack):
     status = Status(job, prog, n, failed)
 
     def final_path(p):
-        ext = {"png": ".png", "jpg": ".jpg"}.get(a.format, p["ext"] if p["ext"] in (".jpg", ".jpeg", ".png") else ".png")
+        ext = archive_io.output_ext(p["ext"], a.format)
         return job / "final" / f"{p['stem']}{ext}"
 
     need_gpu = [p for p in pages if p["stem"] not in failed and not prog.done(p["stem"], "erase")]
@@ -1239,6 +1240,7 @@ def _main(argv, stack):
                          names)
 
     ready = queue.Queue()
+    device_lost = threading.Event()
     progress = {"translated": 0}
     chapter_names = {}  # the chapter's names, each with the English it got first (learned into --names at the end)
 
@@ -1248,7 +1250,7 @@ def _main(argv, stack):
         done, names = [], chapter_names
         for _ in stems:
             stem = ready.get()
-            if stem is None:  # stop the lane if the selected device failed
+            if stem is None or device_lost.is_set():  # the queue can hold several pages before the sentinel
                 return
             if stem in failed:
                 continue
@@ -1258,10 +1260,14 @@ def _main(argv, stack):
                 prog.redo(stem, "translate")
                 prog.enter("net", stem, "translate")
                 try:
-                    entry = translate_one(stem, translate.earlier(done), names)
+                    with translate.stop_requests_on(device_lost):
+                        entry = translate_one(stem, translate.earlier(done), names)
                     if any(str(b.get("skip", "")).startswith("translation failed") for b in entry.get("skipped", [])):
                         # a balloon without its English would be lettered empty, over text already erased
                         raise RuntimeError("some balloons were not translated")
+                except translate.RequestsStopped:
+                    prog.leave("net")
+                    return
                 except Exception as e:
                     failed[stem] = failure(stem, "translate", e)
                     print(f"{stem}: translation FAILED ({failed[stem]})", flush=True)
@@ -1273,6 +1279,9 @@ def _main(argv, stack):
                 checkpoint(f"translate:{stem}:after")
                 prog.mark(stem, "translate")
                 prog.leave("net")
+            # Keep a complete response that was in flight, but start no lettering or later pages.
+            if device_lost.is_set():
+                return
             done.append(entry)
             translate.remember(names, entry)
             measures[stem] = pool.submit(letter_measure, stem, edits.apply(entry, fixes.get(stem)))
@@ -1344,7 +1353,8 @@ def _main(argv, stack):
                 retried[stem] = f"{step}: {how}"
                 run(safe=True)
         except dml_runtime.DirectMLError:
-            # Device problems affect every page. Never mark the page failed or publish an untranslated CBZ.
+            # Stop new requests before even writing the GPU lane's progress to disk.
+            device_lost.set()
             prog.leave("gpu")
             raise
         except Exception as e:
@@ -1438,6 +1448,7 @@ def _main(argv, stack):
         if overlap:
             lane.join()
     except dml_runtime.DirectMLError:
+        device_lost.set()
         traceback.print_exc()
         say(dml_runtime.RECOVERY)
         if overlap:
@@ -1550,10 +1561,11 @@ def _main(argv, stack):
         for p in pages:
             f = final_path(p)
             if p["stem"] in done and p["stem"] not in failed and f.exists():
-                z.write(f, str(PurePosixPath(p["name"]).with_suffix(f.suffix)))
+                archive_io.write_page(z, f, archive_io.output_name(p["name"], f.suffix))
             else:
-                z.write(job / "source" / p["source"] if p.get("source") else
-                        job / "pages" / p.get("file", f"{p['stem']}{p['ext']}"), p["name"])
+                source = (job / "source" / p["source"] if p.get("source") else
+                          job / "pages" / p.get("file", f"{p['stem']}{p['ext']}"))
+                archive_io.write_page(z, source, p["name"])
                 kept += 1
         for nm, data in unpack_others(a.inputs):
             z.writestr(nm, data)
