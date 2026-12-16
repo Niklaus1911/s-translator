@@ -664,70 +664,201 @@ def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None
     """
     if not glyph.any() or not mask.any():
         return mask
-    # Include low-contrast residuals. The component geometry below rejects the broad fitted
-    # surface itself, while this threshold catches coloured and muted artwork.
-    boundary = np.zeros_like(glyph)
+    # Work from the pixels that are already going to be written. A blurred image creates a
+    # halo around every antialiased glyph and makes a multi-line outline look like artwork.
+    # The residual mask is the reliable evidence we have that a pixel needs attention.
+    candidate = mask & ~glyph & allowed & dilate(box_area, 12)
+    if not candidate.any():
+        return mask
+    # Text is made of several glyphs. Measuring an outline against one bounding box makes the
+    # outline of a word or a two-line caption look like a one-sided bar. Keep each connected
+    # glyph as its own reference envelope.
+    ng, glabels, gst, _ = cv2.connectedComponentsWithStats(glyph.astype(np.uint8), connectivity=8)
+    glyph_parts = []
+    for i in range(1, ng):
+        part = glabels == i
+        if gst[i, cv2.CC_STAT_AREA] >= 3:
+            glyph_parts.append((part, tuple(int(v) for v in gst[i, :4])))
+    if not glyph_parts:
+        return mask
+    # Remove the immediate text edge before measuring the artwork. This leaves a one-pixel
+    # touching line connected to its tail while allowing a normal outline to remain text.
+    outside = candidate
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(outside.astype(np.uint8), connectivity=8)
+    protected = np.zeros_like(mask)
+    # Use nearest-pixel differences as an independent edge signal. This catches a one-pixel
+    # line and a soft shadow without inventing an outlier colour or spreading a Gaussian halo
+    # through otherwise smooth text outlines.
+    pix = image.astype(np.int16)
+    edge_strength = np.zeros(glyph.shape, np.int16)
+    edge_strength[:, 1:] = np.maximum(edge_strength[:, 1:], np.abs(pix[:, 1:] - pix[:, :-1]).max(2))
+    edge_strength[:, :-1] = np.maximum(edge_strength[:, :-1], np.abs(pix[:, 1:] - pix[:, :-1]).max(2))
+    edge_strength[1:] = np.maximum(edge_strength[1:], np.abs(pix[1:] - pix[:-1]).max(2))
+    edge_strength[:-1] = np.maximum(edge_strength[:-1], np.abs(pix[1:] - pix[:-1]).max(2))
+    edge_evidence = edge_strength >= 4
+    boundary = None
     if bubble_mask is not None:
         boundary = bubble_mask & ~cv2.erode(bubble_mask.astype(np.uint8), disk(2)).astype(bool)
-    # A fitted surface may make every pixel in a local box look like residual ink. A
-    # small local blur supplies an independent edge signal, keeping that fallback from
-    # treating the whole smooth gradient as artwork.
-    smooth = cv2.GaussianBlur(image, (0, 0), 2)
-    local_deviation = np.abs(image.astype(np.float32) - smooth.astype(np.float32)).max(2)
-    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
-    chroma = image.max(2).astype(np.int16) - image.min(2).astype(np.int16)
-    smooth_chroma = smooth.max(2).astype(np.int16) - smooth.min(2).astype(np.int16)
-    strong_ink = ((gray < 60) | (np.abs(chroma - smooth_chroma) > 12)) & (local_deviation > 5)
-    structures = [((local_deviation > 5) & ~dilate(glyph, 1) & allowed & dilate(box_area, 12))]
-    # Keep a separate strong-ink pass. Combining it with a smooth residual can make the
-    # entire local gradient one component and hide a short bar's one-sided geometry.
-    structures.append(strong_ink & allowed & dilate(box_area, 12))
-    if boundary.any():
-        structures.append(boundary)
-    gx, gy, gw, gh = cv2.boundingRect(glyph.astype(np.uint8))
-    near_glyph = dilate(glyph, 12)
-    protected = np.zeros_like(mask)
-    for structure in structures:
-        n, labels, stats, _ = cv2.connectedComponentsWithStats(structure.astype(np.uint8), 8)
-        for label in range(1, n):
-            component = labels == label
-            area = int(stats[label, cv2.CC_STAT_AREA])
-            if area < 10 or not (component & mask).any():
+
+    def side_pixels(component, x, y, w, h):
+        """Return the four overhangs and their pixels relative to one glyph."""
+        yy, xx = np.indices(component.shape)
+        return (component & (xx < x), component & (xx >= x + w),
+                component & (yy < y), component & (yy >= y + h))
+
+    for label in range(1, n):
+        component = labels == label
+        area = int(stats[label, cv2.CC_STAT_AREA])
+        if area < 2 or not (component & mask).any():
+            continue
+        cx = int(stats[label, cv2.CC_STAT_LEFT])
+        cy = int(stats[label, cv2.CC_STAT_TOP])
+        cw = int(stats[label, cv2.CC_STAT_WIDTH])
+        ch = int(stats[label, cv2.CC_STAT_HEIGHT])
+        # Associate a residual with every glyph whose immediate edge it reaches. A line can
+        # touch two glyphs, while an outline around either glyph still has to be judged locally.
+        refs = []
+        for part, (x, y, w, h) in glyph_parts:
+            # The fitted surface can leave a gap between the glyph and a dark or muted
+            # drawing. Keep the association wide enough to recover that drawing, while the
+            # per-side geometry below still rejects a normal compact outline.
+            if (component & dilate(part, 12)).any():
+                refs.append((part, x, y, w, h))
+        if not refs:
+            continue
+        for part, x, y, w, h in refs:
+            sides = side_pixels(component, x, y, w, h)
+            ext = (max(0, x - cx), max(0, cx + cw - (x + w)),
+                   max(0, y - cy), max(0, cy + ch - (y + h)))
+            # The first few pixels can be the normal outline. A tail is evidence only when it
+            # has a measurable run beyond that edge. The threshold scales down for small CJK
+            # glyphs, which is important for a one-pixel line touching a narrow mark.
+            elongated_candidate = max(cw / max(1, ch), ch / max(1, cw)) >= 2.4
+            tail = 1 if elongated_candidate and area <= 0.55 * cw * ch else max(4, min(10, int(round(0.16 * min(w, h)))))
+            long_sides = [i for i, e in enumerate(ext) if e >= tail]
+            # A component can contain a broad fitted-gradient residual. In that case its
+            # bounding box hides a narrow line beside the glyph. Measure each side's actual
+            # edge run as well, using the unblurred image evidence above.
+            side_runs = []
+            for i, side in enumerate(sides):
+                sy, sx = np.nonzero(side & edge_evidence)
+                if len(sx) < 2:
+                    side_runs.append(False)
+                    continue
+                span = (np.ptp(sy) + 1) if i < 2 else (np.ptp(sx) + 1)
+                width = (np.ptp(sx) + 1) if i < 2 else (np.ptp(sy) + 1)
+                orth = h if i < 2 else w
+                # A real strip has two edges and an interior. A single transition is the
+                # glyph's own antialiased outline, which must remain erasable.
+                if i < 2:
+                    lo, hi = max(0, sx.min() - 1), min(image.shape[1], sx.max() + 2)
+                    sample = image[y:min(image.shape[0], y + h), lo:hi]
+                else:
+                    lo, hi = max(0, sy.min() - 1), min(image.shape[0], sy.max() + 2)
+                    sample = image[lo:hi, x:min(image.shape[1], x + w)]
+                profiles = (np.min(sample, axis=1 if i >= 2 else 0),
+                            np.max(sample, axis=1 if i >= 2 else 0))
+                transitions = max(int((np.abs(np.diff(profile.astype(np.int16), axis=0)).max(1) >= 4).sum())
+                                  for profile in profiles)
+                profile_band = False
+                for profile in profiles:
+                    jumps = np.flatnonzero(np.abs(np.diff(profile.astype(np.int16), axis=0)).max(1) >= 4)
+                    if len(jumps) >= 2 and np.any(np.diff(jumps) <= max(3, 0.45 * orth)):
+                        profile_band = True
+                # Artwork can run along the glyph instead of beyond it, as with a muted
+                # horizontal shadow. Its two cross-axis edges remain visible in a profile
+                # across the overhang even when a min/max colour profile hides the interior.
+                if i == 0:
+                    xlo, xhi = max(0, cx), min(image.shape[1], x)
+                    cross = np.median(image[y:min(image.shape[0], y + h), xlo:xhi], axis=1)
+                elif i == 1:
+                    xlo, xhi = max(0, x + w), min(image.shape[1], cx + cw)
+                    cross = np.median(image[y:min(image.shape[0], y + h), xlo:xhi], axis=1)
+                elif i == 2:
+                    ylo, yhi = max(0, cy), min(image.shape[0], y)
+                    cross = np.median(image[ylo:yhi, x:min(image.shape[1], x + w)], axis=1)
+                else:
+                    ylo, yhi = max(0, y + h), min(image.shape[0], cy + ch)
+                    cross = np.median(image[ylo:yhi, x:min(image.shape[1], x + w)], axis=1)
+                transitions = max(transitions,
+                                  int((np.abs(np.diff(cross.astype(np.int16), axis=0)).max(1) >= 4).sum()))
+                cross_jumps = np.flatnonzero(np.abs(np.diff(cross.astype(np.int16), axis=0)).max(1) >= 4)
+                cross_band = (len(cross_jumps) >= 2
+                              and np.ptp(cross_jumps) + 1 <= max(3, 0.45 * orth))
+                side_runs.append(profile_band or cross_band
+                                 or (span >= 0.55 * orth and width <= max(3, 0.18 * orth)
+                                     and (transitions >= 2
+                                          or len(sx) / max(1, int(side.sum())) >= 0.12)))
+            runs = {i for i, run in enumerate(side_runs) if run}
+            # Judge the outline against this glyph's own envelope after edge evidence is
+            # available. A CJK contour can be one connected component, while an attached bar
+            # usually has only one or two directional edge runs.
+            local = component & dilate(part, 12)
+            local_sides = side_pixels(local, x, y, w, h)
+            local_area = max(1, int(local.sum()))
+            local_supported = [int(s.sum()) >= max(2, int(0.04 * local_area)) for s in local_sides]
+            if sum(local_supported) >= 3 and len(runs) >= 3 and max(ext) < max(12, 0.35 * max(w, h)):
                 continue
-            x = int(stats[label, cv2.CC_STAT_LEFT])
-            y = int(stats[label, cv2.CC_STAT_TOP])
-            w = int(stats[label, cv2.CC_STAT_WIDTH])
-            h = int(stats[label, cv2.CC_STAT_HEIGHT])
-            touches_glyph = bool((component & near_glyph).any())
-            outside = component & ~dilate(glyph, 2)
-            # A text outline hugs the glyph envelope. Artwork bars, shadows and fringes have a
-            # substantial one-sided extension. Use the component's full extent, so a long bar
-            # remains protected even when only its first pixels touch the crop.
-            extension = max(gx - x, gy - y, x + w - (gx + gw), y + h - (gy + gh))
-            elongated = max(w / max(1, h), h / max(1, w)) >= 2.8
-            wide_extension = extension >= max(10, int(round(0.38 * min(gw, gh))))
-            outside_share = outside.sum() / max(1, area)
-            thin = area / max(1, w * h) < 0.72
-            arm = False
-            if component.any():
-                ox, oy, ow, oh = cv2.boundingRect(component.astype(np.uint8))
-                arm_elongated = max(ow / max(1, oh), oh / max(1, ow)) >= 2.5
-                extents = (max(0, gx - ox), max(0, ox + ow - (gx + gw)),
-                           max(0, gy - oy), max(0, oy + oh - (gy + gh)))
-                largest, second = sorted(extents, reverse=True)[:2]
-                # An arm extending from one side is artwork. A roughly symmetric ring is
-                # the outline of the text and remains eligible for erasure.
-                arm = arm_elongated and max(ow, oh) >= 12 and largest >= second + 2
-            if touches_glyph and (wide_extension and (elongated or (thin and outside_share >= 0.45))
-                                  or arm and outside_share >= 0.06):
-                protected |= component
+            # A fitted residual often fills the whole local box. Its bounding-box overhangs
+            # are meaningless, while a thin edge run remains meaningful. For sparse
+            # components the geometric overhang is useful and catches muted interiors.
+            long_sides = sorted(runs if runs else set(long_sides))
+            if not long_sides:
                 continue
-            if bubble_mask is not None and not touches_glyph:
-                # Bubble outlines often sit at the edge of the usable interior. They are not
-                # text outlines when they are sizeable and have no glyph contact.
-                edge = component & boundary
-                if edge.any() and area >= 18 and (component & box_area).any():
-                    protected |= component
+            side_area = np.array([int(s.sum()) for s in sides])
+            # An outline has meaningful support on three or four sides of its own glyph. An
+            # adjacent drawing has one or two directional overhangs, including two-sided bars.
+            supported = side_area >= max(2, int(round(0.08 * area)))
+            if supported.sum() >= 3 and max(ext) < max(12, 0.35 * max(w, h)) and len(runs) >= 3:
+                continue
+            # Long, thin runs are reliable even when their colour is muted or their first
+            # pixel touches the glyph. Solid artwork blocks use area and an outside share.
+            elongated = max(cw / max(1, ch), ch / max(1, cw)) >= 2.4
+            density = area / max(1, cw * ch)
+            block = area >= max(20, int(0.18 * part.sum())) and density >= 0.18
+            line = elongated or density < 0.55
+            if not ((line and len(long_sides) <= 2) or (block and len(long_sides) <= 2)):
+                continue
+            # Preserve the tail and its one-pixel transition. Keeping the complete residual
+            # component would preserve a legitimate text outline joined to the artwork.
+            ys, xs = np.indices(component.shape)
+            tail_mask = np.zeros_like(component)
+            for i in long_sides:
+                side = sides[i]
+                sy, sx = np.nonzero(side & edge_evidence)
+                if len(sx) >= 2 and side_runs[i]:
+                    # Extend the observed edge by one pixel along its thin axis, recovering
+                    # the solid interior of a thick bar while leaving a joined text outline.
+                    if i < 2:
+                        lo, hi = sx.min() - 1, sx.max() + 1
+                        tail_mask |= component & side & (xs >= lo) & (xs <= hi)
+                    else:
+                        lo, hi = sy.min() - 1, sy.max() + 1
+                        tail_mask |= component & side & (ys >= lo) & (ys <= hi)
+                else:
+                    if i == 0:
+                        tail_mask |= component & (xs < x)
+                    if i == 1:
+                        tail_mask |= component & (xs >= x + w)
+                    if i == 2:
+                        tail_mask |= component & (ys < y)
+                    if i == 3:
+                        tail_mask |= component & (ys >= y + h)
+            # A thick interior can have no pixels past the one-pixel transition in a narrow
+            # box. Its component is still safe to keep when it is clearly an artwork block.
+            if block and not tail_mask.any():
+                tail_mask = component
+            protected |= tail_mask
+
+    # Bubble edges are protected only when they are separate from the text envelope. This
+    # avoids treating a punctuation outline or a balloon's text border as a bubble boundary.
+    if boundary is not None:
+        edge = candidate & boundary & ~dilate(glyph, 12)
+        if edge.any():
+            n, labels, stats, _ = cv2.connectedComponentsWithStats(edge.astype(np.uint8), connectivity=8)
+            for label in range(1, n):
+                if stats[label, cv2.CC_STAT_AREA] >= 18:
+                    protected |= labels == label
     if protected.any():
         # One pixel of the transition belongs to the artwork. The mask itself is retained
         # around the glyph so LaMa still receives its full safety context on art pages.
@@ -1011,8 +1142,14 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 # in a small neighbourhood. Artwork that shares that contact is filtered by
                 # protect_adjacent_art below, so this recovery does not need a guessed fringe
                 # colour or an outlier from the fitted surface.
-                if g.any() and (ink & g).sum() < g.sum():
-                    local = diff & dilate(g, 4) & ~g
+                # Only a fitted gradient can drift far enough across the box to hide the
+                # glyph component. On a flat fill or inside a balloon, this recovery absorbs
+                # adjacent artwork and punctuation that the normal component test rejected.
+                if method == "gradient" and bub is None and g.any() and (ink & g).sum() < g.sum():
+                    # A transferred glyph can have a thick dark contour separated from its
+                    # core by several pixels. Recover the whole nearby residual component,
+                    # then let the geometry guard remove independent artwork arms.
+                    local = diff & dilate(g, 12) & ~g
                     if local.any():
                         _, local_labels = cv2.connectedComponents(local.astype(np.uint8), 8)
                         touching = np.unique(local_labels[dilate(g, 1)])

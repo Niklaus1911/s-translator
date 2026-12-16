@@ -238,6 +238,21 @@ def connected_gradient():
     assert (out[outline] != outlined[outline]).any()
     print("  ok   gradient path erases a dark outline around a light em-dash")
 
+    # A shared contour around several separated glyph components is still text. Measuring
+    # it against the whole line's bounding box used to preserve its side walls.
+    multi = gradient.copy()
+    multi_g = np.zeros((H, W), bool)
+    multi_g[70:105, 90:97] = True
+    multi_g[70:105, 105:112] = True
+    multi_g[78:84, 97:105] = True
+    multi_outline = erase.dilate(multi_g, 5) & ~multi_g
+    multi[multi_g] = (240, 240, 240)
+    multi[multi_outline] = (15, 20, 30)
+    out, mask, log = erase.ours(multi, [{"box_i": [85, 64, 120, 111]}], multi_g, [], None)
+    assert log[0]["method"] == "gradient" and mask[multi_g].all() and mask[multi_outline].all()
+    assert np.array_equal(out[~mask], multi[~mask])
+    print("  ok   gradient path erases a shared multi-glyph contour")
+
 
 def merged_regions():
     # The first two overlap by exactly 80%. The third overlaps 9/12 of their union:
