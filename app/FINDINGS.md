@@ -3815,17 +3815,15 @@ The app still uses the same OCR engines, translation models and normal request c
   On the thumb crop, area MAE was 24.16 on main, 22.93 before v10 and 2.25 with v10.
   This is known-background reconstruction with fixed glyph cores and supplied punctuation labels,
   not end-to-end OCR or a subjective art score. See the [artwork report and reproduction commands](benchmarks/results/fast_art.md).
-  The eraser also protects nearby non-text/SFX/English regions and sizes complete components before
-  recovering missed punctuation, rather than counting a clipped bit of line art as punctuation.
   A remaining Korean overlay on a smooth sky was missed when the fitted gradient's residual joined the
-  whole local box to the glyph component. Fast mode now recovers only fitted residual components that contact
-  the known glyph core. Before the eight-pixel write margin is built, an explicit residual-component check
-  removes elongated or oversized one- and two-sided artwork. Compact contours, counters, punctuation, multi-line
-  contours and shared contours around separated glyphs remain erasable. Flat and balloon fills keep the original
-  component-share guard. On the fixed 16-case CJK transfer set, area MAE is 9.220, with the other 15 outputs
-  matching the preceding implementation. The exact Korean fixture `37p03-on-37p01-0` scored area MAE 1.547,
-  with 7 strong overlay pixels stuck. CPU regressions cover the connected-residual case and synthetic one-pixel
-  through thick, muted, saturated, soft, two-sided, vertical and corner artwork.
+  whole local box to the glyph component. Fast mode now recovers that connected residual while a small,
+  pre-dilation guard protects only directional components with an image-edge signal outside the union of
+  the glyph cores. Flat, card and balloon paths bypass this guard and keep the established 30% component-share
+  rule, so recognized text remains the priority when structures cannot be separated safely. On the fixed
+  16-case CJK transfer set, area MAE is 9.218, with 15 outputs matching and one improving by a fraction of a
+  point. The exact Korean fixture `37p03-on-37p01-0` scored area MAE 1.523 with no strong overlay pixels stuck.
+  CPU regressions cover the connected residual, rendered antialiased HELLO/I/counters/punctuation, real multiline
+  text, outlined text, balloon text and one-pixel through soft artwork probes.
 - **Lettering quality:** on the previously reported demo, 5/5 translated name labels fit within their cards,
   with outside-face edits falling from 1,682 pixels to none across the five hand-annotated faces.
   Names kept their ink colour rather than taking colour from the frame. The test used the real CPU detection

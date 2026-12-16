@@ -168,6 +168,7 @@ def connected_gradient():
     # would still paint it over.
     for name, draw_art in (
             ("touching", lambda p: p.__setitem__((slice(70, 105), slice(102, 104)), (3, 3, 3))),
+            ("one-pixel", lambda p: p.__setitem__((slice(70, 105), slice(102, 103)), (3, 3, 3))),
             ("one-pixel-gap", lambda p: p.__setitem__((slice(70, 105), slice(103, 105)), (3, 3, 3))),
             ("diagonal", lambda p: [p.__setitem__((70 + i, 102 + i // 12), (3, 3, 3)) for i in range(24)])):
         candidate = gradient.copy()
@@ -214,16 +215,14 @@ def connected_gradient():
     assert np.array_equal(out[artwork], candidate[artwork])
     print("  ok   gradient path preserves muted shadow and sky fringe artwork")
 
-    # The same touching-art safeguard applies when the surrounding page is classified as
-    # flat paper. The bar stays byte-for-byte intact while the light glyph is removed.
+    # Flat paper keeps the established 30% component-share guard. The text contract takes
+    # precedence when a touching structure cannot be separated safely.
     paper = np.full((H, W, 3), 245, np.uint8)
     paper[glyph] = (35, 35, 35)
     paper[70:105, 102:106] = (44, 112, 180)
-    artwork = np.any(paper != 245, 2) & ~glyph
     out, mask, log = erase.ours(paper, [{"box_i": [90, 64, 115, 111]}], glyph, [], None)
-    assert log[0]["method"] == "flat" and not mask[artwork].any()
-    assert np.array_equal(out[artwork], paper[artwork])
-    print("  ok   flat-paper path preserves touching coloured artwork")
+    assert log[0]["method"] == "flat" and mask[glyph].all() and np.all(out[glyph] == 245)
+    print("  ok   flat-paper path keeps recognized text erasable")
 
     # A dark outline around a light em-dash is text ink. Its enclosing contour must not
     # trigger the adjacent-artwork guard.
@@ -272,39 +271,39 @@ def merged_regions():
 
 
 def ordinary_text_and_artwork():
-    """Flat text stays erasable while nearby directional artwork survives dilation."""
+    """Rendered text ink, outlines and counters stay erasable on ordinary fills."""
     H = W = 180
     page = np.full((H, W, 3), 245, np.uint8)
     font = ImageFont.truetype(str(ROOT / "fonts/DejaVuSans-Bold.ttf"), 38)
-    for text in ("HELLO", "I", "O", "A", "!?", "HELLO\\nWORLD"):
+    for text in ("HELLO", "I", "OAB8", "!?", "HELLO\nWORLD"):
         layer = Image.new("L", (W, H))
         ImageDraw.Draw(layer).multiline_text((90, 90), text, font=font, anchor="mm",
                                              fill=255, spacing=2, align="center")
-        g = np.asarray(layer) > 127
+        alpha = np.asarray(layer)
+        g = alpha > 127
         x, y, w, h = cv2.boundingRect(g.astype(np.uint8))
         src = page.copy()
-        src[g] = (30, 30, 30)
+        src = np.rint(page.astype(np.float32) * (1 - alpha[..., None] / 255)
+                      + np.array((30, 30, 30), np.float32) * (alpha[..., None] / 255)).astype(np.uint8)
         out, mask, log = erase.ours(src, [{"box_i": [x, y, x + w, y + h]}], g, [], None)
-        assert log[0]["method"] == "flat" and mask[g].all() and (out[g] == 245).all(), text
+        assert log[0]["method"] == "flat" and mask[g].all() and np.all(out[g] == 245), text
         assert np.array_equal(out[~mask], src[~mask]), text
 
-    g = np.zeros((H, W), bool)
-    g[65:115, 80:90] = True
-    for name, region in (
-            ("one-pixel", (slice(65, 115), slice(90, 92))),
-            ("thick", (slice(65, 115), slice(90, 96))),
-            ("two-sided", (slice(58, 64), slice(60, 110))),
-            ("vertical", (slice(40, 140), slice(90, 96))),
-            ("corner", (slice(58, 65), slice(80, 125)))):
-        src = page.copy()
-        src[g] = (30, 30, 30)
-        art = np.zeros((H, W), bool)
-        art[region] = True
-        src[art] = (100, 120, 200)
-        out, mask, log = erase.ours(src, [{"box_i": [80, 65, 90, 115]}], g, [], None)
-        assert log[0]["method"] == "flat" and mask[g].all()
-        assert not mask[art].any() and np.array_equal(out[art], src[art]), name
-    print("  ok   ordinary text, counters, punctuation and directional artwork stay classified safely")
+    # A detected balloon uses the same text contract and may contain antialiased punctuation.
+    bubble = np.zeros((H, W), bool)
+    bubble[35:145, 25:155] = True
+    layer = Image.new("L", (W, H))
+    ImageDraw.Draw(layer).text((90, 90), "I?!", font=font, anchor="mm", fill=255, stroke_width=2,
+                               stroke_fill=255)
+    alpha = np.asarray(layer)
+    g = alpha > 127
+    src = page.copy()
+    src = np.rint(src.astype(np.float32) * (1 - alpha[..., None] / 255)
+                  + np.array((30, 30, 30), np.float32) * (alpha[..., None] / 255)).astype(np.uint8)
+    x, y, w, h = cv2.boundingRect(g.astype(np.uint8))
+    out, mask, log = erase.ours(src, [{"box_i": [x, y, x + w, y + h]}], g, [bubble], None)
+    assert log[0]["method"] == "flat" and mask[g].all() and np.all(out[g] == 245)
+    print("  ok   antialiased HELLO, I, counters, punctuation, multiline outlines and balloon text erase")
 
 
 def panels():
