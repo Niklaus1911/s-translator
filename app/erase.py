@@ -654,80 +654,85 @@ def queue_region(pending, shape, win, mask, index):
 
 
 def protect_adjacent_art(mask, glyph, image):
-    """Protect a proven directional residual from gradient recovery.
-
-    This is deliberately a small, gradient-only guard. It receives the undilated residual
-    and uses the union of the known glyph pixels as its reference. No individual glyph box is
-    consulted, so a residual from one character cannot be classified against a neighbour.
-    """
+    """Protect residual artwork only when it has an independent directional edge."""
     protected = np.zeros_like(glyph)
     residual = np.asarray(mask, bool) & ~glyph
     if not residual.any() or not glyph.any():
         return protected
     n, labels, stats, _ = cv2.connectedComponentsWithStats(residual.astype(np.uint8), connectivity=8)
-    # The only strong evidence used here is a real image edge outside the one-pixel glyph
-    # core. A broad fitted-surface drift has no such edge and remains recoverable text.
     pix = np.asarray(image, np.int16)
-    edge_strength = np.zeros(glyph.shape, np.int16)
+    # Compare only non-glyph pixel pairs. A glyph/background transition can never be
+    # artwork evidence, while the far edge of a touching bar remains available.
+    edge = np.zeros(glyph.shape, bool)
     for axis in (0, 1):
-        delta = np.abs(np.diff(pix, axis=axis)).max(2)
+        delta = np.abs(np.diff(pix, axis=axis)).max(2) >= 2
         if axis == 1:
-            edge_strength[:, 1:] = np.maximum(edge_strength[:, 1:], delta)
-            edge_strength[:, :-1] = np.maximum(edge_strength[:, :-1], delta)
+            valid = ~glyph[:, :-1] & ~glyph[:, 1:]
+            pair = delta & valid
+            edge[:, :-1] |= pair
+            edge[:, 1:] |= pair
         else:
-            edge_strength[1:] = np.maximum(edge_strength[1:], delta)
-            edge_strength[:-1] = np.maximum(edge_strength[:-1], delta)
-    raw_edge = edge_strength >= 4
-    edge = raw_edge
-    outside_core = ~glyph
+            valid = ~glyph[:-1] & ~glyph[1:]
+            pair = delta & valid
+            edge[:-1] |= pair
+            edge[1:] |= pair
+    # Keep line-like runs separate from the broad residual. This prevents a box-wide
+    # fitted drift from merging a bar's outer edge into unrelated evidence.
+    edge = ((cv2.morphologyEx(edge.astype(np.uint8), cv2.MORPH_OPEN,
+                              np.ones((3, 1), np.uint8)) > 0)
+            | (cv2.morphologyEx(edge.astype(np.uint8), cv2.MORPH_OPEN,
+                                np.ones((1, 3), np.uint8)) > 0))
+    gy, gx = np.where(glyph)
+    gleft, gright = gx.min(), gx.max()
+    gtop, gbottom = gy.min(), gy.max()
     for label in range(1, n):
         component = labels == label
-        area = int(stats[label, cv2.CC_STAT_AREA])
-        if area < 2 or not (component & dilate(glyph, 1)).any():
+        if int(stats[label, cv2.CC_STAT_AREA]) < 2 or not (component & dilate(glyph, 1)).any():
             continue
-        # A residual with substantial support in the shared glyph neighbourhood is a text
-        # contour. This union-level check prevents one character's outline being judged by a
-        # different character's box.
-        cw = int(stats[label, cv2.CC_STAT_WIDTH])
-        ch = int(stats[label, cv2.CC_STAT_HEIGHT])
-        near_share = int((component & dilate(glyph, 12)).sum()) / max(1, area)
-        density = area / max(1, cw * ch)
-        if near_share >= 0.4 and density <= 0.7 and area >= 500:
-            continue
-        outside = component & outside_core
-        evidence = outside & edge
+        evidence = component & edge
         if evidence.sum() < 2:
             continue
         en, elabels, estats, _ = cv2.connectedComponentsWithStats(evidence.astype(np.uint8), connectivity=8)
+        runs = []
+        sides = set()
         for ei in range(1, en):
             _ey, _ex, ew, eh, ea = estats[ei]
-            if ea < 2:
-                continue
-            elongated = max(ew / max(1, eh), eh / max(1, ew)) >= 2.2
-            # A pair of edge runs around a long, thin residual is explicit artwork evidence.
-            # Recovering only this outside fragment keeps the text core and its antialiasing.
-            if not elongated:
+            if ea < 2 or max(ew / max(1, eh), eh / max(1, ew)) < 2.2:
                 continue
             run = elabels == ei
-            # A contour that wraps the glyph on three or more sides is text outline. An
-            # adjacent drawing has a directional contact with the glyph core.
-            contact_dirs = 0
-            for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-                shifted = np.zeros_like(glyph)
-                ys0 = max(0, dy), min(glyph.shape[0], glyph.shape[0] + dy)
-                xs0 = max(0, dx), min(glyph.shape[1], glyph.shape[1] + dx)
-                ys1 = max(0, -dy), min(glyph.shape[0], glyph.shape[0] - dy)
-                xs1 = max(0, -dx), min(glyph.shape[1], glyph.shape[1] - dx)
-                shifted[ys0[0]:ys0[1], xs0[0]:xs0[1]] = glyph[ys1[0]:ys1[1], xs1[0]:xs1[1]]
-                contact_dirs += bool((run & shifted).any())
-            if contact_dirs >= 3:
+            ys, xs = np.where(run)
+            cy, cx = np.where(component)
+            center_x, center_y = float(xs.mean()), float(ys.mean())
+            if center_x <= gleft - 1 and ew <= eh:
+                side = "left"
+            elif center_x >= gright + 1 and ew <= eh:
+                side = "right"
+            elif center_y <= gtop - 1 and eh <= ew:
+                side = "top"
+            elif center_y >= gbottom + 1 and eh <= ew:
+                side = "bottom"
+            else:
+                side = None
+            if side is None:
                 continue
-            tail = cv2.dilate(run.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
-            tail &= component & outside
-            if tail.sum() >= max(2, int(0.25 * ea)):
-                # Expand the edge to the full narrow structure, while excluding the glyph
-                # core so the recognized text is always retained in the erase mask.
-                protected |= cv2.dilate(tail.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & outside_core
+            sides.add(side)
+            runs.append((run, side))
+        # A contour with evidence on three or more sides is a text outline, including
+        # a thick outlined em-dash. Keep every side available for erasure.
+        if len(sides) >= 3:
+            continue
+        for run, side in runs:
+            ys, xs = np.where(run)
+            region = np.zeros_like(glyph)
+            if side == "right":
+                region[max(0, cy.min() - 2):min(glyph.shape[0], cy.max() + 3), gright:cx.max() + 1] = True
+            elif side == "left":
+                region[max(0, cy.min() - 2):min(glyph.shape[0], cy.max() + 3), cx.min():gleft + 1] = True
+            elif side == "bottom":
+                region[gbottom:cy.max() + 1, max(0, cx.min() - 2):min(glyph.shape[1], cx.max() + 3)] = True
+            else:
+                region[cy.min():gtop + 1, max(0, cx.min() - 2):min(glyph.shape[1], cx.max() + 3)] = True
+            protected |= region & residual & ~glyph
     return protected
 
 def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None, *,
@@ -986,10 +991,11 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
             # merely touch the text are left alone.
             dev_img = np.abs(img.astype(np.float32) - surface).max(2)
             diff = dev_img > 28
-            # Artwork protection is meaningful only if the original component-share guard
-            # rejected a connected gradient residual and recovery has a candidate to add.
-            # Ordinary gradients therefore keep the established mask and output exactly.
-            residual_art = None
+            # Classify connected gradient residuals before the component-share filter.
+            # The guard itself ignores glyph-boundary edges, so text outlines remain
+            # recoverable while touching directional artwork stays outside the write mask.
+            residual_art = (protect_adjacent_art((dev_img > 4) & box_area, g, img)
+                            if method == "gradient" and bub is None else np.zeros_like(g))
             ink = (diff | g) & box_area
             if bub is None:
                 n, lab = cv2.connectedComponents(ink.astype(np.uint8))
@@ -1026,14 +1032,15 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                             if contact >= 2 and contact >= 0.03 * max(1, area):
                                 recovery |= component
                         if recovery.any():
-                            # Classify only the residual components that failed the original
-                            # guard. The helper uses the union of known glyph cores, so no
-                            # neighbouring glyph or per-glyph threshold can redirect it.
-                            residual_art = protect_adjacent_art(recovery, g, img)
                             # Recover the connected gradient residual so thick text outlines
                             # and antialiased multi-glyph text are fully erased. Protection is
                             # decided before the write-mask dilation.
-                            ink |= recovery & ~residual_art
+                            for label in touching[touching > 0]:
+                                component = residual_labels == label
+                                area = int(residual_stats[label, cv2.CC_STAT_AREA])
+                                contact = int((component & dilate(g, 1)).sum())
+                                if contact >= 2 and contact >= 0.03 * max(1, area):
+                                    ink |= component & ~residual_art
                     ink |= g
             # punctuation the detector's box missed (a leading "…", a trailing "!"): inside a balloon that the
             # second detector found, small marks of the text's colour within about one character of the box

@@ -181,7 +181,7 @@ def connected_gradient():
 
     # In the connected-gradient recovery scenario, protect touching black and coloured
     # artwork before the eight-pixel write dilation. A one-pixel bar is intentional here.
-    for colour, width in (((3, 3, 3), 1), ((220, 30, 35), 2)):
+    for colour, width in (((3, 3, 3), 1), ((220, 30, 35), 2), ((150, 156, 162), 2)):
         candidate = gradient.copy()
         candidate[glyph] = (240, 240, 240)
         candidate[70:105, 102:102 + width] = colour
