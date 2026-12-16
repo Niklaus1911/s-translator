@@ -991,11 +991,9 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
             # merely touch the text are left alone.
             dev_img = np.abs(img.astype(np.float32) - surface).max(2)
             diff = dev_img > 28
-            # Classify connected gradient residuals before the component-share filter.
-            # The guard itself ignores glyph-boundary edges, so text outlines remain
-            # recoverable while touching directional artwork stays outside the write mask.
-            residual_art = (protect_adjacent_art((dev_img > 4) & box_area, g, img)
-                            if method == "gradient" and bub is None else np.zeros_like(g))
+            # Protection is populated only when the component-share guard rejects a
+            # connected gradient residual and recovery has a candidate to classify.
+            residual_art = None
             ink = (diff | g) & box_area
             if bub is None:
                 n, lab = cv2.connectedComponents(ink.astype(np.uint8))
@@ -1025,23 +1023,42 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                         # because it lies inside the 12 px search neighborhood.
                         touching = np.unique(residual_labels[dilate(g, 1)])
                         recovery = np.zeros_like(g)
+                        text_components = []
+                        gy, gx = np.where(g)
+                        gleft, gright = gx.min(), gx.max()
+                        gtop, gbottom = gy.min(), gy.max()
                         for label in touching[touching > 0]:
                             component = residual_labels == label
                             area = int(residual_stats[label, cv2.CC_STAT_AREA])
                             contact = int((component & dilate(g, 1)).sum())
-                            if contact >= 2 and contact >= 0.03 * max(1, area):
+                            ys, xs = np.where(component)
+                            if not len(xs):
+                                continue
+                            left, right = xs.min(), xs.max()
+                            top, bottom = ys.min(), ys.max()
+                            near = component & (dilate(g, 2) & ~g)
+                            ny, nx = np.where(near)
+                            sides = sum((nx.min() <= gleft, nx.max() >= gright,
+                                         ny.min() <= gtop, ny.max() >= gbottom)) if len(nx) else 0
+                            density = area / max(1, (right - left + 1) * (bottom - top + 1))
+                            # A broad recognized outline can have a small one-pixel
+                            # contact share. Its compact, dense contour is still text.
+                            contour = (sides >= 3 and density >= 0.18
+                                       and right - left + 1 <= max(24, 3 * (gright - gleft + 1))
+                                       and bottom - top + 1 <= max(24, 3 * (gbottom - gtop + 1)))
+                            if (contact >= 2 and contact >= 0.03 * max(1, area)) or contour:
                                 recovery |= component
+                                text_components.append(label)
                         if recovery.any():
-                            residual_art |= protect_adjacent_art(recovery, g, img)
+                            # Classify only the recovered residual. This keeps the
+                            # normal gradient path byte-for-byte stable.
+                            residual_art = protect_adjacent_art(recovery, g, img)
                             # Recover the connected gradient residual so thick text outlines
                             # and antialiased multi-glyph text are fully erased. Protection is
                             # decided before the write-mask dilation.
-                            for label in touching[touching > 0]:
+                            for label in text_components:
                                 component = residual_labels == label
-                                area = int(residual_stats[label, cv2.CC_STAT_AREA])
-                                contact = int((component & dilate(g, 1)).sum())
-                                if contact >= 2 and contact >= 0.03 * max(1, area):
-                                    ink |= component & ~residual_art
+                                ink |= component & ~residual_art
                     ink |= g
             # punctuation the detector's box missed (a leading "…", a trailing "!"): inside a balloon that the
             # second detector found, small marks of the text's colour within about one character of the box
