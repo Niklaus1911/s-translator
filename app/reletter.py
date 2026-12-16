@@ -17,11 +17,13 @@ import json
 import os
 import sys
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
+import archive_io  # noqa: E402
 import runtime_os  # noqa: E402
+from pipeline import IMAGE_EXT  # noqa: E402
 
 
 def setup(job):
@@ -124,8 +126,7 @@ def page(job, stem, out_cbz, changes):
     img, layout = letter.letter_page(stem, entry, chapter_size(job, stem))
     # the page's name as pipeline.final_path gives it (--format: the job's option)
     fmt = meta.get("options", {}).get("format", "same")
-    final = job / "final" / (stem + {"png": ".png", "jpg": ".jpg"}.get(
-        fmt, p["ext"] if p["ext"] in (".jpg", ".jpeg", ".png") else ".png"))
+    final = job / "final" / (stem + archive_io.output_ext(p["ext"], fmt))
     final.parent.mkdir(parents=True, exist_ok=True)
     letter.OUT.mkdir(parents=True, exist_ok=True)
     layout_f = letter.OUT / f"{stem}.layout.json"
@@ -137,21 +138,19 @@ def page(job, stem, out_cbz, changes):
         tmp_layout.write_text(json.dumps(layout, indent=1), encoding="utf-8")
         # the .en.cbz: every entry as it was, this page's lettered version in its place (the page's original, if
         # it had been kept untranslated); written whole or not at all, like the pipeline writes it
-        # ZIP member names use forward slashes even on Windows, including nested pages.
-        kept_name = Path(p["name"]).as_posix()
-        name = Path(kept_name).with_suffix(final.suffix).as_posix()
-        placed = False
-        part.unlink(missing_ok=True)  # (a new file: never written into one left behind, whatever it is)
+        name = archive_io.output_name(p["name"], final.suffix)
+        part.unlink(missing_ok=True)  # never write into a file a previous run left behind
         with zipfile.ZipFile(out_cbz) as zin, zipfile.ZipFile(part, "w", zipfile.ZIP_STORED) as zout:
+            members = [n for n in zin.namelist() if PurePosixPath(n).suffix.lower() in IMAGE_EXT]
+            matched = archive_io.page_members([page["name"] for page in meta["pages"]], members, fmt)
+            old = matched[meta["pages"].index(p)]
+            if old is None or (name != old and name in members):
+                raise ValueError("The archive's page names no longer match the job unambiguously; nothing was changed")
             for info in zin.infolist():
-                if info.filename in (name, kept_name):
-                    if not placed:
-                        zout.write(tmp, name)
-                        placed = True
-                    continue
-                zout.writestr(info, zin.read(info))
-            if not placed:
-                zout.write(tmp, name)
+                if info.filename == old:
+                    archive_io.write_page(zout, tmp, name)
+                else:
+                    zout.writestr(info, zin.read(info))
             zout.comment = zin.comment  # (our mark, for a translation into another language)
         with open(part, "rb+") as f:
             os.fsync(f.fileno())

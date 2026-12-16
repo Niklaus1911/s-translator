@@ -28,6 +28,7 @@ Usage: .venv/bin/python -I runner.py [--root DIR] [--once]     (--once: stop whe
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -231,7 +232,6 @@ def last_refusal(path):
 def job_id(cbz, private, to="en"):
     """The job's folder name: the file's checksum (and, unless private, its name), so a re-added file resumes; and
     the language for another than English (each its own job: its attempts, its output, its report)."""
-    import hashlib
     h = hashlib.sha256()
     with open(cbz, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -274,10 +274,14 @@ def move_aside(src, folder):
         k += 1
     shared = paired and any(f != src and os.path.normcase(f.stem) == os.path.normcase(src.stem)
                             and f.suffix.lower() in (".cbz", ".zip") and f.is_file() for f in src.parent.iterdir())
-    shutil.move(str(src), str(dst))
+    # shutil.move retries *any* failed rename as copy+delete. Sharing violations on an
+    # open Windows archive then make a duplicate on every poll. Never copy on Windows,
+    # including when a junction points done/ or failed/ at a different volume.
+    move = os.rename if runtime_os.WINDOWS else shutil.move
+    move(str(src), str(dst))
     if paired:
         try:
-            (shutil.copy2 if shared else shutil.move)(str(side), str(dst.with_suffix(".json")))
+            (shutil.copy2 if shared else move)(str(side), str(dst.with_suffix(".json")))
         except OSError:  # (settings that can't be read or moved stay where they are: the archive has gone on)
             pass
     return dst
@@ -327,7 +331,49 @@ def output_stamp(path):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
+def receipt_path(root, cbz):
+    # Independent of defaults and sidecars: changing them must not resubmit an already
+    # published input. A different file dropped under the same name is a new job.
+    identity = os.fsencode(os.path.normcase(cbz.name)) + b"\0" + str(output_stamp(cbz)).encode()
+    return root / "work" / (hashlib.sha256(identity).hexdigest()[:24] + ".published")
+
+
+def finish_published(root, cbz, receipt, jid=None):
+    """Retry report and inbox disposition only. A lock here is not a failed translation."""
+    try:
+        done = json.loads(receipt.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False
+    s = done["settings"]
+    if s["to"] not in languages.LANGS:
+        raise OSError("invalid publication receipt")
+    jid = jid or job_id(cbz, s["private"], s["to"])
+    name = done["name"]
+    if (jid != done["job"] or Path(name).name != name or not name.endswith(languages.suffix(s["to"]) + ".cbz")
+            or receipt != receipt_path(root, cbz)):
+        raise OSError("published job changed; check the input and its receipt before archiving")
+    out = root / "outbox" / name
+    rep = report_of(out, s["to"])
+    if (output_stamp(out) != tuple(done["stamp"]) or
+            f"job: {jid}" not in rep.read_text(encoding="utf-8", errors="surrogateescape").splitlines()):
+        raise OSError("published output or reservation changed; check outbox before archiving")
+    code = done["code"]
+    if not done.get("reported"):
+        report(root, cbz, root / "work" / jid / "job", out, code, s, done["attempts"])
+        done["reported"] = True
+        write_whole(receipt, json.dumps(done))
+    if receipt != receipt_path(root, cbz):
+        raise OSError("inbox file changed before archiving")
+    move_aside(cbz, root / "done")
+    receipt.unlink()
+    log(root, f"{jid}: finished (exit {code})" + ("" if s["private"] else f" -> {out.name}, {rep.name}"))
+    return True
+
+
 def run_job(root, cbz):
+    receipt = receipt_path(root, cbz)
+    if finish_published(root, cbz, receipt):
+        return
     s = settings(root, cbz)
     jid = job_id(cbz, s["private"], s["to"])
     work = root / "work" / jid
@@ -423,9 +469,12 @@ def run_job(root, cbz):
         raise Stopped()
     published = output_stamp(out) if code in (0, 1) else None
     if published is not None and published != before:
-        rep = report(root, cbz, work / "job", out, code, s, attempts)
-        log(root, f"{jid}: finished (exit {code})" + ("" if s["private"] else f" -> {out.name}, {rep.name}"))
-        move_aside(cbz, root / "done")
+        # Record publication before *either* operation that can hit a sharing violation.
+        # Store just what the report needs, not glossary paths or chapter context.
+        options = {k: s[k] for k in ("private", "to", "mode", "flux_steps", "translator")}
+        write_whole(receipt, json.dumps({"job": jid, "name": out.name, "stamp": published, "code": code,
+                                         "attempts": attempts, "settings": options}))
+        finish_published(root, cbz, receipt, jid)
     elif code in (2, 5):  # over pipeline.LIMITS, or refused (a raw where the translation would go): retrying won't help
         why = last_refusal(work / "console.log") if code == 2 else "over the size limits"
         report(root, cbz, work / "job", out, f"refused: {why}" if why else
@@ -487,6 +536,13 @@ def main(argv):
             continue
         waiting = False
         cbz = todo[0]
+        try:  # before settings validation: the chapter was already translated
+            if finish_published(root, cbz, receipt_path(root, cbz)):
+                continue
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            log(root, f"published job awaits archiving ({e}); close open files and keep inbox and done on one volume")
+            time.sleep(30)
+            continue
         try:
             # the sizes first: testzip() would unpack a ZIP bomb in full (slowly, in small pieces)
             ok = zipfile.is_zipfile(cbz) and check_inputs([cbz]) is None

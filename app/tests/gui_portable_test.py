@@ -107,6 +107,16 @@ class Desktop(unittest.TestCase):
             self.assertFalse(gui.hand_over("test", [str(self.state)], starting=True))
             self.assertEqual(ready.write.call_count, 2)
 
+    def test_desktop_pauses_only_for_device_failure(self):
+        import dml_runtime
+        for code, active in ((dml_runtime.FAILED, False), (2, True)):
+            ch = chapters.Chapter("chapter", [], "01", self.root, {})
+            ch.begin()
+            win = Mock(active=True, current=ch, quitting=False)
+            gui.Main.finished(win, code, gui.QtCore.QProcess.ExitStatus.NormalExit)
+            self.assertEqual(win.active, active)
+            self.assertEqual(ch.state, chapters.FAILED)
+
     def test_backend_labels_follow_setup(self):
         import dml_runtime
         for configured, pair in ((False, ("Faster on CPU", "Much slower on CPU")),

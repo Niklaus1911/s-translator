@@ -15,7 +15,7 @@ import time
 import zipfile
 
 APP = Path(__file__).resolve().parents[1]
-PAGES = ("Capitolo è/第2.png", "Capitolo è/第10.png")
+PAGES = ("A:第2.png", "Capitolo è/第10.png")
 INFO = b"<ComicInfo/>"
 SRC = "你好世界"
 
@@ -114,6 +114,12 @@ def check(root):
                 assert clean.getpixel((35, 60)) == (255, 255, 255), "bar was not erased"
             assert data == (job / "final" / f"{stem}.png").read_bytes()
             assert data != buf.getvalue()
+    # Prior Windows builds stripped the drive-like prefix. Edit the legacy CBZ:
+    # replace its old member (not an appended second copy), restoring the exact name.
+    with zipfile.ZipFile(output, "w") as z:
+        z.writestr("第2.png", first[0])
+        z.writestr(PAGES[1], first[1])
+        z.writestr("ComicInfo.xml", INFO)
     changes = {"set": {"00.png": {"text": "Caffè!", "src": SRC}}}
     response = run(APP / "reletter.py", "page", job, "p001", output, data=json.dumps(changes, ensure_ascii=False))
     result = json.loads(response)
