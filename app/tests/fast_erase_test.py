@@ -271,6 +271,42 @@ def merged_regions():
     print("  ok   80% inclusive, union area updated and first matching region wins")
 
 
+def ordinary_text_and_artwork():
+    """Flat text stays erasable while nearby directional artwork survives dilation."""
+    H = W = 180
+    page = np.full((H, W, 3), 245, np.uint8)
+    font = ImageFont.truetype(str(ROOT / "fonts/DejaVuSans-Bold.ttf"), 38)
+    for text in ("HELLO", "I", "O", "A", "!?", "HELLO\\nWORLD"):
+        layer = Image.new("L", (W, H))
+        ImageDraw.Draw(layer).multiline_text((90, 90), text, font=font, anchor="mm",
+                                             fill=255, spacing=2, align="center")
+        g = np.asarray(layer) > 127
+        x, y, w, h = cv2.boundingRect(g.astype(np.uint8))
+        src = page.copy()
+        src[g] = (30, 30, 30)
+        out, mask, log = erase.ours(src, [{"box_i": [x, y, x + w, y + h]}], g, [], None)
+        assert log[0]["method"] == "flat" and mask[g].all() and (out[g] == 245).all(), text
+        assert np.array_equal(out[~mask], src[~mask]), text
+
+    g = np.zeros((H, W), bool)
+    g[65:115, 80:90] = True
+    for name, region in (
+            ("one-pixel", (slice(65, 115), slice(90, 92))),
+            ("thick", (slice(65, 115), slice(90, 96))),
+            ("two-sided", (slice(58, 64), slice(60, 110))),
+            ("vertical", (slice(40, 140), slice(90, 96))),
+            ("corner", (slice(58, 65), slice(80, 125)))):
+        src = page.copy()
+        src[g] = (30, 30, 30)
+        art = np.zeros((H, W), bool)
+        art[region] = True
+        src[art] = (100, 120, 200)
+        out, mask, log = erase.ours(src, [{"box_i": [80, 65, 90, 115]}], g, [], None)
+        assert log[0]["method"] == "flat" and mask[g].all()
+        assert not mask[art].any() and np.array_equal(out[art], src[art]), name
+    print("  ok   ordinary text, counters, punctuation and directional artwork stay classified safely")
+
+
 def panels():
     # A straight black rule seven pixels past the type. The inference mask still
     # spans the rule, but the result must not alter it or anything on its far side.
@@ -325,5 +361,6 @@ if __name__ == "__main__":
     compositing()
     connected_gradient()
     merged_regions()
+    ordinary_text_and_artwork()
     panels()
     print("all passed")
