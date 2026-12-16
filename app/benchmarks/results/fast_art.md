@@ -32,14 +32,13 @@ weight and the scoring region is independent of what the eraser chooses to paint
   In `37p03-on-37p01-0`, the smooth-sky gradient hides the letters from the ink selector.
   Neither version removes the Korean text.
 
-**Follow-up on the connected-gradient miss (2026-12-15):** the Fast eraser now recovers only fitted
-residual components that contact the known glyph core. Before the eight-pixel write margin is built,
-an explicit residual-component check removes elongated or oversized one- and two-sided artwork. Compact
-outlines, counters, punctuation, multi-line contours and shared contours around separated glyphs remain
-erasable. Flat and balloon fills keep the original component-share guard. On the same 16-case CJK transfer
-set, area MAE is 9.220 and the exact Korean fixture `37p03-on-37p01-0` scores area MAE 1.547 with 7
-strong overlay pixels stuck. The other 15 outputs match the preceding implementation. Synthetic CPU
-probes cover one-pixel through thick, muted, saturated, soft, two-sided, vertical and corner artwork.
+**Follow-up on the connected-gradient miss (2026-12-15):** the Fast eraser recovers the connected
+gradient residual while a pre-dilation guard protects only directional components with an image-edge
+signal outside the union of the glyph cores. Flat, card and balloon paths bypass that guard and keep the
+30% component-share rule. On the same 16-case CJK transfer set, area MAE is 9.218 and the exact Korean
+fixture `37p03-on-37p01-0` scores area MAE 1.523 with no strong overlay pixels stuck. Fifteen outputs
+match the preceding implementation and one improves slightly. CPU probes cover one-pixel through soft
+artwork, alongside rendered antialiased text, counters, punctuation, multiline text and balloon text.
 
 ## Reproduce
 
