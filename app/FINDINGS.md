@@ -3819,8 +3819,10 @@ The app still uses the same OCR engines, translation models and normal request c
   recovering missed punctuation, rather than counting a clipped bit of line art as punctuation.
   A remaining Korean overlay on a smooth sky was missed when the fitted gradient's residual joined the
   whole local box to the glyph component. Fast mode now recovers the residual only around the known glyph
-  core. On the fixed 16-case CJK transfer set, area MAE fell from 11.837 to 10.409, with the other 15
-  outputs unchanged and the missed overlay removed. The CPU regression covers the connected-residual case.
+  core. On the fixed 16-case CJK transfer set, area MAE fell from 11.837 to 9.220, with the other 15
+  outputs unchanged and the missed overlay removed. The exact Korean fixture `37p03-on-37p01-0` scored
+  area MAE 1.547, with 7 strong overlay pixels stuck. The CPU regression covers the connected-residual case and keeps
+  separated multi-glyph contours, anti-aliased fringes and nearby one-pixel artwork distinct.
 - **Lettering quality:** on the previously reported demo, 5/5 translated name labels fit within their cards,
   with outside-face edits falling from 1,682 pixels to none across the five hand-annotated faces.
   Names kept their ink colour rather than taking colour from the frame. The test used the real CPU detection

@@ -706,6 +706,43 @@ def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None
         return (component & (xx < x), component & (xx >= x + w),
                 component & (yy < y), component & (yy >= y + h))
 
+    distance_cache = {}
+
+    def glyph_distance(part):
+        key = id(part)
+        if key not in distance_cache:
+            distance_cache[key] = cv2.distanceTransform((~part).astype(np.uint8), cv2.DIST_L2, 3)
+        return distance_cache[key]
+
+    def compact_outline(component, part, x, y, w, h):
+        """Recognise a contour around one glyph before looking for artwork arms."""
+        local = component & dilate(part, 12)
+        if int(local.sum()) < 3:
+            return False
+        sides = side_pixels(local, x, y, w, h)
+        support = []
+        for i, side in enumerate(sides):
+            yy, xx = np.nonzero(side)
+            if len(xx) == 0:
+                support.append(False)
+                continue
+            span = (np.ptp(yy) + 1) if i < 2 else (np.ptp(xx) + 1)
+            length = h if i < 2 else w
+            support.append(span >= max(2, 0.30 * length))
+        if sum(support) < 3:
+            return False
+        ys, xs = np.nonzero(component)
+        ext = (max(0, x - xs.min()), max(0, xs.max() + 1 - (x + w)),
+               max(0, y - ys.min()), max(0, ys.max() + 1 - (y + h)))
+        # A fitted gradient can make a whole local box one residual component. Its four
+        # envelope sides look deceptively outline-like, so also cap the true distance to
+        # the glyph. A normal contour remains within this radius.
+        distance = glyph_distance(part)
+        compact = (max(ext) <= max(12, 0.35 * max(w, h))
+                   and float(distance[component].max()) <= max(8, 0.30 * min(w, h)))
+        local_share = local.sum() / max(1, component.sum())
+        return compact and local_share >= 0.55
+
     for label in range(1, n):
         component = labels == label
         area = int(stats[label, cv2.CC_STAT_AREA])
@@ -726,6 +763,27 @@ def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None
                 refs.append((part, x, y, w, h))
         if not refs:
             continue
+        # A residual spanning multiple glyphs is often a shared contour plus a fitted
+        # surface. Judge each glyph in its own neighbourhood before considering its outer
+        # component bbox. This keeps the contour between genuinely separated glyphs.
+        if len(refs) >= 2:
+            local_outlines = 0
+            for part, x, y, w, h in refs:
+                # Use only the immediate six-pixel neighbourhood here. The full residual may
+                # include a distant fitted surface, which must not hide a real shared contour.
+                distance = glyph_distance(part)
+                local = component & (distance <= 6)
+                lsides = side_pixels(local, x, y, w, h)
+                support = 0
+                for si, side in enumerate(lsides):
+                    yy, xx = np.nonzero(side)
+                    if len(xx):
+                        span = (np.ptp(yy) + 1) if si < 2 else (np.ptp(xx) + 1)
+                        support += span >= max(2, 0.30 * (h if si < 2 else w))
+                if support >= 3:
+                    local_outlines += 1
+            if local_outlines >= 2:
+                continue
         for part, x, y, w, h in refs:
             sides = side_pixels(component, x, y, w, h)
             ext = (max(0, x - cx), max(0, cx + cw - (x + w)),
@@ -770,21 +828,33 @@ def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None
                 # across the overhang even when a min/max colour profile hides the interior.
                 if i == 0:
                     xlo, xhi = max(0, cx), min(image.shape[1], x)
-                    cross = np.median(image[y:min(image.shape[0], y + h), xlo:xhi], axis=1)
+                    # Left/right profiles run across x. Sampling rows here made vertical
+                    # artwork bars look like a single transition.
+                    cross_sample = image[y:min(image.shape[0], y + h), xlo:xhi]
+                    crosses = (np.median(cross_sample, axis=0), np.median(cross_sample, axis=1))
                 elif i == 1:
                     xlo, xhi = max(0, x + w), min(image.shape[1], cx + cw)
-                    cross = np.median(image[y:min(image.shape[0], y + h), xlo:xhi], axis=1)
+                    cross_sample = image[y:min(image.shape[0], y + h), xlo:xhi]
+                    crosses = (np.median(cross_sample, axis=0), np.median(cross_sample, axis=1))
                 elif i == 2:
                     ylo, yhi = max(0, cy), min(image.shape[0], y)
-                    cross = np.median(image[ylo:yhi, x:min(image.shape[1], x + w)], axis=1)
+                    cross_sample = image[ylo:yhi, x:min(image.shape[1], x + w)]
+                    crosses = (np.median(cross_sample, axis=1), np.median(cross_sample, axis=0))
                 else:
                     ylo, yhi = max(0, y + h), min(image.shape[0], cy + ch)
-                    cross = np.median(image[ylo:yhi, x:min(image.shape[1], x + w)], axis=1)
+                    cross_sample = image[ylo:yhi, x:min(image.shape[1], x + w)]
+                    crosses = (np.median(cross_sample, axis=1), np.median(cross_sample, axis=0))
                 transitions = max(transitions,
-                                  int((np.abs(np.diff(cross.astype(np.int16), axis=0)).max(1) >= 4).sum()))
-                cross_jumps = np.flatnonzero(np.abs(np.diff(cross.astype(np.int16), axis=0)).max(1) >= 4)
-                cross_band = (len(cross_jumps) >= 2
-                              and np.ptp(cross_jumps) + 1 <= max(3, 0.45 * orth))
+                                  max(int((np.abs(np.diff(cross.astype(np.int16), axis=0)).max(1) >= 4).sum())
+                                      for cross in crosses if len(cross) > 1))
+                cross_band = False
+                for cross in crosses:
+                    if len(cross) < 2:
+                        continue
+                    cross_jumps = np.flatnonzero(np.abs(np.diff(cross.astype(np.int16), axis=0)).max(1) >= 4)
+                    if (len(cross_jumps) >= 2
+                            and np.ptp(cross_jumps) + 1 <= max(3, 0.45 * orth)):
+                        cross_band = True
                 side_runs.append(profile_band or cross_band
                                  or (span >= 0.55 * orth and width <= max(3, 0.18 * orth)
                                      and (transitions >= 2
@@ -794,6 +864,10 @@ def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None
             # available. A CJK contour can be one connected component, while an attached bar
             # usually has only one or two directional edge runs.
             local = component & dilate(part, 12)
+            if compact_outline(component, part, x, y, w, h):
+                # Normal outlines, antialiased fringes and shared contours stay in the erase
+                # mask. Artwork arms are judged below from their directional extent.
+                continue
             local_sides = side_pixels(local, x, y, w, h)
             local_area = max(1, int(local.sum()))
             local_supported = [int(s.sum()) >= max(2, int(0.04 * local_area)) for s in local_sides]
@@ -853,7 +927,9 @@ def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None
     # Bubble edges are protected only when they are separate from the text envelope. This
     # avoids treating a punctuation outline or a balloon's text border as a bubble boundary.
     if boundary is not None:
-        edge = candidate & boundary & ~dilate(glyph, 12)
+        # The residual is already restricted to the current box. Excluding only the immediate
+        # text fringe keeps this branch reachable for a boundary a few pixels away.
+        edge = candidate & boundary & ~dilate(glyph, 3)
         if edge.any():
             n, labels, stats, _ = cv2.connectedComponentsWithStats(edge.astype(np.uint8), connectivity=8)
             for label in range(1, n):
@@ -1128,6 +1204,19 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 n, lab = cv2.connectedComponents(ink.astype(np.uint8))
                 cnt = np.bincount(lab.ravel(), minlength=n)
                 hit = np.bincount(lab[dilate(g, 1)].ravel(), minlength=n)
+                # A shared contour around separated glyphs can be one connected component,
+                # so its total component share is small even though each glyph has a real
+                # outline.  Keep components supported by any individual glyph.  The later
+                # geometry guard still removes a directional artwork arm from such a component.
+                per_glyph = np.zeros(n, np.float32)
+                ng_local, local_labels, local_stats, _ = cv2.connectedComponentsWithStats(
+                    g.astype(np.uint8), connectivity=8)
+                for gi in range(1, ng_local):
+                    part = local_labels == gi
+                    if local_stats[gi, cv2.CC_STAT_AREA] < 3:
+                        continue
+                    part_hit = np.bincount(lab[dilate(part, 1)].ravel(), minlength=n)
+                    per_glyph = np.maximum(per_glyph, part_hit / np.maximum(1, cnt))
                 # small marks the glyph segmenter missed (furigana dots, commas, a "…"): on plain paper, and inside
                 # a balloon the second detector found, they belong to the text if punctuation-sized
                 cc = min(54, max(12, 0.6 * min(x1 - x0, y1 - y0)))
@@ -1135,7 +1224,8 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 small = (cnt < lim) if (method in ("flat", "gradient") and (paper or r.get("hint"))) else np.zeros(n, bool)
                 edge = box_area & ~(cv2.erode(box_area.astype(np.uint8), disk(1)) > 0)
                 small[np.unique(lab[edge & ink])] = False  # touches the erase-area edge: a clipped line, not a dot
-                keep = np.nonzero(((hit >= 0.3 * cnt) | small) & (np.arange(n) > 0))[0]
+                keep = np.nonzero(((hit >= 0.3 * cnt) | (per_glyph >= 0.06) | small)
+                                  & (np.arange(n) > 0))[0]
                 ink = np.isin(lab, keep)
                 # A broad, slowly varying gradient can connect the whole box to the text in the
                 # residual image. Recover the residual components that touch known glyph pixels

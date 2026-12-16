@@ -244,7 +244,6 @@ def connected_gradient():
     multi_g = np.zeros((H, W), bool)
     multi_g[70:105, 90:97] = True
     multi_g[70:105, 105:112] = True
-    multi_g[78:84, 97:105] = True
     multi_outline = erase.dilate(multi_g, 5) & ~multi_g
     multi[multi_g] = (240, 240, 240)
     multi[multi_outline] = (15, 20, 30)
