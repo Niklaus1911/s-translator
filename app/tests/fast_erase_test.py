@@ -176,6 +176,30 @@ def connected_gradient():
         assert np.array_equal(out[~mask], candidate[~mask]), name
     print("  ok   production gradient path preserves touching, one-pixel-gap and diagonal artwork")
 
+    # Saturated adjacent artwork can already be part of the fitted-gradient residual. It
+    # still needs the same protection as a neutral black bar.
+    candidate = gradient.copy()
+    candidate[glyph] = (240, 240, 240)
+    candidate[70:105, 102:104] = (220, 30, 35)
+    artwork = np.any(candidate != gradient, 2) & ~glyph
+    out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 115, 111]}], glyph, [], None)
+    assert log[0]["method"] == "gradient" and mask[glyph].all()
+    assert not mask[artwork].any() and np.array_equal(out[artwork], candidate[artwork])
+    print("  ok   production gradient path preserves a saturated adjacent artwork bar")
+
+    # A dark outline around a light em-dash is text ink. Its enclosing contour must not
+    # trigger the adjacent-artwork guard.
+    dash = np.zeros((H, W), bool)
+    dash[84:90, 95:135] = True
+    outlined = gradient.copy()
+    outlined[dash] = (240, 240, 240)
+    outline = erase.dilate(dash, 2) & ~dash
+    outlined[outline] = (20, 20, 20)
+    out, mask, log = erase.ours(outlined, [{"box_i": [90, 78, 140, 96]}], dash, [], None)
+    assert log[0]["method"] == "gradient" and mask[outline].all() and mask[dash].all()
+    assert (out[outline] != outlined[outline]).any()
+    print("  ok   gradient path erases a dark outline around a light em-dash")
+
 
 def merged_regions():
     # The first two overlap by exactly 80%. The third overlaps 9/12 of their union:
