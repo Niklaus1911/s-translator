@@ -969,20 +969,35 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
             m |= dilate(extra, 6) & (cv2.erode(hz.astype(np.uint8), disk(3)) > 0) if extra.any() else False
             # Protect sharp structure even in the margin added around recovered punctuation.
             m &= ~(dilate(dev_img > 40, 1) & ~dilate(ink, 1))
-            # A black adjacent bar beside very light lettering is independent artwork even
-            # when the outline colour detector joins it to the glyph.
+            # An adjacent bar beside very light lettering is independent artwork even when
+            # the residual component already joined it to the glyph.  Use the bar's geometry
+            # as evidence too.  A dark outline around a glyph encloses its bounding box, while
+            # an artwork bar sits to one side of it.  The latter distinction keeps em-dashes
+            # and underlines erasable.
             if g.any() and np.median(img[g], 0).min() > 180:
-                # Keep this independent of `ink`. A dark bar can be connected to the
-                # fitted-gradient residual and therefore already belong to the ink
-                # component that the mask is about to erase.
-                dark = (img.mean(2) < 50) & ((img.max(2) - img.min(2)) < 20) & ~g & dilate(g, 2)
-                if dark.any():
-                    _, dl, ds, _ = cv2.connectedComponentsWithStats(dark.astype(np.uint8), 8)
-                    protect = np.zeros_like(dark)
-                    for label in range(1, len(ds)):
-                        x, y, w, h, area = ds[label]
-                        if area >= 8 and (w >= 4 * h or h >= 4 * w):
-                            protect |= dl == label
+                # Keep this independent of `ink`. A bar can be connected to the fitted
+                # gradient residual and therefore already belong to the component that the
+                # mask is about to erase. Saturated artwork is accepted as a second class of
+                # evidence, since it need not be dark enough for the old black-bar test.
+                chroma = img.max(2).astype(np.int16) - img.min(2).astype(np.int16)
+                dark = (img.mean(2) < 50) & (chroma < 20) & diff
+                coloured = (chroma >= 35) & diff
+                adjacent = (dark | coloured) & ~g & dilate(g, 2)
+                if adjacent.any():
+                    _, al, ast, _ = cv2.connectedComponentsWithStats(adjacent.astype(np.uint8), 8)
+                    gx, gy, gw, gh = cv2.boundingRect(g.astype(np.uint8))
+                    protect = np.zeros_like(adjacent)
+                    for label in range(1, len(ast)):
+                        x, y, w, h, area = ast[label]
+                        if area < 8 or not (w >= 4 * h or h >= 4 * w):
+                            continue
+                        # A component that surrounds the glyph is an outline. An artwork
+                        # bar has a clear outside axis, even when it touches the glyph on
+                        # the other axis. Allow a one-pixel antialiasing overlap at the edge.
+                        surrounds = (x <= gx + 1 and y <= gy + 1
+                                     and x + w >= gx + gw - 1 and y + h >= gy + gh - 1)
+                        if not surrounds:
+                            protect |= al == label
                     if protect.any():
                         m &= ~dilate(protect, 8)
                         m |= g
