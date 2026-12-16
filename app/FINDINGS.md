@@ -3822,8 +3822,8 @@ The app still uses the same OCR engines, translation models and normal request c
   rule, so recognized text remains the priority when structures cannot be separated safely. On the fixed
   16-case CJK transfer set, area MAE is 9.218, with 15 outputs matching and one improving by a fraction of a
   point. The exact Korean fixture `37p03-on-37p01-0` scored area MAE 1.523 with no strong overlay pixels stuck.
-  CPU regressions cover the connected residual, rendered antialiased HELLO/I/counters/punctuation, real multiline
-  text, outlined text, balloon text and one-pixel through soft artwork probes.
+  CPU regressions cover the connected residual, touching black and coloured one-pixel bars in recovery,
+  and ordinary rendered antialiased HELLO/I/counters/punctuation, real multiline text, outlined text and balloons.
 - **Lettering quality:** on the previously reported demo, 5/5 translated name labels fit within their cards,
   with outside-face edits falling from 1,682 pixels to none across the five hand-annotated faces.
   Names kept their ink colour rather than taking colour from the frame. The test used the real CPU detection

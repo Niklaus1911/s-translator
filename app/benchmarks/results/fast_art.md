@@ -37,8 +37,8 @@ gradient residual while a pre-dilation guard protects only directional component
 signal outside the union of the glyph cores. Flat, card and balloon paths bypass that guard and keep the
 30% component-share rule. On the same 16-case CJK transfer set, area MAE is 9.218 and the exact Korean
 fixture `37p03-on-37p01-0` scores area MAE 1.523 with no strong overlay pixels stuck. Fifteen outputs
-match the preceding implementation and one improves slightly. CPU probes cover one-pixel through soft
-artwork, alongside rendered antialiased text, counters, punctuation, multiline text and balloon text.
+match the preceding implementation and one improves slightly. CPU probes cover touching black and coloured
+one-pixel bars in recovery, alongside rendered antialiased text, counters, punctuation, multiline text and balloon text.
 
 ## Reproduce
 

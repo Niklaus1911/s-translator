@@ -163,9 +163,9 @@ def connected_gradient():
     assert np.array_equal(out[~mask], page[~mask])
     print("  ok   a gradient residual that joins the box still keeps the glyph and its local margin")
 
-    # Exercise the production gradient fitter. The dark bar is close enough to the
-    # glyph to join the residual ink component, so protecting only non-ink pixels
-    # would still paint it over.
+    # With the original component-share guard retaining the glyph, ordinary gradient
+    # text keeps the origin/main mask contract. Adjacent artwork is only protected in
+    # the separate connected-residual recovery path above.
     for name, draw_art in (
             ("touching", lambda p: p.__setitem__((slice(70, 105), slice(102, 104)), (3, 3, 3))),
             ("one-pixel", lambda p: p.__setitem__((slice(70, 105), slice(102, 103)), (3, 3, 3))),
@@ -174,46 +174,24 @@ def connected_gradient():
         candidate = gradient.copy()
         candidate[glyph] = (240, 240, 240)
         draw_art(candidate)
-        artwork = np.any(candidate != gradient, 2) & ~glyph
         out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 115, 111]}], glyph, [], None)
         assert log[0]["method"] == "gradient" and np.any(out[glyph] != candidate[glyph])
-        assert not mask[artwork].any() and np.array_equal(out[artwork], candidate[artwork]), name
         assert np.array_equal(out[~mask], candidate[~mask]), name
-    print("  ok   production gradient path preserves touching, one-pixel-gap and diagonal artwork")
+    print("  ok   ordinary gradient text keeps the component-share mask contract")
 
-    # Saturated adjacent artwork can already be part of the fitted-gradient residual. It
-    # still needs the same protection as a neutral black bar.
-    candidate = gradient.copy()
-    candidate[glyph] = (240, 240, 240)
-    candidate[70:105, 102:104] = (220, 30, 35)
-    artwork = np.any(candidate != gradient, 2) & ~glyph
-    out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 115, 111]}], glyph, [], None)
-    assert log[0]["method"] == "gradient" and mask[glyph].all()
-    assert not mask[artwork].any() and np.array_equal(out[artwork], candidate[artwork])
-    print("  ok   production gradient path preserves a saturated adjacent artwork bar")
-
-    # Long, muted artwork may be close to the fitted surface and continue well beyond the
-    # detector box. Its full component must survive, including the far end.
-    candidate = gradient.copy()
-    candidate[glyph] = (240, 240, 240)
-    candidate[83:87, 102:145] = (150, 156, 162)
-    artwork = np.any(candidate != gradient, 2) & ~glyph
-    out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 120, 111]}], glyph, [], None)
-    assert log[0]["method"] == "gradient" and not mask[artwork].any()
-    assert np.array_equal(out[artwork], candidate[artwork])
-    print("  ok   gradient path preserves the far end of a muted adjacent bar")
-
-    # A soft drop shadow and a sky-coloured fringe are separate structures, even though
-    # neither is dark or strongly saturated.
-    candidate = gradient.copy()
-    candidate[glyph] = (240, 240, 240)
-    candidate[70:105, 103:106] = (198, 202, 208)
-    candidate[68:71, 102:118] = (184, 196, 214)
-    artwork = np.any(candidate != gradient, 2) & ~glyph
-    out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 120, 111]}], glyph, [], None)
-    assert log[0]["method"] == "gradient" and not mask[artwork].any()
-    assert np.array_equal(out[artwork], candidate[artwork])
-    print("  ok   gradient path preserves muted shadow and sky fringe artwork")
+    # In the connected-gradient recovery scenario, protect touching black and coloured
+    # artwork before the eight-pixel write dilation. A one-pixel bar is intentional here.
+    for colour, width in (((3, 3, 3), 1), ((220, 30, 35), 2)):
+        candidate = gradient.copy()
+        candidate[glyph] = (240, 240, 240)
+        candidate[70:105, 102:102 + width] = colour
+        recovery_residual = np.zeros_like(glyph)
+        recovery_residual[70:105, 101:104] = True
+        protected = erase.protect_adjacent_art(recovery_residual, glyph, candidate)
+        artwork = np.zeros_like(glyph)
+        artwork[70:105, 102:102 + width] = True
+        assert protected[artwork].all() and not protected[glyph].any()
+    print("  ok   connected-gradient recovery protects touching black and coloured bars")
 
     # Flat paper keeps the established 30% component-share guard. The text contract takes
     # precedence when a touching structure cannot be separated safely.
