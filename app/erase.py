@@ -653,16 +653,15 @@ def queue_region(pending, shape, win, mask, index):
     pending.append((region, [index], area))
 
 
-def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None):
+def protect_adjacent_art(mask, glyph, image):
     """Protect a proven directional residual from gradient recovery.
 
     This is deliberately a small, gradient-only guard. It receives the undilated residual
     and uses the union of the known glyph pixels as its reference. No individual glyph box is
     consulted, so a residual from one character cannot be classified against a neighbour.
     """
-    del bubble_mask
     protected = np.zeros_like(glyph)
-    residual = np.asarray(mask, bool) & np.asarray(box_area, bool) & np.asarray(allowed, bool) & ~glyph
+    residual = np.asarray(mask, bool) & ~glyph
     if not residual.any() or not glyph.any():
         return protected
     n, labels, stats, _ = cv2.connectedComponentsWithStats(residual.astype(np.uint8), connectivity=8)
@@ -679,12 +678,7 @@ def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None
             edge_strength[1:] = np.maximum(edge_strength[1:], delta)
             edge_strength[:-1] = np.maximum(edge_strength[:-1], delta)
     raw_edge = edge_strength >= 4
-    # Keep only line-like edge runs. This separates a soft shadow's narrow bar from the
-    # broad fitted-gradient residual that surrounds it.
-    edge = raw_edge | (cv2.morphologyEx(raw_edge.astype(np.uint8), cv2.MORPH_OPEN,
-                                        np.ones((1, 5), np.uint8)) > 0)
-    edge |= cv2.morphologyEx(raw_edge.astype(np.uint8), cv2.MORPH_OPEN,
-                             np.ones((5, 1), np.uint8)) > 0
+    edge = raw_edge
     outside_core = ~glyph
     for label in range(1, n):
         component = labels == label
@@ -706,7 +700,7 @@ def protect_adjacent_art(mask, glyph, image, box_area, allowed, bubble_mask=None
             continue
         en, elabels, estats, _ = cv2.connectedComponentsWithStats(evidence.astype(np.uint8), connectivity=8)
         for ei in range(1, en):
-            ey, ex, ew, eh, ea = estats[ei]
+            _ey, _ex, ew, eh, ea = estats[ei]
             if ea < 2:
                 continue
             elongated = max(ew / max(1, eh), eh / max(1, ew)) >= 2.2
@@ -992,14 +986,10 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
             # merely touch the text are left alone.
             dev_img = np.abs(img.astype(np.float32) - surface).max(2)
             diff = dev_img > 28
-            # Identify artwork from explicit residual components before any text dilation.
-            # This keeps the safety decision independent from the broad write margin.
-            # Artwork protection is meaningful only for the connected residual produced by
-            # a fitted gradient. Flat, card and balloon paths retain the established
-            # component-share guard, which is the safe contract for ordinary text.
-            residual_art = (protect_adjacent_art(diff & dilate(box_area, 8), g, img,
-                                                 box_area, allowed, bub)
-                            if method == "gradient" and bub is None else np.zeros_like(g))
+            # Artwork protection is meaningful only if the original component-share guard
+            # rejected a connected gradient residual and recovery has a candidate to add.
+            # Ordinary gradients therefore keep the established mask and output exactly.
+            residual_art = None
             ink = (diff | g) & box_area
             if bub is None:
                 n, lab = cv2.connectedComponents(ink.astype(np.uint8))
@@ -1028,16 +1018,22 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                         # glyph. This avoids pulling a bar or a circle into the text merely
                         # because it lies inside the 12 px search neighborhood.
                         touching = np.unique(residual_labels[dilate(g, 1)])
+                        recovery = np.zeros_like(g)
                         for label in touching[touching > 0]:
                             component = residual_labels == label
                             area = int(residual_stats[label, cv2.CC_STAT_AREA])
                             contact = int((component & dilate(g, 1)).sum())
-                            if (contact >= 2 and contact >= 0.03 * max(1, area)
-                                    and not (component & residual_art).any()):
-                                # Recover the connected gradient residual so thick outlines and
-                                # antialiased multi-glyph text are fully erased. Proven artwork
-                                # fragments were removed from the residual before dilation.
-                                ink |= component
+                            if contact >= 2 and contact >= 0.03 * max(1, area):
+                                recovery |= component
+                        if recovery.any():
+                            # Classify only the residual components that failed the original
+                            # guard. The helper uses the union of known glyph cores, so no
+                            # neighbouring glyph or per-glyph threshold can redirect it.
+                            residual_art = protect_adjacent_art(recovery, g, img)
+                            # Recover the connected gradient residual so thick text outlines
+                            # and antialiased multi-glyph text are fully erased. Protection is
+                            # decided before the write-mask dilation.
+                            ink |= recovery & ~residual_art
                     ink |= g
             # punctuation the detector's box missed (a leading "…", a trailing "!"): inside a balloon that the
             # second detector found, small marks of the text's colour within about one character of the box
@@ -1063,10 +1059,11 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
             m |= dilate(extra, 6) & (cv2.erode(hz.astype(np.uint8), disk(3)) > 0) if extra.any() else False
             # Protect sharp structure even in the margin added around recovered punctuation.
             m &= ~(dilate(dev_img > 40, 1) & ~dilate(ink, 1))
-            # Keep any protected gradient residual out of the write mask. The protected
-            # pixels were classified before dilation, so ordinary outlines are never judged
-            # from the eight-pixel safety margin.
-            m &= ~residual_art
+            if residual_art is not None:
+                # Keep protected gradient residual out of the write mask. The protected
+                # pixels were classified before dilation, so ordinary outlines are never
+                # judged from the eight-pixel safety margin.
+                m &= ~residual_art
             if method in ("flat", "card"):
                 # grain-preserving fill: copy random real background pixels instead of one flat colour
                 rng = np.random.default_rng(0)
