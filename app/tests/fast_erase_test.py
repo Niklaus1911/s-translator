@@ -193,6 +193,26 @@ def connected_gradient():
         assert protected[artwork].all() and not protected[glyph].any()
     print("  ok   connected-gradient recovery protects touching black and coloured bars")
 
+    # Exercise the complete erase path with two glyphs. The fitted surface has
+    # little drift here, so the bars are part of the same residual as the text
+    # and must be removed from the write mask by the independent-art guard.
+    pair = np.zeros((H, W), bool)
+    pair[70:105, 92:99] = True
+    pair[70:105, 108:115] = True
+    for name, sl in (("between", (slice(70, 105), slice(99, 108))),
+                     ("perpendicular", (slice(60, 70), slice(94, 113))),
+                     ("wide", (slice(70, 105), slice(99, 106)))):
+        candidate = gradient.copy()
+        candidate[pair] = (240, 240, 240)
+        art = np.zeros_like(pair)
+        art[sl] = True
+        candidate[art] = (3, 3, 3)
+        out, mask, log = erase.ours(
+            candidate, [{"box_i": [84, 55, 123, 120]}], pair, [], solid)
+        assert log[0]["method"] == "gradient" and mask[pair].all()
+        assert not mask[art].any() and np.array_equal(out[art], candidate[art]), name
+    print("  ok   end-to-end gradient recovery protects inter-glyph and perpendicular bars")
+
     # Flat paper keeps the established 30% component-share guard. The text contract takes
     # precedence when a touching structure cannot be separated safely.
     paper = np.full((H, W, 3), 245, np.uint8)
