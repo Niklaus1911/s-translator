@@ -49,5 +49,6 @@ jobs:
         run: .venv/bin/python -I tests/ocr_batch_test.py
       - name: Verify the desktop, second launch, queue, cancellation and resume
         run: |
+          .venv/bin/python -I tests/ocr_batch_test.py
           .venv/bin/python -I tests/gui_portable_test.py
           .venv/bin/python -I tests/gui_test.py

@@ -133,6 +133,7 @@ def connected_gradient():
     page = np.stack((60 + .06 * x + .02 * y,
                      120 + .08 * x + .05 * y,
                      160 + .10 * x + .05 * y), 2).clip(0, 255).astype(np.uint8)
+    gradient = page.copy()
     glyph = np.zeros((H, W), bool)
     glyph[70:105, 95:102] = True
     page[glyph] = (240, 240, 240)
@@ -158,22 +159,22 @@ def connected_gradient():
     assert np.array_equal(out[~mask], page[~mask])
     print("  ok   a gradient residual that joins the box still keeps the glyph and its local margin")
 
-    # Artwork can touch the recovered glyph, leave a one-pixel gap, or meet it on a diagonal.
-    # None of those shapes is a text outline.  The glyph must still be changed while every
-    # artwork pixel stays byte-identical.
+    # Exercise the production gradient fitter. The dark bar is close enough to the
+    # glyph to join the residual ink component, so protecting only non-ink pixels
+    # would still paint it over.
     for name, draw_art in (
             ("touching", lambda p: p.__setitem__((slice(70, 105), slice(102, 104)), (3, 3, 3))),
             ("one-pixel-gap", lambda p: p.__setitem__((slice(70, 105), slice(103, 105)), (3, 3, 3))),
             ("diagonal", lambda p: [p.__setitem__((70 + i, 102 + i // 12), (3, 3, 3)) for i in range(24)])):
-        candidate = page.copy()
+        candidate = gradient.copy()
+        candidate[glyph] = (240, 240, 240)
         draw_art(candidate)
-        artwork = np.any(candidate != page, 2) & ~glyph
-        with patch.object(erase, "fit_gradient", drifting_fit):
-            out, mask, log = erase.ours(candidate, [box], glyph, [], None)
+        artwork = np.any(candidate != gradient, 2) & ~glyph
+        out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 115, 111]}], glyph, [], None)
         assert log[0]["method"] == "gradient" and np.any(out[glyph] != candidate[glyph])
         assert not mask[artwork].any() and np.array_equal(out[artwork], candidate[artwork]), name
         assert np.array_equal(out[~mask], candidate[~mask]), name
-    print("  ok   touching, one-pixel-gap and diagonal artwork survive connected-gradient recovery")
+    print("  ok   production gradient path preserves touching, one-pixel-gap and diagonal artwork")
 
 
 def merged_regions():
