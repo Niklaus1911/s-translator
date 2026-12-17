@@ -1062,15 +1062,8 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 # only residual components with immediate glyph contact. The recovery is deliberately
                 # restricted to gradients outside balloons. Flat and balloon fills keep the
                 # component-share guard, which is safer for ordinary text and adjacent artwork.
-                raw_residual = diff & box_area & ~g
-                # A broad fitted-surface drift can leave the glyph core fully accepted while
-                # still joining nearby artwork. Small anti-aliased fringes stay on the normal
-                # gradient path, while a residual covering at least one percent of the erase
-                # area is large enough to justify the recovery classifier.
-                recovery_trigger = ((ink & g).sum() < g.sum()
-                                    or raw_residual.sum() >= 0.01 * max(1, box_area.sum()))
-                if method == "gradient" and bub is None and g.any() and recovery_trigger:
-                    residual = raw_residual
+                if method == "gradient" and bub is None and g.any():
+                    residual = diff & box_area & ~g
                     if residual.any():
                         _, residual_labels, residual_stats, _ = cv2.connectedComponentsWithStats(
                             residual.astype(np.uint8), connectivity=8)
@@ -1114,8 +1107,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                         if recovery.any():
                             # Recover the connected gradient residual so thick text outlines
                             # and antialiased multi-glyph text are fully erased. Protection is
-                            # decided before the write-mask dilation and only for recovered
-                            # pixels, keeping the ordinary gradient path unchanged.
+                            # decided before the write-mask dilation.
                             for label in text_components:
                                 component = residual_labels == label
                                 ink |= component & ~residual_art
