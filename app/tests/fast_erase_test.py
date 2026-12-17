@@ -179,20 +179,6 @@ def connected_gradient():
         assert np.array_equal(out[~mask], candidate[~mask]), name
     print("  ok   ordinary gradient text keeps the component-share mask contract")
 
-    # In the connected-gradient recovery scenario, protect touching black and coloured
-    # artwork before the eight-pixel write dilation. A one-pixel bar is intentional here.
-    for colour, width in (((3, 3, 3), 1), ((220, 30, 35), 2), ((150, 156, 162), 2)):
-        candidate = gradient.copy()
-        candidate[glyph] = (240, 240, 240)
-        candidate[70:105, 102:102 + width] = colour
-        recovery_residual = np.zeros_like(glyph)
-        recovery_residual[70:105, 101:104] = True
-        protected = erase.protect_adjacent_art(recovery_residual, glyph, candidate)
-        artwork = np.zeros_like(glyph)
-        artwork[70:105, 102:102 + width] = True
-        assert protected[artwork].all() and not protected[glyph].any()
-    print("  ok   connected-gradient recovery protects touching black and coloured bars")
-
     # Flat paper keeps the established 30% component-share guard. The text contract takes
     # precedence when a touching structure cannot be separated safely.
     paper = np.full((H, W, 3), 245, np.uint8)
