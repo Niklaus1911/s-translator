@@ -654,12 +654,7 @@ def queue_region(pending, shape, win, mask, index):
 
 
 def protect_adjacent_art(mask, glyph, image):
-    """Protect residual artwork only when it has an independent directional edge.
-
-    The reference for a touching component is each glyph's own envelope.  A word-wide
-    bounding box puts a bar between two glyphs *inside* the reference and therefore
-    cannot identify it as an adjacent drawing.
-    """
+    """Protect residual artwork only when it has an independent directional edge."""
     protected = np.zeros_like(glyph)
     residual = np.asarray(mask, bool) & ~glyph
     if not residual.any() or not glyph.any():
@@ -687,11 +682,9 @@ def protect_adjacent_art(mask, glyph, image):
                               np.ones((3, 1), np.uint8)) > 0)
             | (cv2.morphologyEx(edge.astype(np.uint8), cv2.MORPH_OPEN,
                                 np.ones((1, 3), np.uint8)) > 0))
-    ng, glabels, gst, _ = cv2.connectedComponentsWithStats(glyph.astype(np.uint8), connectivity=8)
-    glyph_parts = [(glabels == i, tuple(int(v) for v in gst[i, :4]))
-                   for i in range(1, ng) if gst[i, cv2.CC_STAT_AREA] >= 3]
-    if not glyph_parts:
-        return protected
+    gy, gx = np.where(glyph)
+    gleft, gright = gx.min(), gx.max()
+    gtop, gbottom = gy.min(), gy.max()
     for label in range(1, n):
         component = labels == label
         if int(stats[label, cv2.CC_STAT_AREA]) < 2 or not (component & dilate(glyph, 1)).any():
@@ -701,87 +694,45 @@ def protect_adjacent_art(mask, glyph, image):
             continue
         en, elabels, estats, _ = cv2.connectedComponentsWithStats(evidence.astype(np.uint8), connectivity=8)
         runs = []
+        sides = set()
         for ei in range(1, en):
             _ey, _ex, ew, eh, ea = estats[ei]
             if ea < 2 or max(ew / max(1, eh), eh / max(1, ew)) < 2.2:
                 continue
             run = elabels == ei
             ys, xs = np.where(run)
-            runs.append((run, xs, ys, ew, eh))
-        cy, cx = np.where(component)
-        for part, (x, y, w, h) in glyph_parts:
-            if not (component & dilate(part, 1)).any():
-                continue
-            # A compact component surrounding a glyph is a recognized outline.
-            # Its residual can have a directional edge on only two sides after
-            # morphology, so use the local envelope before considering bars.
-            near_component = component & dilate(part, 6)
-            ny_all, nx_all = np.where(near_component)
-            if len(nx_all):
-                contour_sides = sum((nx_all.min() < x, nx_all.max() >= x + w,
-                                     ny_all.min() < y, ny_all.max() >= y + h))
-                if contour_sides >= 3:
-                    continue
-            # A wide perpendicular bar may have only a couple of one-pixel edge
-            # runs after opening. Its compact, dense component still has enough
-            # geometry to classify safely by the side it touches.
-            area = int(component.sum())
-            left, right = int(cx.min()), int(cx.max()) + 1
-            top, bottom = int(cy.min()), int(cy.max()) + 1
-            density = area / max(1, (right - left) * (bottom - top))
-            compact = density >= 0.35 and area <= 4 * max(1, w * h)
-            if compact:
+            cy, cx = np.where(component)
+            center_x, center_y = float(xs.mean()), float(ys.mean())
+            if center_x <= gleft - 1 and ew <= eh:
+                side = "left"
+            elif center_x >= gright + 1 and ew <= eh:
+                side = "right"
+            elif center_y <= gtop - 1 and eh <= ew:
+                side = "top"
+            elif center_y >= gbottom + 1 and eh <= ew:
+                side = "bottom"
+            else:
                 side = None
-                if left >= x + w - 2 and left <= x + w + 2 and top < y and bottom >= y - 2:
-                    side = "right"
-                elif right <= x + 2 and right >= x - 2 and top < y and bottom >= y - 2:
-                    side = "left"
-                elif top >= y + h - 2 and top <= y + h + 2 and left < x and right >= x - 2:
-                    side = "bottom"
-                elif bottom <= y + 2 and bottom >= y - 2 and left < x + w and right >= x + 2:
-                    side = "top"
-                if side is not None:
-                    protected |= component & ~glyph
-            local = []
-            for run, xs, ys, ew, eh in runs:
-                center_x, center_y = float(xs.mean()), float(ys.mean())
-                # The far edge of a bar between two glyphs can be horizontal at
-                # the glyphs' top or bottom. Treat a run that meets a side within
-                # two pixels as evidence for that side even when its orientation
-                # is perpendicular to the glyph's long axis.
-                y_overlap = ys.max() >= y - 2 and ys.min() <= y + h + 1
-                x_overlap = xs.max() >= x - 2 and xs.min() <= x + w + 1
-                if (xs.min() <= x + w + 1 and xs.max() >= x + w - 1 and y_overlap) or (center_x >= x + w and ew <= eh):
-                    side = "right"
-                elif (xs.min() <= x + 1 and xs.max() >= x - 1 and y_overlap) or (center_x < x and ew <= eh):
-                    side = "left"
-                elif (ys.min() <= y + h + 1 and ys.max() >= y + h - 1 and x_overlap) or (center_y >= y + h and eh <= ew):
-                    side = "bottom"
-                elif (ys.min() <= y + 1 and ys.max() >= y - 1 and x_overlap) or (center_y < y and eh <= ew):
-                    side = "top"
-                else:
-                    continue
-                # The run must be adjacent to this glyph. A long edge elsewhere in
-                # the connected gradient is independent evidence for neither text nor art.
-                near = run & dilate(part, 2)
-                if near.any():
-                    local.append((run, side))
-            # A contour with evidence on three or more sides is a text outline,
-            # including a thick outlined em-dash. Keep every side available for erasure.
-            if len({side for _, side in local}) >= 3:
+            if side is None:
                 continue
-            for run, side in local:
-                ys, xs = np.where(run)
-                region = np.zeros_like(glyph)
-                if side == "right":
-                    region[max(0, y - 2):min(glyph.shape[0], y + h + 2), x + w:xs.max() + 1] = True
-                elif side == "left":
-                    region[max(0, y - 2):min(glyph.shape[0], y + h + 2), xs.min():x] = True
-                elif side == "bottom":
-                    region[y + h:ys.max() + 1, max(0, x - 2):min(glyph.shape[1], x + w + 2)] = True
-                else:
-                    region[ys.min():y, max(0, x - 2):min(glyph.shape[1], x + w + 2)] = True
-                protected |= region & residual & ~glyph
+            sides.add(side)
+            runs.append((run, side))
+        # A contour with evidence on three or more sides is a text outline, including
+        # a thick outlined em-dash. Keep every side available for erasure.
+        if len(sides) >= 3:
+            continue
+        for run, side in runs:
+            ys, xs = np.where(run)
+            region = np.zeros_like(glyph)
+            if side == "right":
+                region[max(0, cy.min() - 2):min(glyph.shape[0], cy.max() + 3), gright:cx.max() + 1] = True
+            elif side == "left":
+                region[max(0, cy.min() - 2):min(glyph.shape[0], cy.max() + 3), cx.min():gleft + 1] = True
+            elif side == "bottom":
+                region[gbottom:cy.max() + 1, max(0, cx.min() - 2):min(glyph.shape[1], cx.max() + 3)] = True
+            else:
+                region[cy.min():gtop + 1, max(0, cx.min() - 2):min(glyph.shape[1], cx.max() + 3)] = True
+            protected |= region & residual & ~glyph
     return protected
 
 def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None, *,
@@ -1062,7 +1013,7 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 # only residual components with immediate glyph contact. The recovery is deliberately
                 # restricted to gradients outside balloons. Flat and balloon fills keep the
                 # component-share guard, which is safer for ordinary text and adjacent artwork.
-                if method == "gradient" and bub is None and g.any():
+                if method == "gradient" and bub is None and g.any() and (ink & g).sum() < g.sum():
                     residual = diff & box_area & ~g
                     if residual.any():
                         _, residual_labels, residual_stats, _ = cv2.connectedComponentsWithStats(
@@ -1098,13 +1049,10 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                             if (contact >= 2 and contact >= 0.03 * max(1, area)) or contour:
                                 recovery |= component
                                 text_components.append(label)
-                        candidates = np.isin(residual_labels, touching[touching > 0])
-                        if candidates.any():
-                            # Classify touching residuals before recovery. This catches a
-                            # bar that already shares enough of the component with the
-                            # glyph to pass the ordinary share guard.
-                            residual_art = protect_adjacent_art(candidates, g, img)
                         if recovery.any():
+                            # Classify only the recovered residual. This keeps the
+                            # normal gradient path byte-for-byte stable.
+                            residual_art = protect_adjacent_art(recovery, g, img)
                             # Recover the connected gradient residual so thick text outlines
                             # and antialiased multi-glyph text are fully erased. Protection is
                             # decided before the write-mask dilation.
