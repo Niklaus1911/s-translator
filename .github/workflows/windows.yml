@@ -93,7 +93,7 @@ jobs:
           foreach ($test in @(
             'windows_setup', 'runtime_os', 'dml_runtime', 'provider', 'gui_portable', 'gui',
             'model_runtime', 'web_windows', 'web', 'web_pending_upload', 'web_page_cache', 'web_picture_colors',
-            'step_revisions', 'fast_unpack', 'manual_skip_letter', 'normalized', 'zip_members',
+            'step_revisions', 'fast_erase', 'fast_unpack', 'manual_skip_letter', 'normalized', 'zip_members',
             'chapter_context', 'translation_fidelity', 'compact_punctuation', 'erase_cache', 'input_limits',
             'review_regression', 'series_names', 'names_review', 'runner_queue_entries', 'ocr_batch'
           )) {

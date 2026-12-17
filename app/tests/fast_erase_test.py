@@ -5,6 +5,7 @@ Run from app/: .venv/bin/python -I tests/fast_erase_test.py
 """
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -110,8 +111,12 @@ def compositing():
     # The balloon's allowed area starts on the first column of the text: not an edge to fade.
     bubble = np.zeros_like(g)
     bubble[12:-12, 81:202] = True
+    bubble_outline = np.zeros_like(g)
+    bubble_outline[12:-12, 81:84] = True
+    src[bubble_outline] = 25
     out, mask, log = erase.ours(src, [box], g, [bubble], solid)
-    assert log[0]["in_bubble"] and not mask[~bubble].any() and (out[g] == 250).all()
+    assert log[0]["in_bubble"] and not mask[~bubble].any() and not mask[bubble_outline].any()
+    assert np.array_equal(out[bubble_outline], src[bubble_outline]) and (out[g] == 250).all()
     # Each letter lies in the other's safety margin. The stronger coverage wins in both orders.
     g[56:92, 106:113] = True
     src[g] = 0
@@ -121,6 +126,94 @@ def compositing():
         out, mask, log = erase.ours(src, boxes, g, [], spy)
         assert len(calls) == 2 and (out[g] == 250).all()
     print("  ok   overlapping masks and clipping to a balloon never soften the type itself")
+
+
+def connected_gradient():
+    # A fit can be good on the sampled ring while drifting across the text box. That makes the
+    # residual connect the text to the whole box, so the component-share guard must recover only
+    # the pixels close to the known glyph core.
+    H, W = 180, 240
+    y, x = np.mgrid[:H, :W]
+    page = np.stack((60 + .06 * x + .02 * y,
+                     120 + .08 * x + .05 * y,
+                     160 + .10 * x + .05 * y), 2).clip(0, 255).astype(np.uint8)
+    gradient = page.copy()
+    glyph = np.zeros((H, W), bool)
+    glyph[70:105, 95:102] = True
+    page[glyph] = (240, 240, 240)
+    artwork = np.zeros_like(glyph)
+    artwork[70:105, 84:86] = True
+    artwork[70:105, 111:117] = True
+    page[artwork] = 0
+    box = {"box_i": [84, 64, 130, 111]}
+    calls = []
+
+    def drifting_fit(rgb, ring, target):
+        calls.append(target is ring)
+        # The first call makes the fitted surface drift through the local box. The second call
+        # still reports a clean sample, matching the acceptance checks in the real fitter.
+        return (rgb[ring].copy() if target is ring else np.zeros((target.sum(), 3), np.uint8)), 0
+
+    with patch.object(erase, "fit_gradient", drifting_fit):
+        out, mask, log = erase.ours(page, [box], glyph, [], None)
+    assert calls == [False, True]
+    assert log[0]["method"] == "gradient" and mask[glyph].all()
+    assert np.any(out[glyph] != page[glyph]) and (out[glyph] == 0).all()
+    assert not mask[artwork].any() and np.array_equal(out[artwork], page[artwork])
+    assert np.array_equal(out[~mask], page[~mask])
+    print("  ok   a gradient residual that joins the box still keeps the glyph and its local margin")
+
+    # With the original component-share guard retaining the glyph, ordinary gradient
+    # text keeps the origin/main mask contract. Adjacent artwork is only protected in
+    # the separate connected-residual recovery path above.
+    for name, draw_art in (
+            ("touching", lambda p: p.__setitem__((slice(70, 105), slice(102, 104)), (3, 3, 3))),
+            ("one-pixel", lambda p: p.__setitem__((slice(70, 105), slice(102, 103)), (3, 3, 3))),
+            ("one-pixel-gap", lambda p: p.__setitem__((slice(70, 105), slice(103, 105)), (3, 3, 3))),
+            ("diagonal", lambda p: [p.__setitem__((70 + i, 102 + i // 12), (3, 3, 3)) for i in range(24)])):
+        candidate = gradient.copy()
+        candidate[glyph] = (240, 240, 240)
+        draw_art(candidate)
+        out, mask, log = erase.ours(candidate, [{"box_i": [90, 64, 115, 111]}], glyph, [], None)
+        assert log[0]["method"] == "gradient" and np.any(out[glyph] != candidate[glyph])
+        assert np.array_equal(out[~mask], candidate[~mask]), name
+    print("  ok   ordinary gradient text keeps the component-share mask contract")
+
+    # Flat paper keeps the established 30% component-share guard. The text contract takes
+    # precedence when a touching structure cannot be separated safely.
+    paper = np.full((H, W, 3), 245, np.uint8)
+    paper[glyph] = (35, 35, 35)
+    paper[70:105, 102:106] = (44, 112, 180)
+    out, mask, log = erase.ours(paper, [{"box_i": [90, 64, 115, 111]}], glyph, [], None)
+    assert log[0]["method"] == "flat" and mask[glyph].all() and np.all(out[glyph] == 245)
+    print("  ok   flat-paper path keeps recognized text erasable")
+
+    # A dark outline around a light em-dash is text ink. Its enclosing contour must not
+    # trigger the adjacent-artwork guard.
+    dash = np.zeros((H, W), bool)
+    dash[84:90, 95:135] = True
+    outlined = gradient.copy()
+    outlined[dash] = (240, 240, 240)
+    outline = erase.dilate(dash, 2) & ~dash
+    outlined[outline] = (20, 20, 20)
+    out, mask, log = erase.ours(outlined, [{"box_i": [90, 78, 140, 96]}], dash, [], None)
+    assert log[0]["method"] == "gradient" and mask[outline].all() and mask[dash].all()
+    assert (out[outline] != outlined[outline]).any()
+    print("  ok   gradient path erases a dark outline around a light em-dash")
+
+    # A shared contour around several separated glyph components is still text. Measuring
+    # it against the whole line's bounding box used to preserve its side walls.
+    multi = gradient.copy()
+    multi_g = np.zeros((H, W), bool)
+    multi_g[70:105, 90:97] = True
+    multi_g[70:105, 105:112] = True
+    multi_outline = erase.dilate(multi_g, 5) & ~multi_g
+    multi[multi_g] = (240, 240, 240)
+    multi[multi_outline] = (15, 20, 30)
+    out, mask, log = erase.ours(multi, [{"box_i": [85, 64, 120, 111]}], multi_g, [], None)
+    assert log[0]["method"] == "gradient" and mask[multi_g].all() and mask[multi_outline].all()
+    assert np.array_equal(out[~mask], multi[~mask])
+    print("  ok   gradient path erases a shared multi-glyph contour")
 
 
 def merged_regions():
@@ -139,6 +232,42 @@ def merged_regions():
         assert area == 12 == region.sum() and region[1, left:left + 12].all()
         assert indices == expected
     print("  ok   80% inclusive, union area updated and first matching region wins")
+
+
+def ordinary_text_and_artwork():
+    """Rendered text ink, outlines and counters stay erasable on ordinary fills."""
+    H = W = 180
+    page = np.full((H, W, 3), 245, np.uint8)
+    font = ImageFont.truetype(str(ROOT / "fonts/DejaVuSans-Bold.ttf"), 38)
+    for text in ("HELLO", "I", "OAB8", "!?", "HELLO\nWORLD"):
+        layer = Image.new("L", (W, H))
+        ImageDraw.Draw(layer).multiline_text((90, 90), text, font=font, anchor="mm",
+                                             fill=255, spacing=2, align="center")
+        alpha = np.asarray(layer)
+        g = alpha > 127
+        x, y, w, h = cv2.boundingRect(g.astype(np.uint8))
+        src = page.copy()
+        src = np.rint(page.astype(np.float32) * (1 - alpha[..., None] / 255)
+                      + np.array((30, 30, 30), np.float32) * (alpha[..., None] / 255)).astype(np.uint8)
+        out, mask, log = erase.ours(src, [{"box_i": [x, y, x + w, y + h]}], g, [], None)
+        assert log[0]["method"] == "flat" and mask[g].all() and np.all(out[g] == 245), text
+        assert np.array_equal(out[~mask], src[~mask]), text
+
+    # A detected balloon uses the same text contract and may contain antialiased punctuation.
+    bubble = np.zeros((H, W), bool)
+    bubble[35:145, 25:155] = True
+    layer = Image.new("L", (W, H))
+    ImageDraw.Draw(layer).text((90, 90), "I?!", font=font, anchor="mm", fill=255, stroke_width=2,
+                               stroke_fill=255)
+    alpha = np.asarray(layer)
+    g = alpha > 127
+    src = page.copy()
+    src = np.rint(src.astype(np.float32) * (1 - alpha[..., None] / 255)
+                  + np.array((30, 30, 30), np.float32) * (alpha[..., None] / 255)).astype(np.uint8)
+    x, y, w, h = cv2.boundingRect(g.astype(np.uint8))
+    out, mask, log = erase.ours(src, [{"box_i": [x, y, x + w, y + h]}], g, [bubble], None)
+    assert log[0]["method"] == "flat" and mask[g].all() and np.all(out[g] == 245)
+    print("  ok   antialiased HELLO, I, counters, punctuation, multiline outlines and balloon text erase")
 
 
 def panels():
@@ -193,6 +322,8 @@ def panels():
 if __name__ == "__main__":
     outlines()
     compositing()
+    connected_gradient()
     merged_regions()
+    ordinary_text_and_artwork()
     panels()
     print("all passed")
