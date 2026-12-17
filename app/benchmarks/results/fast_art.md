@@ -6,7 +6,7 @@ They account for most of the drop in error; typical improvements are much smalle
 
 ![Four CPU erasing comparisons: v10 preserves the thumb outline; Korean sky text remains](../../../docs/images/fast-art-proof.png)
 
-The image was generated from PR #11's output ([Fast v10 at e5694ae](https://github.com/Niklaus1911/s-translator/commit/e5694ae313d61e34382c33254593924d09f45f00)). All 32 cases were rerun with the original input artwork, glyph cores, LaMa weights and scoring regions. The benchmark supplies the known isolated punctuation labels to both arms; it does not run OCR.
+The image was generated from PR #11's output ([Fast v10 at e5694ae](https://github.com/Niklaus1911/s-translator/commit/e5694ae313d61e34382c33254593924d09f45f00)). All 32 cases were rerun with the original input artwork, glyph cores, LaMa weights and scoring regions. The benchmark supplies the known isolated punctuation labels to both arms; it does not run OCR. The comparison below is the historical v10 result.
 
 The later mask safeguards were verified on the same 32 cases: all routes, printed
 scores, and visible tiles in the proof reproduced. Relative to the v10 run, 18 full
@@ -32,6 +32,14 @@ weight and the scoring region is independent of what the eraser chooses to paint
   In `37p03-on-37p01-0`, the smooth-sky gradient hides the letters from the ink selector.
   Neither version removes the Korean text.
 
+**Follow-up on the connected-gradient miss (2026-12-15):** the Fast eraser recovers the connected
+gradient residual while a pre-dilation guard protects only directional components with an image-edge
+signal outside the union of the glyph cores. Flat, card and balloon paths bypass that guard and keep the
+30% component-share rule. On the same 16-case CJK transfer set, area MAE is 9.218 and the exact Korean
+fixture `37p03-on-37p01-0` scores area MAE 1.523 with no strong overlay pixels stuck. Fifteen outputs
+match the preceding implementation and one improves slightly. CPU probes cover touching black and coloured
+one-pixel bars in recovery, alongside rendered antialiased text, counters, punctuation, multiline text and balloon text.
+
 ## Reproduce
 
 From `app/`, with the base LaMa checkpoint installed and the base commit available:
@@ -54,7 +62,7 @@ the same eight pages, not new books or detector outputs.
 Rerun on CPU with PyTorch 2.13.0+cpu and OpenCV 5.0.0. This measures erasing, not
 detection, OCR, translation, chapter throughput or GPU performance. V10 can add
 CPU work on eligible marks without a second inference call. The reviewed follow-up
-raises the eraser revision to 7: an existing job with up-to-date reader results
+raises the eraser revision to 10: an existing job with up-to-date reader results
 keeps them, but resumes by erasing and translating again. Use a fresh job when comparing the
 output without changing a cache.
 

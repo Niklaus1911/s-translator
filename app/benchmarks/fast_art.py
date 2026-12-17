@@ -196,7 +196,15 @@ def main():
                     sys.exit(f"{case} {key}: changed pixels outside erase mask")
                 method = log[0]["method"]
                 images[f"{key.capitalize()} ({method})"] = out
-                rows.append(dict(case=case, run=key, method=method, **score(truth, src, ink, out)))
+                result = dict(case=case, run=key, method=method, **score(truth, src, ink, out))
+                # This transferred Korean contour is the regression fixture for broad
+                # gradient recovery. It must erase the thick text outline while keeping
+                # the blue artwork around it. Keep the assertion on the current code only
+                # so a comparison run can still report the old baseline.
+                if (edition == "cjk" and case == "37p03-on-37p01-0" and key == "current"
+                        and (result["stuck"] > 64 or result["area_mae"] >= 5.0)):
+                    raise AssertionError(f"{case} recovery regressed: {result}")
+                rows.append(result)
             images["Original art"] = truth
             sheet(dest / f"{case}.png", images)
         report(rows)
