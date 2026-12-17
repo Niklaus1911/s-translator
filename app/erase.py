@@ -1016,7 +1016,11 @@ def ours(rgb, regions, glyph, bubbles, lama, art_inpaint=None, glyph_check=None,
                 ink |= extra
             # generous margin: swallows JPEG ringing around glyphs (it would otherwise ghost the old text);
             # on a card the margin must stay on the card colour so its border survives
-            m = dilate(ink, 1 if recovery_active else (8 if method != "card" else 3)) & allowed
+            # Recovery is conservative by design. Keep the normal one-pixel margin for
+            # genuine residual pixels, while excluding low-contrast pixels absent from
+            # `diff`, which can be artwork touching the glyph.
+            m = (dilate(ink, 1) & (diff | ink) if recovery_active else
+                 dilate(ink, 8 if method != "card" else 3)) & allowed
             if bub is None:
                 m &= dilate(box_area, 8)
             if method == "card":
