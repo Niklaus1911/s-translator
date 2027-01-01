@@ -108,11 +108,16 @@ class Desktop(unittest.TestCase):
             self.assertEqual(ready.write.call_count, 2)
 
     def test_backend_labels_follow_setup(self):
+        import cuda_runtime
         import dml_runtime
+        with patch.object(runtime_os, "WINDOWS", True), patch.object(cuda_runtime, "requested", return_value=True):
+            options = gui.Options()
+            self.assertIn("NVIDIA GPU", [lab.text() for lab in options.tiles[0].findChildren(gui.QtWidgets.QLabel)])
+            options.close()
         for configured, pair in ((False, ("Faster on CPU", "Much slower on CPU")),
                                  (True, ("DirectML glyphs", "CPU art + DML glyphs")),
                                  (dml_runtime.DirectMLError(), ("Check DirectML", "Check DirectML"))):
-            with (patch.object(runtime_os, "WINDOWS", True),
+            with (patch.object(runtime_os, "WINDOWS", True), patch.object(cuda_runtime, "requested", return_value=False),
                   patch.object(dml_runtime, "requested", side_effect=[configured])):
                 options = gui.Options()
                 for tile, text in zip(options.tiles, pair, strict=True):

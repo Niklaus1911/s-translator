@@ -59,13 +59,46 @@ class WindowsSetup(unittest.TestCase):
             with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 setup.parse(flags)
 
+    def test_cuda_is_an_opt_in_with_the_matching_servers(self):
+        args, _ = setup.parse(["--backend=cuda", "--models=base"])
+        self.assertEqual(args.backend, "cuda")
+        for flags in (["--backend=cuda", "--models=none"], ["--backend=cuda", "--adapter=0"]):
+            with self.subTest(flags=flags), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                setup.parse(flags)
+        release = lambda spec: spec[0].rsplit("/", 2)[-2]
+        for name, spec in setup.SERVERS.items():  # an A/B between the two must differ in the backend only
+            self.assertEqual(release(spec), release(setup.CUDA_SERVERS[name]))
+        spec = self.fixture(["sd-server.exe", "ggml-cuda.dll"])
+        self.assertEqual(setup.server("sd-server", spec, False, setup.cuda_runtime.SERVERS),
+                         setup.TOOLS / "servers-cuda/sd-server/sd-server.exe")
+        self.assertFalse((setup.TOOLS / "servers").exists())
+
+    def test_windows_torch_is_cpu_unless_cuda_is_chosen(self):
+        project = tomllib.loads((setup.APP / "pyproject.toml").read_text(encoding="utf-8"))
+        groups = project["dependency-groups"]
+        self.assertEqual(project["tool"]["uv"]["default-groups"], ["windows-cpu"])
+        versions = [{d.split(";")[0].split("+")[0].strip() for d in groups[g]} for g in ("windows-cpu", "windows-cuda")]
+        self.assertEqual(versions[0], versions[1])  # the same release on both
+        self.assertTrue(all("sys_platform == 'win32'" in d for g in groups.values() for d in g))
+        self.assertFalse([d for d in project["project"]["dependencies"] if d.startswith("torch") and "win32" in d])
+        launcher = (setup.APP.parent / "setup.cmd").read_text(encoding="utf-8")
+        self.assertIn("--no-default-groups --group %ST_TORCH%", launcher)
+
+    def test_a_server_that_crashes_names_the_visual_cpp_runtime(self):
+        crash = setup.subprocess.CompletedProcess([], 3221225477, "", "")
+        with patch.object(setup.subprocess, "run", return_value=crash), \
+                patch.object(setup, "vc_runtime", return_value="v14.30"), \
+                patch("ctypes.windll", create=True), \
+                self.assertRaisesRegex(setup.models.Fail, r"0xc0000005; Visual C\+\+ runtime installed: v14\.30"):
+            setup.probe(Path("llama-server.exe"), "--version")
+
     def test_test_page_checks_selected_backend_and_requires_base(self):
-        for enabled, backend in ((False, "cpu"), (True, "directml")):
+        for backend in ("cpu", "cuda", "directml"):
             args, groups = setup.parse(["--models=base", "--backend=" + backend, "--test-page"])
             self.assertTrue(args.test_page)
             self.assertEqual(groups, ["base"])
             with patch.object(setup.subprocess, "run") as run:
-                setup.test_page(enabled)
+                setup.test_page(backend)
                 run.assert_called_once_with([sys.executable, "-I", "-X", "utf8",
                                              setup.APP / "tests" / "windows_vision_smoke.py",
                                              "--expect-device", backend], cwd=setup.APP, check=True)

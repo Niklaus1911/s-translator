@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 
+import cuda_runtime
 import runtime_os
 
 CONFIG = Path(__file__).resolve().parent / ".tools/dml.json"
@@ -112,6 +113,8 @@ def requested():
 
 def mode_labels():
     """Don't display Linux GPU timings on a Windows desktop or on a browser connected to one."""
+    if cuda_runtime.requested():
+        return "NVIDIA GPU", "Slower on NVIDIA GPU"
     try:
         if requested():
             return "DirectML glyphs", "CPU art + DML glyphs"

@@ -90,7 +90,8 @@ class ModelRuntime(unittest.TestCase):
             fake.open_model.assert_not_called()
 
     def test_windows_executable_and_cpu_flags(self):
-        with patch.object(models, "WINDOWS", True), patch.dict(os.environ, LLAMA_ARG_N_GPU_LAYERS="", LLAMA_SERVER=""):
+        with patch.object(models, "WINDOWS", True), patch.object(models.cuda_runtime, "requested", return_value=False), \
+                patch.dict(os.environ, LLAMA_ARG_N_GPU_LAYERS="", LLAMA_SERVER=""):
             self.assertEqual(Path(models.executable(ROOT, "llama-server", "LLAMA_SERVER")),
                              ROOT / ".tools/servers/llama-server/llama-server.exe")
             self.assertEqual(models.llama_options(multimodal=True), ["-ngl", "0", "-np", "1", "--no-mmproj-offload"])

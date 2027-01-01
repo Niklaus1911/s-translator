@@ -3906,6 +3906,45 @@ same position (`tests/erase_preserve_test.py`).
 Both mocked translators could shorten 3千円 to 3円. The check now keeps tens, hundreds and
 thousands in Japanese and Chinese, and in Korean amounts in won (`tests/translation_fidelity_test.py`).
 
+## NVIDIA on Windows: a 6 GB card (2027-01-01)
+
+Asked for by the owner: every model on an NVIDIA card, native Windows (`setup.cmd --backend=cuda`). Measured on a
+laptop: RTX 4050 Laptop (6 GB, 55 W), i7-13620H, 15.6 GB RAM, Windows 11, driver 566.07. PyTorch 2.13.0+cu126,
+llama.cpp b11429 and stable-diffusion.cpp f5df5f8, the CUDA 12 builds of the releases the CPU install uses. Pages:
+`samples/color/pages` (K, Korean) and `samples/zh/pages` (C, Chinese), 2481×3503, one run each, offline (Hy-MT2-7B).
+
+| | CPU | CUDA |
+|---|---|---|
+| setup's test page, one page of 725×1024, models loading included | 128.4 s | 24.8 s |
+| K, 4 pages, fast, the whole run | 330.6 s | 108.7 s |
+| ... Koharu, per page | 5.3 s | 1.1 s |
+| ... glyph segmenter, per page | 32.0 s | 3.1 s |
+| ... PaddleOCR-VL, per crop | 3.1 s | 0.5 s |
+| ... translating and shortening | 71.5 s | 33.6 s |
+| two pages of 19.5 MP, fast | | 81.8 s |
+| 4 pages of text over artwork (K2, C3, and both resized), quality | | 189.8 s |
+| ... FLUX, per region, 5 regions | | 17.3 s |
+
+- **Same pictures, other readings.** K, CUDA against CPU: the glyph masks differ in 56 of 310,936 ink pixels, the
+  erased pages in 5 pixels (by more than 8 levels). Of the 21 crops both boxed, 7 were read differently (6 by
+  PaddleOCR-VL, 1 sound effect by Hayai), with neither clearly better; on the CPU one balloon's text was boxed twice.
+- **Windows never says the card is full.** It moves what doesn't fit to system RAM: LaMa on a 2560 px crop reserved
+  9.4 GB and took 11.0 to 12.5 s. About 5 of the 6 GB are free to begin with. `GpuLane` now caps PyTorch at the memory
+  free when it starts, less 0.2 GB; PyTorch then gives back its spare blocks, and the same crop takes 3.2 s, in 3.9
+  GB. Peaks: 4.2 GB on K and C, 4.4 GB at 19.5 MP.
+- **TorchScript's out-of-memory error is a plain `RuntimeError`**, not `torch.OutOfMemoryError`. LaMa's fallback (that
+  crop on the CPU) checks the message. No page here needed it; forced with a 1.9 GB ceiling, a 1536 px crop took 20 s.
+- **Reading and erasing apart.** Under 12 GB, fast mode reads every page first, as quality mode does: PyTorch peaks at
+  4 GB, and with PaddleOCR-VL's server beside its idle models the card already holds 3.7.
+- **Every process is told the card is free.** sd-server fits FLUX (8.3 GB) to the card by itself, alone on it a region
+  in 12 s (19 s for the first). Beside PyTorch it still planned with 5,075 MiB free, ran out encoding the prompt, and
+  the region went to LaMa with exit code 0. It now gets `--max-vram`, what PyTorch leaves it less 0.4 GB, and PyTorch
+  returns its spare blocks before each region; all 5 regions of the last run were FLUX's.
+- **Hy-MT2-7B (8 GB) runs partly on the card** (`-ngl auto`), which it fills to 5.2 GB: 9 tokens/s.
+- **Visual C++ runtime 14.30** (2021, what the laptop had) crashes llama-server and PyTorch at once, on the CPU
+  backend too. `setup.cmd` now names the installed version. With 14.52 both run.
+- Not measured: DeepSeek on this PC (no key), another NVIDIA card, a long chapter.
+
 ## Open items
 1. Translation step (DeepSeek): per-block text from the automatic grouping, both OCR readings for ZH/KO, and
    a shorter rewrite for blocks flagged `tight`, with the space as a character budget. A one-word block

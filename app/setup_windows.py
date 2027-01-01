@@ -12,6 +12,7 @@ from pathlib import Path, PureWindowsPath
 
 APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP))  # -I drops the script's directory
+import cuda_runtime  # noqa: E402
 import fetch_models as models  # noqa: E402
 
 TOOLS = APP / ".tools"
@@ -26,6 +27,17 @@ SERVERS = {
         "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1052-f5df5f8/"
         "sd-master-f5df5f8-bin-win-cpu-x64.zip",
         18106014, "e270ea153b46229aca3db951ea96fd8f8aa3dbdf9bb3c58faa7cf4454263732a"),
+}
+# The same commits built for CUDA 12 (--backend=cuda), beside the CPU ones. CUDA's own libraries come from PyTorch's
+# wheel (cuda_runtime.server_env), so the releases' separate cudart archives (1 GB) aren't needed.
+CUDA_SERVERS = {
+    "llama-server": (
+        "https://github.com/ggml-org/llama.cpp/releases/download/b11429/llama-b11429-bin-win-cuda-12.4-x64.zip",
+        264478423, "dd6df685c1024e6aa55ca55ad35038692d5e284d4dc895e7a646c3245d3d14ff"),
+    "sd-server": (
+        "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1052-f5df5f8/"
+        "sd-master-f5df5f8-bin-win-cuda12-x64.zip",
+        363293049, "607b0336e245f5731d7693fa0ff79f1a98f8cc5a45b9678a41407788b23e2fea"),
 }
 FRIBIDI = (
     "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-fribidi-1.0.18-1-any.pkg.tar.zst",
@@ -57,8 +69,8 @@ def put(path, data, check):
         os.replace(staged, path)
 
 
-def server(name, spec, check):
-    target = TOOLS / "servers" / name
+def server(name, spec, check, folder="servers"):
+    target = TOOLS / folder / name
     exe = name + ".exe"
     with zipfile.ZipFile(archive(spec, check)) as z:
         if exe not in z.namelist():
@@ -69,6 +81,31 @@ def server(name, spec, check):
             if member == exe or member.endswith((".dll", ".txt")) or member.startswith("LICENSE"):
                 put(target / member, z.read(member), check)
     return target / exe
+
+
+def vc_runtime():
+    """The installed Visual C++ runtime's version, for the error when a server doesn't run; "none" without one."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64") as key:
+            return winreg.QueryValueEx(key, "Version")[0]
+    except OSError:
+        return "none"
+
+
+def probe(exe, *args, env=None):
+    """What a server prints for args (--version). One that crashes instead has an old Visual C++ runtime under it:
+    with 14.30 (2021) both servers and PyTorch died at once, with nothing but an exit code."""
+    import ctypes
+    # A missing DLL is an exit code too, not a message box that waits for a click (child processes inherit this).
+    ctypes.windll.kernel32.SetErrorMode(0x8003)  # SEM_FAILCRITICALERRORS | NOGPFAULTERRORBOX | NOOPENFILEERRORBOX
+    got = subprocess.run([exe, *args], cwd=exe.parent, env=env, timeout=120, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    if got.returncode:
+        raise models.Fail(f"{exe.name} doesn't run here (exit 0x{got.returncode & 0xffffffff:x}; Visual C++ runtime "
+                          f"installed: {vc_runtime()}). Install the latest x64 Visual C++ Redistributable, then run "
+                          "setup.cmd again")
+    return got.stdout + got.stderr
 
 
 def fribidi(check):
@@ -155,7 +192,8 @@ def parse(argv):
     ap.add_argument("--check", action="store_true", help="check the installation without downloading anything")
     ap.add_argument("--verify", action="store_true", help="also hash existing model files")
     ap.add_argument("--models", metavar="GROUPS", help="comma-separated base,quality,offline,fonts, or none")
-    ap.add_argument("--backend", choices=["cpu", "directml"], help="Windows GPU opt-in; default: keep current or CPU")
+    ap.add_argument("--backend", choices=["cpu", "cuda", "directml"],
+                    help="GPU opt-in: cuda (NVIDIA, every model) or directml (glyphs only); default: keep current")
     ap.add_argument("--adapter", type=int, help="DXGI adapter index for --backend=directml")
     ap.add_argument("--test-page", action="store_true", help="run a public sample through vision and lettering, no API")
     args = ap.parse_args(argv)
@@ -164,17 +202,35 @@ def parse(argv):
     groups = GROUPS if args.models is None else () if args.models == "none" else tuple(args.models.split(","))
     if set(groups) - set(GROUPS):
         ap.error("expected a comma-separated subset of base,quality,offline,fonts, or none")
-    if args.backend == "directml" and "base" not in groups:
-        ap.error("--backend=directml needs the base models; include base in --models")
+    if args.backend in ("cuda", "directml") and "base" not in groups:
+        ap.error(f"--backend={args.backend} needs the base models; include base in --models")
     if args.test_page and "base" not in groups:
         ap.error("--test-page needs the base models; include base in --models")
     return args, list(dict.fromkeys(groups))
 
 
-def test_page(directml):
+def setup_cuda(check):
+    """Real work on the card before the choice is kept: a calculation, the glyph network against the CPU's masks on
+    two public tiles, and the card as the CUDA llama-server sees it."""
+    found = cuda_runtime.card()
+    print(f"  testing  CUDA {found['cuda']} on {found['name']} ({found['memory_mib']} MiB)")
+    from detect import glyph_pytorch
+    from export_glyph import validate
+    validate(glyph_pytorch("cuda"))
+    exe = TOOLS / cuda_runtime.SERVERS / "llama-server" / "llama-server.exe"
+    if "CUDA0" not in probe(exe, "--list-devices", env=cuda_runtime.server_env(dict(os.environ))):
+        raise models.Fail("llama-server finds no CUDA device; update the NVIDIA display driver")
+    print("  ok       Windows backend: CUDA (glyph masks match the CPU's, llama-server sees the card)")
+    if not check:
+        import dml_runtime
+        cuda_runtime.select(found)
+        dml_runtime.CONFIG.unlink(missing_ok=True)  # one backend at a time
+
+
+def test_page(device):
     """Check the selected path with one public fixture, never a user's pages or provider."""
     subprocess.run([sys.executable, "-I", "-X", "utf8", APP / "tests" / "windows_vision_smoke.py",
-                    "--expect-device", "directml" if directml else "cpu"], cwd=APP, check=True)
+                    "--expect-device", device], cwd=APP, check=True)
 
 
 def main(argv=None):
@@ -183,16 +239,24 @@ def main(argv=None):
         raise models.Fail("run setup.cmd on 64-bit Windows with its managed Python 3.12")
     if not UV.is_file() or models.sha256(UV) != os.environ.get("ST_UV_SHA256"):
         raise models.Fail("uv missing or damaged; run setup.cmd")
+    cuda = args.backend == "cuda" or (args.backend is None and cuda_runtime.requested())
+    if args.check and cuda != cuda_runtime.requested():
+        raise models.Fail("selected backend differs from the requested check")
     if args.check:
         subprocess.run([UV, "sync", "--check", "--frozen", "--offline", "--inexact", "--no-python-downloads",
+                        "--no-default-groups", "--group", "windows-cuda" if cuda else "windows-cpu",
                         "--python", sys.executable], cwd=APP, check=True)
+    elif not cuda:
+        cuda_runtime.select(None)  # setup.cmd has just installed the CPU PyTorch
     if "base" in groups and not shutil.which("git"):
         raise models.Fail("install Git for Windows, reopen your terminal and run setup.cmd again")
 
     # Run version probes before multi-GB downloads. An absent MSVC runtime is easy to fix.
     for name, spec in SERVERS.items():
-        exe = server(name, spec, args.check)
-        subprocess.run([exe, "--version"], cwd=exe.parent, check=True, timeout=60)
+        print(probe(server(name, spec, args.check), "--version").strip())
+    for name, spec in CUDA_SERVERS.items() if cuda else ():
+        probe(server(name, spec, args.check, cuda_runtime.SERVERS), "--version",
+              env=cuda_runtime.server_env(dict(os.environ)))
     fribidi(args.check)
     os.environ["HF_HUB_OFFLINE"] = "1"  # runtime probes should never fetch weights
     os.environ["NO_ALBUMENTATIONS_UPDATE"] = "1"
@@ -208,6 +272,8 @@ def main(argv=None):
           f"torchvision {torchvision.__version__}, OpenCV, ONNX Runtime (CPU inference), Qt and FriBiDi")
 
     import dml_runtime
+    if cuda:
+        cuda_runtime.card()  # before the multi-GB downloads
     if args.backend == "directml" and not args.check:
         dml_runtime.preflight(args.adapter)
     if groups and not args.check:
@@ -222,9 +288,14 @@ def main(argv=None):
         # A newly installed editable package isn't in this process's sys.path yet.
         subprocess.run([sys.executable, "-I", "-X", "utf8", "-B", "-c",
                         "from manga_ocr_cpt import MangaOcrCPT"], cwd=APP, check=True)
-    dml_runtime.setup_backend(args.backend, check=args.check, base="base" in groups, adapter=args.adapter)
+    if not cuda:
+        dml_runtime.setup_backend(args.backend, check=args.check, base="base" in groups, adapter=args.adapter)
+    elif "base" in groups:
+        setup_cuda(args.check)
+    else:
+        print("  note     CUDA selected but not tested; include base to verify the GPU.")
     if args.test_page:
-        test_page(dml_runtime.requested())
+        test_page("cuda" if cuda else "directml" if dml_runtime.requested() else "cpu")
     print("Windows runtime checks passed." if "base" in groups else
           "Runtime checks passed; base models not checked. Install base before translating.")
 

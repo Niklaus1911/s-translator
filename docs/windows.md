@@ -2,7 +2,8 @@
 
 Run the desktop app, web app, command line or inbox runner directly on Windows. The installer uses **CPU**
 builds of PyTorch, llama.cpp and stable-diffusion.cpp. It doesn't need WSL, ROCm, a compiler or a GPU.
-You can [opt in to Radeon acceleration](#amd-radeon-directml) for glyph segmentation.
+With an NVIDIA card, [CUDA](#nvidia-cuda) runs every model on it. With a Radeon you can
+[opt in to DirectML](#amd-radeon-directml) for glyph segmentation.
 Start with **Fast**. Offline translation and especially Quality can take a long time and use a lot of RAM;
 the [Linux GPU timings](../README.md#fast-or-quality) don't predict Windows performance.
 
@@ -43,6 +44,30 @@ Choose one command **instead of** the full install. Rerunning setup to add group
 The default online translator needs a [provider key](../README.md#install) and provider usage may cost money.
 To stay local, install at least `base,offline` and select **Offline** in the app or use `--offline`.
 See [model licences and restrictions](../README.md#models-and-licences), including CPT-flex's non-commercial terms.
+
+## NVIDIA (CUDA)
+
+`--backend=cuda` runs all the models on the card: both detectors, the glyph segmenter, OCR (PaddleOCR-VL too),
+LaMa, FLUX in Quality, and the offline translator. It needs display driver **561 or newer** and no CUDA toolkit.
+Close the app, then:
+
+```powershell
+.\setup.cmd --models=base --backend=cuda --test-page
+```
+
+- It replaces the CPU PyTorch in `app\.venv` with the CUDA 12.6 build (2.5 GB download) and adds CUDA builds of both
+  servers (0.6 GB) under `app\.tools\servers-cuda`, from the same releases as the CPU ones. They load CUDA's
+  libraries from PyTorch.
+- It keeps the choice only after the card passed: a calculation, the glyph masks of two public tiles against the
+  CPU's, and the card as llama-server sees it. `--test-page` then runs a public page through the whole Fast vision
+  path; look for `VISION_SMOKE_OK` with `"pytorch_device": "cuda"`.
+- Later runs of `setup.cmd` keep CUDA. `.\setup.cmd --models=none --backend=cpu` goes back to the CPU.
+- If the card is gone when a chapter starts (a driver update, a laptop that switched it off), the chapter is refused
+  with the reason. It doesn't run on the CPU instead.
+- **Measured on an RTX 4050 Laptop (6 GB, driver 566.07)**, 4 pages of 2481×3503 with the offline translator: Fast
+  108.7 s, against 330.6 s on its CPU. Quality took 189.8 s on pages with 5 texts over artwork, about 17 s each.
+  llama-server and sd-server keep what doesn't fit in RAM, so have 16 GB. Other NVIDIA cards are untested
+  ([details](../app/FINDINGS.md#nvidia-on-windows-a-6-gb-card-2027-01-01)).
 
 ## AMD Radeon DirectML
 
@@ -117,6 +142,8 @@ From the checkout in PowerShell or Command Prompt:
   Specify exactly what you installed for a strict check, e.g.
   `.\setup.cmd --check --verify --models=base,offline,fonts`. For a runtime-only install, use
   `.\setup.cmd --check --models=none`.
+- **`llama-server.exe doesn't run here`, WinError 1114, or exit code 0xC0000005?** The Visual C++ runtime is too old:
+  with 14.30 (2021) the servers and PyTorch crash at once, with 14.52 they run. Install the latest x64 one.
 - **Missing DLL / WinError 126?** Check the x64 Visual C++ runtime, then rerun setup. For Arabic, Hebrew,
   Indic or Tibetan lettering, rerun `.\setup.cmd --models=fonts`. Don't put third-party DLLs in System32.
 - **WinError 206 / path too long?** Use a fresh checkout under a shorter path. Some PyTorch files already

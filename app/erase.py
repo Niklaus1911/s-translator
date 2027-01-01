@@ -70,6 +70,7 @@ class Lama:
         # process and only affects TorchScript models; LaMa is the only one in the pipeline.
         torch._C._jit_set_profiling_executor(False)
         torch._C._jit_set_profiling_mode(False)
+        self.path, self.cpu = path, None
         self.m = torch.jit.load(str(path), map_location=DEV).eval()
 
     def __call__(self, rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -82,10 +83,24 @@ class Lama:
         # beside the hole, and LaMa drew the letters back from it (ghosts; 14 of 18 fills on a test page changed
         # with the pixels they were to replace: FINDINGS, "LaMa saw the text it was erasing")
         msk = np.pad(mask.astype(np.float32), ((0, ph), (0, pw)), mode="reflect")
-        it = torch.from_numpy(img.transpose(2, 0, 1)[None].astype(np.float32) / 255).to(DEV)
-        mt = torch.from_numpy(msk[None, None]).to(DEV)
-        with torch.no_grad():
-            out = self.m(it, mt)[0].permute(1, 2, 0).float().cpu().numpy()
+        it = torch.from_numpy(img.transpose(2, 0, 1)[None].astype(np.float32) / 255)
+        mt = torch.from_numpy(msk[None, None])
+
+        def fill(model, dev):
+            with torch.no_grad():
+                return model(it.to(dev), mt.to(dev))[0].permute(1, 2, 0).float().cpu().numpy()
+        try:
+            out = fill(self.m, DEV)
+        except RuntimeError as e:  # (TorchScript passes the card's OutOfMemoryError on as a plain RuntimeError)
+            if "out of memory" not in str(e):
+                raise
+            out = None
+        if out is None:  # a crop too large for a small card (2048 px: 3.3 GB and up): this one on the CPU, ~20 s
+            torch.cuda.empty_cache()
+            print(f"  LaMa: a {w}x{h} crop doesn't fit in VRAM; filled on the CPU", flush=True)
+            if self.cpu is None:
+                self.cpu = torch.jit.load(str(self.path), map_location="cpu").eval()
+            out = fill(self.cpu, "cpu")
         return np.clip(out[:h, :w] * 255 + 0.5, 0, 255).astype(np.uint8)
 
 
@@ -150,6 +165,12 @@ class FluxSdcpp:
         cmd = [SD_SERVER, "--listen-ip", "127.0.0.1", "--listen-port", str(port),
                "--diffusion-model", str(m / "flux-2-klein-4b-Q8_0.gguf"), "--llm", str(m / "Qwen3-4B-Q8_0.gguf"),
                "--vae", str(m / "full_encoder_small_decoder.safetensors")]
+        if os.name == "nt" and DEV == "cuda":
+            # sd-server fits its work to the card by itself (--auto-fit), but Windows tells every process nearly the
+            # whole card is free: beside PyTorch's models it planned for 5 GB of a 6 GB card, ran out at the prompt
+            # and every region fell back to LaMa. So it is told what PyTorch leaves, with a little to spare.
+            torch.cuda.empty_cache()
+            cmd += ["--max-vram", f"{max(1.0, torch.cuda.mem_get_info()[0] / 2**30 - 0.4):.1f}"]
         OUT.mkdir(parents=True, exist_ok=True)
         self.log = open(OUT / "sdcpp_server.log", "wb")
         from rocm_env import server_env  # PyTorch's ROCm from the venv, not the distro's
@@ -191,6 +212,8 @@ class FluxSdcpp:
         import base64
         import io
         self._ensure()
+        if os.name == "nt" and DEV == "cuda":  # PyTorch's spare blocks back to the card: the server takes its memory
+            torch.cuda.empty_cache()           # for each region anew, and returns it after
 
         def b64(im):
             buf = io.BytesIO()

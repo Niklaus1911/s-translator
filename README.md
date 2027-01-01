@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/platform-Linux_x86--64-2b6a3b" alt="platform: Linux x86-64">
   <img src="https://img.shields.io/badge/platform-Windows_11_x64-1d5fd1" alt="platform: Windows 11 x64">
   <img src="https://img.shields.io/badge/GPU-AMD_%C2%B7_ROCm_7.2-a8261d" alt="GPU: AMD, ROCm 7.2">
+  <img src="https://img.shields.io/badge/GPU_on_Windows-NVIDIA_%C2%B7_CUDA-3f7d00" alt="GPU on Windows: NVIDIA, CUDA">
   <img src="https://img.shields.io/badge/Python-3.12-1d5fd1" alt="Python 3.12">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-6f5a00" alt="licence: MIT"></a>
 </p>
@@ -53,7 +54,8 @@
 ## Will it run on my machine?
 
 **Windows 11 x64:** [native setup](docs/windows.md), including the desktop app. No WSL or GPU required.
-CPU by default; [optional Radeon DirectML](docs/windows.md#amd-radeon-directml) for glyph segmentation.
+CPU by default. An [NVIDIA card](docs/windows.md#nvidia-cuda) can run every model (`--backend=cuda`), tested on a
+6 GB RTX 4050 Laptop; a [Radeon](docs/windows.md#amd-radeon-directml) only the glyph segmentation (DirectML).
 Allow about 20 GB for the full model set plus room for the environment and jobs. Try Fast first: CPU inference,
 especially Quality or offline translation, can be much slower than the Linux GPU figures below.
 
@@ -74,7 +76,7 @@ prebuilt release, made by `app/build_servers.sh` in AMD's ROCm container.
 
 > [!NOTE]
 > Only the RX 6800 XT has been tested with the Linux GPU servers. They are built for the other listed
-> cards, but nobody has run them there yet. Windows uses CPU servers, even with DirectML. macOS isn't supported.
+> cards, but nobody has run them there yet. Windows uses CPU servers, except with `--backend=cuda`. macOS isn't supported.
 
 ## Install
 
@@ -89,6 +91,7 @@ cd s-translator
 .\s-translator-gui.cmd
 ```
 
+With an NVIDIA card, run `.\setup.cmd --backend=cuda --test-page` instead: every model runs on the card.
 For optional AMD glyph acceleration and a public test page with no API calls, run
 `.\setup.cmd --models=base --backend=directml --test-page` instead of the full setup.
 See [Windows setup](docs/windows.md) for smaller downloads, the Start Menu shortcut, all four launchers,
@@ -309,7 +312,8 @@ empty.
 
 ## Fast or quality?
 
-The speed and video memory figures are for Linux with an RX 6800 XT, not Windows CPU inference.
+The speed and video memory figures are for Linux with an RX 6800 XT. Windows has
+[its own for a 6 GB NVIDIA card](docs/windows.md#nvidia-cuda); on the CPU it is much slower.
 
 | | Fast | Quality |
 |---|---|---|
