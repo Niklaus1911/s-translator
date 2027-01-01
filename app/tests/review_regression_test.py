@@ -251,7 +251,8 @@ class ReviewRegressions(unittest.TestCase):
                 raise OSError(errno.EIO, "simulated publication failure")
             return real(src, dst)
 
-        with patch.object(languages, "_renameat2", side_effect=no_swap), \
+        with patch.object(languages.runtime_os, "WINDOWS", False), \
+             patch.object(languages, "_renameat2", side_effect=no_swap), \
              patch.object(languages, "_noreplace", side_effect=failed_write):
             with self.assertRaises(OSError) as exc:
                 languages.publish(part, out, "ja")

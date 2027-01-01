@@ -394,7 +394,22 @@ class Library:
         folder when the place can't be written to."""
         own = next((r for r in self.roots if [r] == [Path(p) for p in paths]), None)
         there = own if own is not None else Path(folder)
-        return (str(own) if own is not None else "") if os.access(there, os.W_OK) else str(self.home / "translated")
+        if runtime_os.WINDOWS:
+            # os.access(W_OK) accepts directories even when the NTFS ACL denies file
+            # creation. Ask for a disposable file with delete-on-close before inference.
+            # tempfile retries PermissionError on Windows when os.access is true:
+            # use one exclusive, randomly named open instead of thousands of probes.
+            probe = there / f".s-translator-{secrets.token_hex(12)}.tmp"
+            try:
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_TEMPORARY", 0)
+                os.close(os.open(probe, flags, 0o600))
+                if not hasattr(os, "O_TEMPORARY"):  # testing Windows policy on a Unix host
+                    probe.unlink()
+            except OSError:
+                return str(self.home / "translated")
+        elif not os.access(there, os.W_OK):
+            return str(self.home / "translated")
+        return str(own) if own is not None else ""
 
     def set_options(self, new):
         """The settings for new chapters, from the browser; they also go to every chapter not started yet."""
@@ -821,8 +836,8 @@ class Library:
             ch.scan = (0, ch.scan[1])
         ch.heard(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {STATE_TEXT[ch.state].lower()}")
         self.current = self.proc = self.stop_id = None
-        if stopped:
-            self.active = False  # Stop pauses the list; Translate or Resume goes on
+        if stopped or (not crashed and code == dml_runtime.FAILED):
+            self.active = False  # Fix the device before starting any later chapter.
         self.save()
         self.next()
 
