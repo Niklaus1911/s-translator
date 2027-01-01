@@ -545,8 +545,8 @@ def main(argv):
             later[cbz] = time.monotonic() + 30
             continue
         except (OSError, ValueError, KeyError, TypeError) as e:  # (waiting won't change these)
-            log(root, f"published job can't be archived ({e}); keep inbox and done on one volume: skipped until the "
-                      "runner starts again")
+            log(root, f"an inbox file is translated but can't be moved to done/ ({e}): skipped until the runner "
+                      "starts again; you can move it yourself")
             skipped.add(cbz)
             continue
         try:

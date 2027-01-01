@@ -1003,7 +1003,7 @@ def _main(argv, stack):
             print(cuda_runtime.RECOVERY, flush=True)
             return dml_runtime.FAILED
     elif runtime_os.WINDOWS:  # a CUDA setup that stopped half way leaves its PyTorch: no card that didn't pass
-        os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
     names_unused = bool(a.names) and target.code != "en"  # (its names are English: not for another language yet,
     if names_unused:                                       # nor learned into)
         a.names = None

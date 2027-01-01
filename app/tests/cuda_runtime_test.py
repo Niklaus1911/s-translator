@@ -120,8 +120,8 @@ class Cuda(unittest.TestCase):
         """A setup that stopped half way leaves the CUDA PyTorch without the choice."""
         page = str(ROOT.parent / "samples/color/pages/pc_e37p02.jpg")
         with patch.dict(os.environ), patch.object(languages, "stranger", side_effect=KeyboardInterrupt):
-            for windows, want in ((False, None), (True, "-1")):
-                os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+            for windows, want in ((False, "0"), (True, "-1")):
+                os.environ["CUDA_VISIBLE_DEVICES"] = "0"  # (the shell's own choice doesn't make the card verified)
                 with patch.object(runtime_os, "WINDOWS", windows), contextlib.suppress(KeyboardInterrupt):
                     pipeline.main([page, "--job", str(self.home / "j"), "--workers", "1"])
                 self.assertEqual(os.environ.get("CUDA_VISIBLE_DEVICES"), want)
