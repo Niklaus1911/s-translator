@@ -354,11 +354,11 @@ def finish_published(root, cbz, receipt, jid=None):
         raise OSError("published job changed; check the input and its receipt before archiving")
     out = root / "outbox" / name
     rep = report_of(out, s["to"])
-    if (output_stamp(out) != tuple(done["stamp"]) or
-            f"job: {jid}" not in rep.read_text(encoding="utf-8", errors="surrogateescape").splitlines()):
-        raise OSError("published output or reservation changed; check outbox before archiving")
     code = done["code"]
-    if not done.get("reported"):
+    if not done.get("reported"):  # (once reported, both are the owner's: they may be out of outbox/ already)
+        if (output_stamp(out) != tuple(done["stamp"]) or
+                f"job: {jid}" not in rep.read_text(encoding="utf-8", errors="surrogateescape").splitlines()):
+            raise OSError("published output or reservation changed; check outbox before archiving")
         report(root, cbz, root / "work" / jid / "job", out, code, s, done["attempts"])
         done["reported"] = True
         write_whole(receipt, json.dumps(done))
@@ -463,9 +463,9 @@ def run_job(root, cbz):
         log(root, f"{jid}: stopped (exit {code}); it resumes on the next start")
         return
     if code == 6:  # adapter failure is global, not an issue with this input or a retryable crash
-        from dml_runtime import RECOVERY
+        from dml_runtime import recovery
         write_whole(att_f, str(attempts - 1))
-        log(root, f"{jid}: {RECOVERY}")
+        log(root, f"{jid}: {recovery()}")
         raise Stopped()
     published = output_stamp(out) if code in (0, 1) else None
     if published is not None and published != before:
@@ -510,7 +510,7 @@ def main(argv):
         signal.signal(signal.SIGBREAK, stop)
     signal.signal(signal.SIGINT, stop)
     log(root, f"runner started on {root}")
-    seen, waiting, skipped = {}, False, set()
+    seen, waiting, skipped, later = {}, False, set(), {}
 
     def aside(cbz, folder):  # (one that can't be moved stays in the inbox, skipped until the runner starts again)
         try:
@@ -520,7 +520,8 @@ def main(argv):
                       "starts again")
             skipped.add(cbz)
     while not STOP["now"]:
-        todo = [f for f in ready_inputs(root / "inbox", seen) if f not in skipped]
+        todo = [f for f in ready_inputs(root / "inbox", seen)
+                if f not in skipped and later.get(f, 0) <= time.monotonic()]
         if not todo:
             if a.once and not any(f.suffix.lower() in (".cbz", ".zip") and f.is_file() and f not in skipped
                                   for f in (root / "inbox").iterdir()):
@@ -539,9 +540,14 @@ def main(argv):
         try:  # before settings validation: the chapter was already translated
             if finish_published(root, cbz, receipt_path(root, cbz)):
                 continue
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            log(root, f"published job awaits archiving ({e}); close open files and keep inbox and done on one volume")
-            time.sleep(30)
+        except PermissionError as e:  # open in a reader: the other chapters go on meanwhile
+            log(root, f"published job awaits archiving ({e}); close open files")
+            later[cbz] = time.monotonic() + 30
+            continue
+        except (OSError, ValueError, KeyError, TypeError) as e:  # (waiting won't change these)
+            log(root, f"published job can't be archived ({e}); keep inbox and done on one volume: skipped until the "
+                      "runner starts again")
+            skipped.add(cbz)
             continue
         try:
             # the sizes first: testzip() would unpack a ZIP bomb in full (slowly, in small pieces)

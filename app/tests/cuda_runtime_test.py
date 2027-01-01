@@ -9,6 +9,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -93,6 +94,27 @@ class Cuda(unittest.TestCase):
         self.assertEqual(dml_runtime.recovery(), cuda.RECOVERY)  # what the command and the runner say for FAILED
         cuda.select(None)
         self.assertEqual(dml_runtime.recovery(), dml_runtime.RECOVERY)
+
+    def test_the_runner_keeps_its_queue_and_says_what_to_do(self):
+        import runner
+        self.select()
+        for name in ("a.cbz", "b.cbz"):
+            (self.home / "inbox").mkdir(exist_ok=True)
+            with zipfile.ZipFile(self.home / "inbox" / name, "w") as z:
+                z.writestr("page.png", name)
+        gone = SimpleNamespace(wait=lambda *_: dml_runtime.FAILED, poll=lambda: dml_runtime.FAILED,
+                               returncode=dml_runtime.FAILED)
+        with patch.object(runner.runtime_os, "popen", return_value=gone) as started, \
+                patch.object(runner, "system_log", return_value=contextlib.nullcontext()), \
+                patch.object(runner, "GpuLock", return_value=contextlib.nullcontext()), \
+                patch.object(runner, "gpu_used_mb", return_value=0), patch.object(runner.signal, "signal"), \
+                patch.object(runner, "ready_inputs", lambda d, _: sorted(d.iterdir())), \
+                patch.object(runner.runtime_os, "lock", lambda *_, **__: None), contextlib.redirect_stdout(io.StringIO()) as out:
+            runner.main(["--root", str(self.home), "--once"])
+        self.assertEqual(started.call_count, 1)
+        self.assertEqual(sorted(f.name for f in (self.home / "inbox").iterdir()), ["a.cbz", "b.cbz"])
+        self.assertEqual(list((self.home / "failed").iterdir()), [])
+        self.assertIn(cuda.RECOVERY, out.getvalue())
 
     def test_a_card_that_did_not_pass_setup_stays_unused(self):
         """A setup that stopped half way leaves the CUDA PyTorch without the choice."""

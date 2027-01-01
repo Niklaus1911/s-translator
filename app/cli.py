@@ -397,7 +397,7 @@ def run_chapter(i, total, label, paths, out, args, say):
             say("  the job folder is busy or could not be removed; it was kept")
         return 1 if kept or code == 1 else 0
     if code == dml_runtime.FAILED:
-        say(f"  FAILED: {dml_runtime.RECOVERY}")
+        say(f"  FAILED: {dml_runtime.recovery()}")
         return code
     if code == 5:  # over pipeline.LIMITS (a ZIP bomb, a giant page...): retrying won't help
         reason = next((ln for ln in reversed(log.read_text(encoding="utf-8", errors="replace").splitlines())
