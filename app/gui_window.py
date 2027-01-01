@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import cli
+import dml_runtime
 import runtime_os
 import edits  # (the owner's fixes to a translation; standard library only)
 from gui_jobs import (DEFAULT_OPTS, DONE, EXISTS, FAILED, QUEUED, REFUSED, ROOT, RUNNING, STAGES, STATE_TEXT, STOPPED,
@@ -762,8 +763,8 @@ class Main(QtWidgets.QMainWindow):
         proc.deleteLater()
         if ch.state in (DONE, FAILED, REFUSED):
             self.notify(ch)
-        if stopped:
-            self.active = False  # Stop pauses the list; Translate or Resume goes on
+        if stopped or (status == QtCore.QProcess.ExitStatus.NormalExit and code == dml_runtime.FAILED):
+            self.active = False  # Fix the device before starting any later chapter.
         self.save()
         self.refresh()
         if self.quitting:

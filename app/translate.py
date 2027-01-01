@@ -36,6 +36,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
+from contextvars import ContextVar
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -352,6 +353,24 @@ def ds_endpoint(url=None):
     return url if urllib.parse.urlsplit(url).path.endswith("/chat/completions") else url + "/chat/completions"
 
 
+# The pipeline can lose the device while translating a page. Keep it local to that
+# lane and its nested requests (including a second ask for missing balloons or residual CJK).
+_request_stop = ContextVar("request_stop", default=None)
+
+
+class RequestsStopped(Exception):
+    """Not a provider error: leave the page unmarked for resume."""
+
+
+@contextlib.contextmanager
+def stop_requests_on(event):
+    token = _request_stop.set(event)
+    try:
+        yield
+    finally:
+        _request_stop.reset(token)
+
+
 def ds_chat(messages, max_tokens=8192, tries=4):
     """One DeepSeek completion in JSON mode -> parsed object (reply_object). Connection errors, timeouts, 429/5xx,
     blank replies (JSON mode returns blanks when its output was not valid JSON) and replies that don't parse are
@@ -363,12 +382,15 @@ def ds_chat(messages, max_tokens=8192, tries=4):
     if os.environ.get("DS_THINK"):
         body["reasoning_effort"] = os.environ.get("DS_EFFORT", "high")
     url, last = use["endpoint"], None
+    stop = _request_stop.get()
     for k in range(tries):
         t = time.time()
         try:
             req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                          headers={"Content-Type": "application/json", "User-Agent": "s-translator",
                                                   "Authorization": "Bearer " + use["key"]})
+            if stop is not None and stop.is_set():
+                raise RequestsStopped
             with urllib.request.urlopen(req, timeout=600) as r:
                 j = json.load(r)
             u = j.get("usage", {})
@@ -394,7 +416,11 @@ def ds_chat(messages, max_tokens=8192, tries=4):
                 KeyError, IndexError, TypeError, AttributeError) as e:
             last = e
         if k < tries - 1:
-            time.sleep(2 * (k + 1))
+            delay = 2 * (k + 1)
+            if stop is None:
+                time.sleep(delay)
+            elif stop.wait(delay):
+                raise RequestsStopped
     raise RuntimeError(f"DeepSeek request failed {tries} times: {last}")
 
 

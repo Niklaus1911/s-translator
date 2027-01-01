@@ -41,6 +41,8 @@ Choose one command **instead of** the full install. Rerunning setup to add group
 | `.\setup.cmd --models=none` | Runtime only, for diagnostics; can't translate by itself |
 
 The default online translator needs a [provider key](../README.md#install) and provider usage may cost money.
+Use **Settings → Provider** in the desktop app to save it with an owner-only Windows ACL. If configuring
+a headless installation by hand, keep the checkout private and restrict the file to your account first.
 To stay local, install at least `base,offline` and select **Offline** in the app or use `--offline`.
 See [model licences and restrictions](../README.md#models-and-licences), including CPT-flex's non-commercial terms.
 
@@ -108,6 +110,11 @@ From the checkout in PowerShell or Command Prompt:
   allow private networks only.
 - The runner processes the inbox under `%USERPROFILE%\s-translator-jobs` and exits when empty with
   `--once`. Check its [settings](../README.md#running-unattended) before dropping chapters in.
+  Keep `inbox`, `done` and `failed` on the same volume. If a reader locks the input or report after
+  publication, close it: the runner retries only the remaining bookkeeping, not translation.
+- If Windows interrupts replacement of a marked Chinese, Japanese or Korean translation, leave any
+  `.st-*.txn`, `.incoming` and `.previous` files in place. Close open readers and retry publication
+  in the same folder. If a different file appeared at the destination, inspect the copies before retrying.
 
 ## Check and repair
 

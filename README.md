@@ -107,8 +107,10 @@ cd s-translator
 and stable-diffusion.cpp built for ROCm, 58 MB, checked by their SHA-256), then checks everything. A cut-off model
 download resumes when you run it again.
 
-**On either platform:** skip the key if you use `--offline`. For online translation put your DeepSeek key
-in `.env`, at the top of the checkout:
+**On either platform:** skip the key if you use `--offline`. For online translation, set the key in the
+desktop app under **Settings → Provider**. It creates the credentials file with owner-only access, including
+a protected ACL on Windows. For headless use, create `.env` at the top of a **private** checkout and restrict
+it to your account before adding your key. A file made by hand may inherit wider folder permissions:
 
 ```
 DEEPSEEK_API_KEY=your-key

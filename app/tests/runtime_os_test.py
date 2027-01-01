@@ -183,6 +183,132 @@ def queue(root):
     print("ok: real queue child, Unicode output/report and BOM sidecar paired on completion")
 
 
+def interrupted_replacement(root):
+    # Exercise real no-replace and rollback operations; inject only the Win32 kernel's
+    # partial outcomes so these checks also run off Windows.
+    import win_publish
+    from types import SimpleNamespace
+
+    def publish(action):
+        native = SimpleNamespace(publish_lock=lambda key: contextlib.nullcontext(), replace_file=action)
+        with patch.object(runtime_os, "win_native", native, create=True):
+            win_publish.publish(part, out, "ja", "output", "")
+
+    def succeed(out, stage, previous):
+        out.rename(previous)
+        stage.rename(out)
+
+    part, out = root / "update.part", root / "update.ja.cbz"
+    for number in (1175, 1176, 1177):
+        archive(out, ("old.png",), code="ja")
+        archive(part, ("new.png",), code="ja")
+        old, new = out.read_bytes(), part.read_bytes()
+
+        def fail(out, stage, previous):
+            if number == 1177:
+                out.rename(previous)  # ERROR_UNABLE_TO_MOVE_REPLACEMENT_2
+            error = OSError("injected ReplaceFileW failure")
+            error.winerror = number
+            raise error
+
+        try:
+            publish(fail)
+        except OSError as e:
+            assert e.winerror == number
+        else:
+            raise AssertionError("failed replacement was reported as success")
+        assert out.read_bytes() == old and part.read_bytes() == new
+
+    # Lose the process after moving the file aside, then hit a reader lock during
+    # recovery. Neither complete archive may be removed until a safe retry.
+    real = languages._noreplace
+
+    def locked(src, dst):
+        if src.suffix == ".previous":
+            raise PermissionError("old archive is open")
+        return real(src, dst)
+
+    with patch.object(languages, "_noreplace", locked):
+        try:
+            publish(fail)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("expected a locked backup")
+    assert not out.exists() and next(root.glob("*.previous")).read_bytes() == old
+    assert next(root.glob("*.incoming")).read_bytes() == new
+    archive(part, ("retry.png",), code="ja")
+    retry = part.read_bytes()
+    publish(succeed)
+    assert out.read_bytes() == retry and not list(root.glob("*.previous")) and not list(root.glob("*.txn"))
+
+    # A changed target at the replacement boundary isn't ours, even if our earlier
+    # check passed. The displaced file must go back; never destroy either archive.
+    archive(part, ("new.png",), code="ja")
+    new = part.read_bytes()
+
+    def race(out, stage, previous):
+        other = root / "unrelated.cbz"
+        archive(other, ("raw.png",))
+        os.replace(other, out)
+        succeed(out, stage, previous)
+
+    try:
+        publish(race)
+    except FileExistsError:
+        pass
+    else:
+        raise AssertionError("a late-arriving raw was replaced")
+    with zipfile.ZipFile(out) as raw:
+        assert "raw.png" in raw.namelist()
+    assert part.read_bytes() == new
+    print("ok: Windows replacement failures, locked restore, retry and late unmarked archive")
+
+
+def pending_archive(root):
+    home = root / "pending"
+    source = home / "inbox" / "one.cbz"
+    source.parent.mkdir(parents=True)
+    archive(source)
+    start = runtime_os.popen
+    calls = []
+
+    def fake(cmd, **kwargs):
+        cmd = list(cmd)
+        cmd[cmd.index(str(ROOT / "pipeline.py"))] = str(FAKE)
+        calls.append(cmd)
+        return start(cmd, **kwargs)
+
+    def pending():
+        try:
+            runner.run_job(home, source)
+        except PermissionError:
+            return
+        raise AssertionError("a deliberate lock should prevent disposition")
+
+    with patch.object(runner, "PY", Path(sys.executable)), patch.object(runtime_os, "popen", fake), \
+            patch.object(runner, "system_log", return_value=contextlib.nullcontext()), \
+            patch.dict(os.environ, {"FAKE_S": "0"}):
+        with patch.object(runner, "report", side_effect=PermissionError("open report")):
+            for _ in range(runner.MAX_ATTEMPTS + 1):
+                pending()
+        (home / "runner.json").write_text('{"mode": "quality"}')
+        with patch.object(runner, "move_aside", side_effect=PermissionError("open input")):
+            for _ in range(runner.MAX_ATTEMPTS + 1):
+                pending()
+        assert source.exists() and len(calls) == 1
+        if runtime_os.WINDOWS:
+            with source.open("rb"):  # a real Windows handle denying delete
+                pending()
+            assert not list((home / "done").glob("*.cbz"))
+        runner.run_job(home, source)
+    assert len(calls) == 1 and not source.exists()
+    assert len(list((home / "done").glob("*.cbz"))) == 1 and not list((home / "failed").glob("*.cbz"))
+    assert not list((home / "work").glob("*.published"))
+    assert "mode fast" in (home / "outbox/one.report.txt").read_text(encoding="utf-8")
+    print("ok: locked report and input retry only completion, even when the defaults changed")
+
+
 def stale_cli(root):
     # A reader holding a Windows CBZ open can prevent atomic replacement. A Python exception is also exit 1,
     # just like success with kept pages; a pre-existing archive alone must not trigger --discard-job.
@@ -270,6 +396,8 @@ if __name__ == "__main__":
         locks(base)
         busy_files(base)
         outputs(base)
+        interrupted_replacement(base)
+        pending_archive(base)
         staging(base)
         queue(base)
         stale_cli(base)
