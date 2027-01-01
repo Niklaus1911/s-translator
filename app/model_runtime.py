@@ -4,17 +4,23 @@ import subprocess
 import urllib.parse
 import urllib.request
 
+import cuda_runtime
+
 WINDOWS = os.name == "nt"
 
 
 def executable(root, name, override):
     """Keep the bundled DLLs next to their .exe. An explicit override is a path, not a shell command."""
-    return os.environ.get(override) or str(root / ".tools" / "servers" / name / (name + (".exe" if WINDOWS else "")))
+    folder = cuda_runtime.SERVERS if WINDOWS and cuda_runtime.requested() else "servers"
+    return os.environ.get(override) or str(root / ".tools" / folder / name / (name + (".exe" if WINDOWS else "")))
 
 
 def llama_options(*, multimodal=False):
-    """Windows setup installs CPU servers. Linux keeps the tested HIP defaults."""
-    layers = os.environ.get("LLAMA_ARG_N_GPU_LAYERS") or ("0" if WINDOWS else "99")
+    """Windows setup installs CPU servers, or with --backend=cuda CUDA ones. Linux keeps the tested HIP defaults."""
+    # auto: llama-server puts as many layers on the card as its free memory holds (--fit, its default) and runs the
+    # rest on the CPU. Hy-MT2-7B (8 GB) doesn't fit a 6 GB card whole; asked for every layer it would not start.
+    layers = os.environ.get("LLAMA_ARG_N_GPU_LAYERS") or (
+        "99" if not WINDOWS else "auto" if cuda_runtime.requested() else "0")
     args = ["-ngl", layers]
     if WINDOWS:
         args += ["-np", "1"]  # one full 8192-token context, not several small ones

@@ -93,7 +93,8 @@ def server_env(binary):
     a ROCm PyTorch in this Python, the environment as it is (the distro's ROCm, as before)."""
     env = dict(os.environ)
     if os.name == "nt":  # Native Windows servers load DLLs alongside their .exe, not Linux ROCm .so links.
-        return env
+        import cuda_runtime
+        return cuda_runtime.server_env(env) if cuda_runtime.requested() else env
     lib = torch_lib()
     if lib is None:
         return env

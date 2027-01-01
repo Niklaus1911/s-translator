@@ -12,9 +12,17 @@ if /I not "%PROCESSOR_ARCHITECTURE%"=="AMD64" if /I not "%PROCESSOR_ARCHITEW6432
   echo This installer needs Windows on an x64 PC. 1>&2
   exit /b 1
 )
+rem One PyTorch is installed: CPU, or CUDA when chosen now (--backend=cuda) or by an earlier run that verified it.
+set "ST_TORCH=windows-cpu"
+if exist "%ST_APP%\.tools\cuda.json" set "ST_TORCH=windows-cuda"
 rem SHIFT does not change %%* below. Check mode never downloads uv or Python.
+rem cmd splits --backend=cuda at the =, unless the argument came quoted.
 :scan
 if "%~1"=="" goto install
+if /I "%~1"=="--backend" set "ST_TORCH=windows-%~2"
+if /I "%~1"=="--backend=cpu" set "ST_TORCH=windows-cpu"
+if /I "%~1"=="--backend=directml" set "ST_TORCH=windows-cpu"
+if /I "%~1"=="--backend=cuda" set "ST_TORCH=windows-cuda"
 if /I "%~1"=="--check" goto run
 if /I "%~1"=="--help" goto usage
 if /I "%~1"=="-h" goto usage
@@ -22,6 +30,8 @@ shift
 goto scan
 
 :install
+rem DirectML runs beside the CPU PyTorch. Any other word is refused by setup_windows.py.
+if /I not "%ST_TORCH%"=="windows-cuda" set "ST_TORCH=windows-cpu"
 rem pwsh 7 can pass a module path that hides Windows PowerShell's built-in cmdlets.
 set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command ^
@@ -41,7 +51,7 @@ if exist "%UV_PROJECT_ENVIRONMENT%" (
   "%ST_UV%" run --isolated --managed-python --python 3.12 --no-project --no-config -- python -I -S -X utf8 -B "%ST_APP%\setup_windows.py" --prepare-environment
   if errorlevel 1 exit /b 1
 )
-"%ST_UV%" sync --directory "%ST_APP%" --python 3.12 --managed-python --frozen --inexact
+"%ST_UV%" sync --directory "%ST_APP%" --python 3.12 --managed-python --frozen --inexact --no-default-groups --group %ST_TORCH%
 if errorlevel 1 exit /b 1
 
 :run
@@ -54,9 +64,11 @@ exit /b %errorlevel%
 
 :usage
 echo Usage: setup.cmd [--check] [--verify] [--models=base,quality,offline,fonts]
-echo                  [--backend=cpu^|directml] [--adapter=N] [--test-page]
+echo                  [--backend=cpu^|cuda^|directml] [--adapter=N] [--test-page]
 echo Default: install all four groups. Use --models=none for the runtime only.
-echo CPU by default. Enable AMD glyph acceleration and test it on a public page, with no API:
+echo CPU by default. Use an NVIDIA card for everything and test it on a public page, with no API:
+echo   setup.cmd --backend=cuda --test-page
+echo Or AMD, for the glyph segmentation only:
 echo   setup.cmd --models=base --backend=directml --test-page
 echo --check makes no downloads. --verify also re-hashes existing model files.
 exit /b 0

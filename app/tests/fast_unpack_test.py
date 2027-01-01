@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import pipeline  # noqa: E402
 
+pipeline.cuda_runtime.requested = lambda: False  # (whatever this PC's setup selected: PyTorch is a stub here)
+
 
 def image(fmt, mode="RGB", **options):
     buf = io.BytesIO()

@@ -37,6 +37,7 @@ class DirectML(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = self.home / "tools/dml.json"
         self.enterContext(patch.object(dml, "CONFIG", self.config))
+        self.enterContext(patch.object(dml.cuda_runtime, "CONFIG", self.home / "tools/cuda.json"))  # not this PC's
         dml.clear_report()
 
     def test_mode_labels_do_not_depend_on_the_browser_platform(self):

@@ -23,6 +23,8 @@ file is the rules and the working habits that aren't obvious from the code.
   ~4× slower. Hardware and kernel settings are the owner's. Ask the owner before starting long GPU jobs, and run
   `app/sys_log.sh DIR` beside them: GPU and CPU sensors, VRAM and the kernel log, synced to disk every second so
   they survive a hang.
+- **NVIDIA (the owner asked for it, 2027-01-01) is Windows only and opt-in**: `setup.cmd --backend=cuda`. Linux
+  stays on ROCm. No chapter moves to the CPU on its own: it fails at once when the selected card is gone.
 - **Only free pages in git.** The Pepper&Carrot pages (`samples/color`, `samples/zh`, CC BY 4.0) are the only
   pages committed. The benchmarks' demo pages (`samples/demo/`) are other people's: `benchmarks/fetch_demo.py`
   downloads them from where they were found, and only `samples/demo/sources.json` is in git. `samples/private/`
@@ -120,6 +122,16 @@ file is the rules and the working habits that aren't obvious from the code.
   every page first (`read_all`: PyTorch, then PaddleOCR-VL once), frees the readers, then erases with FLUX.
 - `<job>/status.json` (class `Status`): pages per step, failures and the phase, rewritten every second and at
   each phase, with the run's `t0`. The command's progress line reads only this; a web page should too.
+- NVIDIA on Windows: `cuda_runtime.py` (`requested()`: setup's choice, `.tools/cuda.json`, looked for by `setup.cmd`
+  too; `available()`: the driver has a card now and the venv the CUDA PyTorch, else the pipeline says so and exits 6,
+  as when DirectML fails: every chapter's problem, so the runner stops and keeps its queue). Without the choice the
+  pipeline hides the card (a setup that stopped half way leaves the CUDA PyTorch). PyTorch comes from one of two
+  conflicting dependency groups in `pyproject.toml`, `windows-cpu` (the default) or `windows-cuda`; the CUDA
+  servers are in `.tools/servers-cuda` and load CUDA from `torch/lib` (`server_env`). llama-server and sd-server place
+  their own weights by the card's free memory. Windows moves what doesn't fit into system RAM instead of failing, so
+  `GpuLane` caps PyTorch at the free memory; under `SMALL_CARD_GB` fast mode reads every page before erasing, as quality
+  mode does, and a crop too large for LaMa on the card is filled on the CPU. Tests: `tests/cuda_runtime_test.py` (no
+  card); on a card, `setup.cmd --check --models=base --backend=cuda --test-page`.
 - OCR calls: `ocr_route.reader` reads the crops a page still needs `BATCH` (32) per call with an engine that has
   `.batch`. Only Hayai has one, and it runs in float32: in the model's default fp16 a reading depended on the
   crops that shared its call (FINDINGS, "Speed: Hayai reads a page's crops together"). `pipeline.Timed.batch`

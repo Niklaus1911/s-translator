@@ -2,6 +2,7 @@
 
 After setup.cmd --models=base, run from the project root:
   app\\.venv\\Scripts\\python.exe -I -X utf8 app\\tests\\windows_vision_smoke.py
+After setup.cmd --backend=cuda, add --expect-device cuda: every PyTorch model must have run on the card.
 After a DirectML setup on supported hardware, add --expect-device directml. This checks
 the glyph model's execution provider; the remaining PyTorch models stay on the CPU.
 Hayai reads the Korean sign; the English word is supplied. See samples/color/LICENSE.txt.
@@ -24,14 +25,18 @@ SAMPLE = APP.parent / "samples/color/pages/pc_e37p02.jpg"
 
 def proof(summary, device):
     """Only public performance and placement data; never expose job paths or the private log."""
-    assert summary["pytorch_device"] == "cpu", summary["pytorch_device"]
+    pytorch = "cuda" if device == "cuda" else "cpu"
+    assert summary["pytorch_device"] == pytorch, summary["pytorch_device"]
     stage_s = summary["profile"]["read: glyph segmenter"]["s"]
-    result = dict(backend=device, pytorch_device="cpu", total_s=summary["total_s"], glyph_stage_s=stage_s)
+    result = dict(backend=device, pytorch_device=pytorch, total_s=summary["total_s"], glyph_stage_s=stage_s)
     assert math.isfinite(result["total_s"]) and result["total_s"] > 0
     assert math.isfinite(stage_s) and stage_s >= 0  # the stage timer rounds to tenths
     glyph = (summary.get("directml") or {}).get("glyph") or {}
-    if device == "cpu":
+    if device != "directml":
         assert not glyph.get("calls"), glyph
+        if device == "cuda":
+            result["pytorch_vram_gb"] = max(summary["vram_gb"].values())
+            assert result["pytorch_vram_gb"] > 0, summary["vram_gb"]
         return result
     assert glyph.get("provider") == "DmlExecutionProvider", "No DirectML placement evidence"
     assert glyph["adapter"] and glyph["device_id"] >= 0 and glyph["calls"] > 0, glyph
@@ -106,8 +111,8 @@ if __name__ == "__main__":
     if not __debug__:
         sys.exit("The vision check requires assertions. Run without -O.")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--expect-device", choices=("cpu", "directml"), default="cpu",
-                        help="require the selected glyph backend without changing the saved configuration")
+    parser.add_argument("--expect-device", choices=("cpu", "cuda", "directml"), default="cpu",
+                        help="require the selected backend without changing the saved configuration")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="s-translator vision ") as work:
         check(Path(work), args.expect_device)

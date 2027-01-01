@@ -73,6 +73,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))  # -I drops the script's own folder; also needed in spawned workers
 import archive_io  # noqa: E402
 import runtime_os  # noqa: E402
+import cuda_runtime  # noqa: E402
 import dml_runtime  # noqa: E402
 from model_runtime import executable, llama_options, open_model_url, stop_server  # noqa: E402
 
@@ -614,6 +615,7 @@ class NeedsServer(Exception):
 
 
 SERVER_ENGINES = {"paddle-vl-1.6"}  # OCR engines on llama-server; the others run in PyTorch
+SMALL_CARD_GB = 12.0  # Windows: under this fast mode reads every page first too (PyTorch and PaddleOCR-VL: 11 GB)
 HANDOVER_S = 2.0  # the pause at each switch between PyTorch and llama-server work (twice per chapter)
 
 
@@ -718,6 +720,11 @@ class GpuLane:
         self.torch = torch
         self.total = torch.cuda.get_device_properties(0).total_memory if torch.cuda.is_available() else 0
         self.device = ("rocm" if torch.version.hip else "cuda") if self.total else "cpu"
+        self.small = runtime_os.WINDOWS and 0 < self.total < SMALL_CARD_GB * 2**30
+        if self.total and runtime_os.WINDOWS:
+            # Windows doesn't refuse memory the card hasn't got: it moves it to system RAM, and a large LaMa crop took
+            # 4 times as long. So no more than what is free now (about 1 GB of a 6 GB card never is), less a little.
+            vram_gb = min(vram_gb, max(1.0, torch.cuda.mem_get_info()[0] / 2**30 - 0.2))
         if not self.total:
             print("  PyTorch: CPU (no CUDA or ROCm device)", flush=True)
         self.cap(vram_gb)
@@ -752,6 +759,7 @@ class GpuLane:
     def cap(self, gb):
         """A ceiling for PyTorch's caching allocator. Without one it kept every block it ever used, and with
         llama-server beside it the card sat at 16.0 of 16 GB. A page that needs more fails (kept untranslated)."""
+        self.limit = max(gb, getattr(self, "limit", 0))  # (the first one: quality mode lowers it to erase)
         if self.total:
             self.torch.cuda.set_per_process_memory_fraction(min(1.0, gb * 2**30 / self.total), 0)
 
@@ -990,6 +998,12 @@ def _main(argv, stack):
     if (why := target.problem(a.translator == "hymt")):  # (before any GPU work: the letterer would fail every page)
         print(f"REFUSED: {why}", file=sys.stderr, flush=True)  # (REFUSED: cli.py and the runner say why)
         sys.exit(2)
+    if cuda_runtime.requested():  # (never a chapter on the CPU by surprise: hours)
+        if not cuda_runtime.available():  # every chapter's problem, not this one's: as when DirectML fails
+            print(cuda_runtime.RECOVERY, flush=True)
+            return dml_runtime.FAILED
+    elif runtime_os.WINDOWS:  # a CUDA setup that stopped half way leaves its PyTorch: no card that didn't pass
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
     names_unused = bool(a.names) and target.code != "en"  # (its names are English: not for another language yet,
     if names_unused:                                       # nor learned into)
         a.names = None
@@ -1372,7 +1386,8 @@ def _main(argv, stack):
         prog.leave("gpu")
 
     def read_all(say_every=True):
-        """Every page's reading (quality mode, before the readers make room for sd-server): the PyTorch part of all
+        """Every page's reading (quality mode, before the readers make room for sd-server; on a small card in both
+        modes, so that PyTorch's peaks and PaddleOCR-VL never need the card together): the PyTorch part of all
         pages, then PaddleOCR-VL (llama-server) for the pages that need it, then its server stops."""
         later = []
         for i, p in enumerate(pages, 1):
@@ -1396,14 +1411,16 @@ def _main(argv, stack):
     if overlap:
         lane.start()
     try:
-        if gpu is not None and gpu.flux is not None and art == "flux":
+        flux = gpu is not None and gpu.flux is not None and art == "flux"
+        if flux or getattr(gpu, "small", False):
             # sd-server needs ~8.3 GB: read every page, then free the readers and erase every page
             status.set("reading")
             read_all()
             gpu.drop_readers()
             # room for sd-server beside PyTorch: its peak (~11 GB) plus the desktop (~1 GB). Measured: erasing
             # needs at most 2.4 GB of PyTorch memory, even on a 19.5 MP page
-            gpu.cap(min(a.vram, max(3.0, gpu.total / 2**30 - 12.0)))
+            if flux:
+                gpu.cap(min(gpu.limit, max(3.0, gpu.total / 2**30 - 12.0)))
             status.set("erasing")
             for i, p in enumerate(pages, 1):
                 gpu_step(p, "erase")
@@ -1595,7 +1612,7 @@ def _main(argv, stack):
     summary = {"t0": clock.t0, "resumed": resumed, "retried": retried,
                "pytorch_device": getattr(gpu, "device", None),  # null if every vision step was resumed
                "profile": {k: {"s": round(v[0], 1), "calls": v[1]} for k, v in sorted(prof.items())}, "lettering_rss_gb": max(rss, default=0),
-               "vram_gb_by_step": gpu.vram_step if gpu is not None else {}, "vram_cap_gb": a.vram, "vram_gb": vram, "translator": a.translator,
+               "vram_gb_by_step": gpu.vram_step if gpu is not None else {}, "vram_cap_gb": round(getattr(gpu, "limit", a.vram), 1), "vram_gb": vram, "translator": a.translator,
                "pages": n, "failed": failed, "kept_untranslated": kept, "art": art, "flux_steps": opts["flux_steps"],
                "sequential": a.sequential,
                "workers": 0 if a.sequential else a.workers, "total_s": round(total, 1),
@@ -1628,7 +1645,7 @@ def _main(argv, stack):
     if prof:
         say("  model time: " + ", ".join(f"{k} {v[0]:.1f} s/{v[1]}" for k, v in sorted(prof.items())))
     if vram:
-        say(f"  PyTorch VRAM per page: peak {max(vram.values()):.1f} GB (cap {a.vram:.0f} GB), "
+        say(f"  PyTorch VRAM per page: peak {max(vram.values()):.1f} GB (cap {gpu.limit:.1f} GB), "
             f"median {statistics.median(vram.values()):.1f} GB")
     if translate.USAGE["requests"]:
         u = translate.USAGE

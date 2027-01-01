@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 import zipfile
 
@@ -307,6 +308,40 @@ def pending_archive(root):
     assert not list((home / "work").glob("*.published"))
     assert "mode fast" in (home / "outbox/one.report.txt").read_text(encoding="utf-8")
     print("ok: locked report and input retry only completion, even when the defaults changed")
+
+    # The reader still holds the first chapter when its translation is taken out of outbox/: the next one is
+    # translated meanwhile, and the first is archived, not translated again, once the reader lets go.
+    home = root / "taken"
+    (home / "inbox").mkdir(parents=True)
+    first, second = home / "inbox/1.cbz", home / "inbox/2.cbz"
+    archive(first)
+    archive(second, names=("章/02.png",))
+    calls.clear()
+    clock, move = [0.0], runner.move_aside
+
+    def held(src, folder):
+        if src == first and not (home / "done/2.cbz").exists():
+            (home / "outbox/1.en.cbz").unlink(missing_ok=True)
+            raise PermissionError("open input")
+        return move(src, folder)
+
+    def sleep(s):
+        clock[0] += s
+        assert clock[0] < 3600, "the runner is stuck"
+
+    with patch.object(runner, "PY", Path(sys.executable)), patch.object(runtime_os, "popen", fake), \
+            patch.object(runner, "system_log", return_value=contextlib.nullcontext()), \
+            patch.object(runner, "GpuLock", return_value=contextlib.nullcontext()), \
+            patch.object(runner, "gpu_used_mb", return_value=0), patch.object(runner.signal, "signal"), \
+            patch.object(runner, "move_aside", held), \
+            patch.object(runner, "ready_inputs", lambda d, _: sorted(d.iterdir())), \
+            patch.object(runner, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0], time=time.time,
+                                                         strftime=time.strftime)), \
+            patch.dict(os.environ, {"FAKE_S": "0"}):
+        runner.main(["--root", str(home), "--once"])
+    assert len(calls) == 2 and not list((home / "inbox").iterdir()) and not list((home / "failed").iterdir())
+    assert sorted(f.name for f in (home / "done").iterdir()) == ["1.cbz", "2.cbz"]
+    print("ok: a finished chapter that can't be archived yet doesn't hold up the next one")
 
 
 def stale_cli(root):
