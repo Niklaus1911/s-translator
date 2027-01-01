@@ -111,6 +111,11 @@ def requested():
     return os.name == "nt" and _saved() is not None
 
 
+def recovery():
+    """What to do about a pipeline that ended with FAILED: the selected backend's own advice."""
+    return cuda_runtime.RECOVERY if cuda_runtime.requested() else RECOVERY
+
+
 def mode_labels():
     """Don't display Linux GPU timings on a Windows desktop or on a browser connected to one."""
     if cuda_runtime.requested():

@@ -614,7 +614,7 @@ class NeedsServer(Exception):
 
 
 SERVER_ENGINES = {"paddle-vl-1.6"}  # OCR engines on llama-server; the others run in PyTorch
-SMALL_CARD_GB = 12.0  # under this, fast mode reads every page first too: PyTorch and PaddleOCR-VL peak at 11 GB together
+SMALL_CARD_GB = 12.0  # Windows: under this fast mode reads every page first too (PyTorch and PaddleOCR-VL: 11 GB)
 HANDOVER_S = 2.0  # the pause at each switch between PyTorch and llama-server work (twice per chapter)
 
 
@@ -719,11 +719,11 @@ class GpuLane:
         self.torch = torch
         self.total = torch.cuda.get_device_properties(0).total_memory if torch.cuda.is_available() else 0
         self.device = ("rocm" if torch.version.hip else "cuda") if self.total else "cpu"
-        self.small = 0 < self.total < SMALL_CARD_GB * 2**30
+        self.small = runtime_os.WINDOWS and 0 < self.total < SMALL_CARD_GB * 2**30
         if self.total and runtime_os.WINDOWS:
             # Windows doesn't refuse memory the card hasn't got: it moves it to system RAM, and a large LaMa crop took
             # 4 times as long. So no more than what is free now (about 1 GB of a 6 GB card never is), less a little.
-            vram_gb = min(vram_gb, torch.cuda.mem_get_info()[0] / 2**30 - 0.2)
+            vram_gb = min(vram_gb, max(1.0, torch.cuda.mem_get_info()[0] / 2**30 - 0.2))
         if not self.total:
             print("  PyTorch: CPU (no CUDA or ROCm device)", flush=True)
         self.cap(vram_gb)
@@ -997,9 +997,12 @@ def _main(argv, stack):
     if (why := target.problem(a.translator == "hymt")):  # (before any GPU work: the letterer would fail every page)
         print(f"REFUSED: {why}", file=sys.stderr, flush=True)  # (REFUSED: cli.py and the runner say why)
         sys.exit(2)
-    if cuda_runtime.requested() and not cuda_runtime.available():  # (never a chapter on the CPU by surprise: hours)
-        print(f"REFUSED: {cuda_runtime.RECOVERY}", file=sys.stderr, flush=True)
-        sys.exit(2)
+    if cuda_runtime.requested():  # (never a chapter on the CPU by surprise: hours)
+        if not cuda_runtime.available():  # every chapter's problem, not this one's: as when DirectML fails
+            print(cuda_runtime.RECOVERY, flush=True)
+            return dml_runtime.FAILED
+    elif runtime_os.WINDOWS:  # a CUDA setup that stopped half way leaves its PyTorch: no card that didn't pass
+        os.environ.setdefault("CUDA_VISIBLE_DEVICES", "-1")
     names_unused = bool(a.names) and target.code != "en"  # (its names are English: not for another language yet,
     if names_unused:                                       # nor learned into)
         a.names = None

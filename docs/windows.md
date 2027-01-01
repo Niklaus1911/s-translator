@@ -62,8 +62,9 @@ Close the app, then:
   CPU's, and the card as llama-server sees it. `--test-page` then runs a public page through the whole Fast vision
   path; look for `VISION_SMOKE_OK` with `"pytorch_device": "cuda"`.
 - Later runs of `setup.cmd` keep CUDA. `.\setup.cmd --models=none --backend=cpu` goes back to the CPU.
-- If the card is gone when a chapter starts (a driver update, a laptop that switched it off), the chapter is refused
-  with the reason. It doesn't run on the CPU instead.
+- If the card is gone when a chapter starts (a driver update, a laptop that switched it off), the chapter fails at
+  once with the reason, and can be resumed. It doesn't run on the CPU instead. The inbox runner stops and leaves its
+  files where they are.
 - **Measured on an RTX 4050 Laptop (6 GB, driver 566.07)**, 4 pages of 2481×3503 with the offline translator: Fast
   108.7 s, against 330.6 s on its CPU. Quality took 189.8 s on pages with 5 texts over artwork, about 17 s each.
   llama-server and sd-server keep what doesn't fit in RAM, so have 16 GB. Other NVIDIA cards are untested

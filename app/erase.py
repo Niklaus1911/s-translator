@@ -92,7 +92,7 @@ class Lama:
         try:
             out = fill(self.m, DEV)
         except RuntimeError as e:  # (TorchScript passes the card's OutOfMemoryError on as a plain RuntimeError)
-            if "out of memory" not in str(e):
+            if not runtime_os.WINDOWS or "out of memory" not in str(e):
                 raise
             out = None
         if out is None:  # a crop too large for a small card (2048 px: 3.3 GB and up): this one on the CPU, ~20 s

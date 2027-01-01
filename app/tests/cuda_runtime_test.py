@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import cuda_runtime as cuda
 import dml_runtime
+import languages
 import model_runtime
 import pipeline
 import rocm_env
@@ -84,12 +85,24 @@ class Cuda(unittest.TestCase):
         self.select()
         page = ROOT.parent / "samples/color/pages/pc_e37p02.jpg"
         job = self.home / "job"
-        with patch.object(cuda, "available", return_value=False), contextlib.redirect_stderr(io.StringIO()) as err, \
-                self.assertRaises(SystemExit) as stop:
-            pipeline.main([str(page), "--job", str(job)])
-        self.assertEqual(stop.exception.code, 2)
-        self.assertIn("REFUSED: The NVIDIA GPU is unavailable", err.getvalue())  # what the command and the apps show
+        with patch.object(cuda, "available", return_value=False), contextlib.redirect_stdout(io.StringIO()) as out:
+            code = pipeline.main([str(page), "--job", str(job)])
+        self.assertEqual(code, dml_runtime.FAILED)  # not 2: the runner would move its whole queue to failed/
+        self.assertIn("The NVIDIA GPU is unavailable", out.getvalue())
         self.assertFalse(job.exists())
+        self.assertEqual(dml_runtime.recovery(), cuda.RECOVERY)  # what the command and the runner say for FAILED
+        cuda.select(None)
+        self.assertEqual(dml_runtime.recovery(), dml_runtime.RECOVERY)
+
+    def test_a_card_that_did_not_pass_setup_stays_unused(self):
+        """A setup that stopped half way leaves the CUDA PyTorch without the choice."""
+        page = str(ROOT.parent / "samples/color/pages/pc_e37p02.jpg")
+        with patch.dict(os.environ), patch.object(languages, "stranger", side_effect=KeyboardInterrupt):
+            for windows, want in ((False, None), (True, "-1")):
+                os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+                with patch.object(runtime_os, "WINDOWS", windows), contextlib.suppress(KeyboardInterrupt):
+                    pipeline.main([page, "--job", str(self.home / "j"), "--workers", "1"])
+                self.assertEqual(os.environ.get("CUDA_VISIBLE_DEVICES"), want)
 
     def test_setup_keeps_the_choice_only_after_the_card_passed(self):
         import detect
@@ -151,6 +164,9 @@ class Cuda(unittest.TestCase):
             trouble = "another error"
             with self.assertRaisesRegex(RuntimeError, "another error"):  # only memory is worked around
                 lama(rgb, mask)
+            trouble = "CUDA out of memory"
+            with patch.object(runtime_os, "WINDOWS", False), self.assertRaisesRegex(RuntimeError, "out of memory"):
+                lama(rgb, mask)  # Linux: the page fails, as before
 
     def lane(self, total, free, windows):
         """A GpuLane on a fake card: -> (the lane, the ceilings it set, GB)."""
@@ -173,6 +189,8 @@ class Cuda(unittest.TestCase):
         self.assertEqual((lane.small, caps), (False, [10]))
         lane, caps = self.lane(16, 3, False)  # Linux: as it was, whatever else holds the card
         self.assertEqual((lane.small, lane.device, caps), (False, "rocm", [10]))
+        self.assertFalse(self.lane(8, 7.5, False)[0].small)  # ... and a small card still reads and erases page by page
+        self.assertEqual(self.lane(6, 0.1, True)[1], [1])  # a full card: a page may fail, not the whole run
 
 
 if __name__ == "__main__":
